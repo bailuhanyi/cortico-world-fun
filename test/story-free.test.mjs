@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { FunWorld } from '../src/world.js';
 import { validateStoryPack } from '../src/story-packs.js';
 import {
-  applyFreeDelta, checkEnd, continueFreeSegment, effectiveMaxTurns, evaluateWhen, freeCanContinue, freeLinePayload, freeSegmentsLeft, freeTurn,
+  applyFreeDelta, checkEnd, continueFreeSegment, effectiveMaxTurns, evaluateWhen, freeCanContinue, freeCallsLimit, fitNarratePayload,
+  HOST_NARRATOR_PREFIX, FREE_NARRATE_BRIEF_MAX, freeLinePayload, freeSegmentsLeft, freeTurn,
   freeTurnsLeft, freeSummaryText, newFreeState, normalizeFreeActions, normalizeFreeState, normalizeStoryParty, parseFreeLine, parseFreeOutput, freePromptPayload, requestFreeLine, requestFreeTurn,
 } from '../src/story-free.js';
 import { cleanup } from './tmp.mjs';
@@ -542,6 +543,44 @@ test('宿主拒绝时把它的原话带回来，不再笼统地说超时', async
     summary: '', turn: 1, state: { facts: {}, flags: {}, counters: {} }, recent: [] });
   assert.equal(out.ok, false);
   assert.match(out.error, /Unsupported story decision request/);
+});
+
+test('每段旁白调用上限：20 回合的包是 88，往后每段再加 88', () => {
+  assert.equal(freeCallsLimit({ segment: 0 }, 20), 88);
+  assert.equal(freeCallsLimit({ segment: 1 }, 20), 176);
+  assert.equal(freeCallsLimit({ segment: 2 }, 20), 264);
+  assert.equal(freeCallsLimit({}, 20), 88);
+  // 旧口径 44/段是 maxTurns*2+4；新口径给到每回合 4 次 + 段底 8。
+  assert.equal(freeCallsLimit({ segment: 0 }, 20), 20 * 4 + 8);
+});
+
+test('宿主主持旁白：brief 以「请主持这段虚构故事：」开头、2400 字以内、正史不丢', async () => {
+  const seen = [];
+  const cognition = { request: async (payload) => { seen.push(payload); return { text: JSON.stringify({ narration: '灯杆往上抬起一线，雾退开半步，阿岚没有动。' }) }; } };
+  const setting = freePack().setting;
+  const free = newFreeState(setting);
+  const heavy = {
+    ...freePromptPayload(setting, free, { say: '我握住灯杆', from: '青', turn: 3 }),
+    canon: ['正史第0条' + '字'.repeat(160), '正史第1条' + '字'.repeat(160)],
+    recent: Array.from({ length: 5 }, () => ({ from: '青', say: '字'.repeat(500), narration: '字'.repeat(500) })),
+    summary: '字'.repeat(200),
+  };
+  const out = await requestFreeTurn(cognition, heavy, '', 5_000, true);
+  assert.equal(out.ok, true, out.error);
+  assert.equal(seen[0].brief.startsWith(HOST_NARRATOR_PREFIX), true, '宿主按这个前缀认旁白');
+  assert.ok(seen[0].brief.length <= FREE_NARRATE_BRIEF_MAX, `brief ${seen[0].brief.length}`);
+  assert.ok(seen[0].brief.includes('正史第0条'), 'canon 不能被整段丢掉');
+  assert.deepEqual(seen[0].tools, []);
+  assert.equal(seen[0].hint.rounds, 1);
+  // 压缩后的 payload 自己也要在上限内，留出指令的余量。
+  assert.ok(JSON.stringify(fitNarratePayload(heavy)).length <= 1650);
+});
+
+test('宿主没有 v2 补丁时，回执直接说清楚要更新补丁', async () => {
+  const cognition = { request: async () => ({ error: 'Unsupported story request' }) };
+  const out = await requestFreeTurn(cognition, { premise: 'x' }, '', 5_000, true);
+  assert.equal(out.ok, false);
+  assert.match(out.error, /兼容补丁 v2/);
 });
 
 test('外接主持超时/失败时，把上游那句话原样带到回执里', async () => {

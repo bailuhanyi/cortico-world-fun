@@ -257,7 +257,7 @@ function normalizeStoryRun(raw) {
   return { storyRun: { packId, revision, title, endingNodeId: text(raw.endingNodeId, 24) || null, seq, budget: storyBudget(raw.budget), dmBudget: dmBudget(raw.dmBudget),
     ...(free ? { free } : {}),
     autoplay: raw.autoplay === true,
-    freeCalls: Number.isSafeInteger(raw.freeCalls) && raw.freeCalls >= 0 ? Math.min(raw.freeCalls, AUTO_SEGMENTS * (FREE_TURN_CAP * 2 + 4)) : 0,
+    freeCalls: Number.isSafeInteger(raw.freeCalls) && raw.freeCalls >= 0 ? Math.min(raw.freeCalls, AUTO_SEGMENTS * (FREE_TURN_CAP * 4 + 8)) : 0,
     forkToken: typeof raw.forkToken === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(raw.forkToken) ? raw.forkToken : null,
     participation: raw.participation === 'duo' ? 'duo' : 'solo',
     party: normalizeStoryParty(raw.party),

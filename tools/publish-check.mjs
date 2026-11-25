@@ -34,7 +34,7 @@ const pass = (what, note = '') => rows.push(['ok', what, note]);
 const warn = (what, note = '') => rows.push(['warn', what, note]);
 const fail = (what, note = '') => rows.push(['fail', what, note]);
 
-const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8').replace(/^\uFEFF/, ''));
 const cortico = pkg.cortico ?? {};
 
 // ---- 1. 基本元数据 ----

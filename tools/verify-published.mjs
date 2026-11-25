@@ -58,7 +58,7 @@ function untar(buf, destDir) {
 }
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
+const pkg = JSON.parse((await readFile(join(ROOT, 'package.json'), 'utf8')).replace(/^\uFEFF/, ''));
 const localIndex = process.argv.indexOf('--file');
 const localFile = localIndex >= 0 ? process.argv[localIndex + 1] : null;
 if (localIndex >= 0 && !localFile) throw new Error('--file 需要压缩包路径');
@@ -118,7 +118,7 @@ try {
   ok(entries.length > 0, `解出 ${entries.length} 个条目`);
 
   const files = await readdir(pkgDir);
-  const published = JSON.parse(await readFile(join(pkgDir, 'package.json'), 'utf8'));
+  const published = JSON.parse((await readFile(join(pkgDir, 'package.json'), 'utf8')).replace(/^\uFEFF/, ''));
   ok(published.version === version, `包里的 version 是 ${version}`);
 
   console.log('3) 作者与元数据');

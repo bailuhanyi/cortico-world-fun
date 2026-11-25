@@ -19,6 +19,8 @@ async function setup(t, options = {}) {
     requests.push(JSON.parse(brief.split('\n').at(-1)));
     return { text: replies.length ? replies.shift() : JSON.stringify({ narration }) };
   } } };
+  // 标成外接适配器：这些用例要看「完整资料」（多人发言 1500 字），不走宿主旁白的压缩通道。
+  if (options.external) host.cognition.storyDmDirect = true;
   async function boot() {
     const world = new FunWorld({ dataDir: dir, cfg, now, storySecretsFactory: options.storySecretsFactory });
     await world.start(host);
@@ -42,7 +44,7 @@ async function start(b) {
 }
 
 test('party defaults, immutable run snapshot, restart replay and failed redo preserve story progress', async (t) => {
-  const b = await setup(t);
+  const b = await setup(t, { external: true });
   const party = [{ who: '阿枫', tag: '谨慎' }, { who: '小汐', tag: '勇敢' }];
   assert.equal((await b.panel('saveParty', { party })).ok, true);
   assert.equal((await b.panel('status')).showFreeDefault, true);

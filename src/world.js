@@ -52,7 +52,7 @@ import { pickStory, advanceStoryChoice, normalizeStoryProgress, storyReferences 
 import { describeMemory, describePack, describeStoryTrip, freeStoryStamp, requestStoryDecision, STORY_ACTIONS, storyFailure, storyStamp, StoryAutonomy } from './story-panel.js';
 import { jointActor, jointCanVote, jointDecision, jointView } from './joint.js';
 import {
-  continueFreeSegment, effectiveMaxTurns, freeCanContinue, freeLinePayload, freePromptPayload, freeSummaryText, freeTurn, freeTurnsLeft,
+  continueFreeSegment, effectiveMaxTurns, freeCanContinue, freeCallsLimit, freeLinePayload, freePromptPayload, freeSummaryText, freeTurn, freeTurnsLeft,
   isFreePack, newFreeState, normalizeFreeActions, normalizeFreeState, normalizeStoryParty, requestFreeLine, requestFreeTurn,
 } from './story-free.js';
 import { StorySecrets, validateStoryDmSettings } from './story-secrets.js';
@@ -2403,8 +2403,9 @@ export class FunWorld {
       return { text: `这一段的回合数已经用完（第 ${baseFree.segment + 1} 段，${maxTurns} 回合）：${canContinue ? '到面板点「再来一段」，或者' : ''}用 intent: close 收尾。`, failed: true };
     }
 
-    const callsLimit = (free.segment + 1) * (maxTurns * 2 + 4);
-    if (storyRun.freeCalls >= callsLimit) return { text: '这一段的模型调用额度用完了：用 intent: close 收尾。', failed: true };
+    // 每回合最多 4 次（她说一句 + 旁白一回合，各留一次重试），段底再 +8；见 freeCallsLimit。
+    const callsLimit = freeCallsLimit(free, maxTurns);
+    if (storyRun.freeCalls >= callsLimit) return { text: `这一段的模型调用额度用完了（${storyRun.freeCalls}/${callsLimit}）：用 intent: close 收尾。`, failed: true };
     let cognition;
     let dmFallback = false;
     try {
@@ -2428,7 +2429,8 @@ export class FunWorld {
       // 先预留调用；无论返回还是落盘失败，都不退已经用过的额度。故事进度只在成功后提交。
       run.freeCalls += 1;
       await this.#commitState(reserved);
-      const answer = await requestFreeTurn(cognition, payload, lastError);
+      // 宿主没有开放旁白会话时走兼容补丁 v2 的前缀；外接适配器仍是原样的 brief。
+      const answer = await requestFreeTurn(cognition, payload, lastError, undefined, cognition?.storyDmDirect !== true);
       if (!answer.ok) {
         lastError = answer.error;
         // 回退宿主会盖掉外接接口的真实原因；先把第一次的错留下来，报错时优先用它。

@@ -35,7 +35,7 @@ const work = await mkdtemp(join(tmpdir(), 'fun-tarball-'));
 let totalBytes = 0;
 
 try {
-  const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
+  const pkg = JSON.parse((await readFile(join(ROOT, 'package.json'), 'utf8')).replace(/^\uFEFF/, ''));
 
   console.log('1) 按 files 白名单组包（复刻 npm 的规则）');
   const pkgDir = join(work, 'package');
