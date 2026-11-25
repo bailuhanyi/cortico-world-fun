@@ -39,6 +39,15 @@
 SHA256 1BE931E06D16528B2BD8610BF469D32710452E3223CB29A1F053F67BA30544C7
 ```
 
+## 发布结果（已发布）
+
+- 时间：2026-11-25 09:34:39（+08:00）
+- `cortico-world-fun@0.8.14`，`dist-tags.latest = 0.8.14`
+- 发布包 shasum `1811a05b2ac370565689f4066183e26d3eacf532`，integrity `sha512-4Ohdqb67dv9Z3/ZDIuYW1QDJUPmpoF4SyM3eIsvWfWBoFaFdl8+NHrbraFKW9E4F6w/I3a1lENCVQnwv2wqSPQ==`，解包 2,720,522 字节
+- `node tools/verify-published.mjs 0.8.14` **通过**：面板 bundle 在包里、22 处预设场所、四个面板都能对上线上的服务端
+- 与本文上面那个本地预备包相比：57 个文件里 **56 个逐字节一致**，只有 `PUBLISHING.md` 不同（多了指向本文的一行指针，打包时工作区已含该改动），所以 shasum 不是 `1BE931E0…`。代码与 `dist/webui.js` 完全一致。
+- 已知小瑕疵：`PUBLISHING.md` 里指向本文的链接在 npm 包里是死链（本文不在 `files` 白名单里）。下一版要么把本文加进 `files`，要么把指针去掉。
+
 ## 发布步骤（人工、交互终端）
 
 账号 `bailuhanyi2` 开了 2FA，`npm publish` 会要动态码；当前 `npm whoami` 返回 401，旧 token 已失效，先重新登录。
