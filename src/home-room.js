@@ -371,6 +371,13 @@ function snapshotRecord(raw) {
     || !Array.isArray(raw.art.hotspots) || !isObject(raw.placements) || !Array.isArray(raw.keepsakes)) {
     fail('INVALID_ROOM', '快照缺少字段。');
   }
+  for (const [activity, ref] of Object.entries(raw.art.characters)) {
+    if (!ACTIVITIES.includes(activity) || typeof ref !== 'string' || !REF.test(ref)) fail('INVALID_ROOM', '快照角色图片引用无效。');
+  }
+  for (const key of ['background', 'foreground', 'painting']) {
+    const value = raw.art[key] ?? '';
+    if (typeof value !== 'string' || (value !== '' && !REF.test(value))) fail('INVALID_ROOM', '快照图片引用无效。');
+  }
   return {
     version: 1,
     at,
@@ -382,11 +389,11 @@ function snapshotRecord(raw) {
       plan: typeof raw.room.plan === 'string' ? raw.room.plan : '',
     },
     art: {
-      background: typeof raw.art.background === 'string' ? raw.art.background : '',
-      characters: isObject(raw.art.characters) ? { ...raw.art.characters } : {},
+      background: raw.art.background ?? '',
+      characters: { ...raw.art.characters },
       hotspots: cleanHotspots(raw.art.hotspots),
-      foreground: typeof raw.art.foreground === 'string' ? raw.art.foreground : '',
-      painting: typeof raw.art.painting === 'string' ? raw.art.painting : '',
+      foreground: raw.art.foreground ?? '',
+      painting: raw.art.painting ?? '',
     },
     placements: cleanPlacements(raw.placements),
     keepsakes: raw.keepsakes.slice(0, 5).map((item) => ({
@@ -540,7 +547,10 @@ export class HomeRoom {
       throw error;
     }
     if (!entry.isFile() || entry.size > MAX_COVER_BYTES) fail('DAMAGED_ROOM', '这张图已经不可读了。');
-    const stored = storedCover(ref, await readFile(path));
+    let bytes;
+    try { bytes = await readFile(path); }
+    catch (error) { if (error?.code === 'ENOENT') return null; throw error; }
+    const stored = storedCover(ref, bytes);
     return { dataUrl: stored.dataUrl, mime: stored.mime, bytes: stored.byteLength };
   }
 
@@ -665,10 +675,15 @@ export class HomeRoom {
    */
   async attachPainting(path, revision) {
     if (typeof path !== 'string' || !path.trim()) fail('INVALID_ROOM', '没有选中要挂的图片。');
+    if (path.startsWith('\\\\')) fail('INVALID_COVER', '不允许从 UNC 网络路径读取图片。');
     let bytes;
     try {
+      const info = await lstat(path);
+      if (!info.isFile() || info.isSymbolicLink()) fail('INVALID_COVER', '选中的路径必须是普通文件。');
+      if (info.size > MAX_COVER_BYTES) fail('LIMIT', '这张图超过 8 MiB。');
       bytes = await readFile(path);
-    } catch {
+    } catch (error) {
+      if (error?.code === 'LIMIT' || error?.code === 'INVALID_COVER') throw error;
       fail('INVALID_COVER', '选中的图片读不出来。');
     }
     if (bytes.length > MAX_COVER_BYTES) fail('LIMIT', '这张图超过 8 MiB。');
@@ -819,14 +834,14 @@ export class HomeRoom {
   }
 
   /**
-   * 导入：**只在空房间**允许。图片逐张校验；先写快照、最后写 room.json，
-   * 任何一步失败都把新建的文件删掉，原房间保持“没有”。
+   * 导入：非空房间需明确 replace。图片逐张校验；先写快照、最后写 room.json。
+   * 提交失败时恢复原快照与房间，成功覆盖时移除旧快照。
    */
-  async importRoom(payload) {
+  async importRoom(payload, { replace = false } = {}) {
     const { state: current, damaged, warning } = await this.#load();
     if (damaged) fail('DAMAGED_ROOM', warning || '房间档案损坏，不能导入。');
     const existing = await this.listSnapshots();
-    if (!this.#isEmptyRoom(current, existing)) fail('INVALID_ROOM', '只有空房间能导入备份；先恢复默认或清空房间。');
+    if (!replace && !this.#isEmptyRoom(current, existing)) fail('INVALID_ROOM', '覆盖导入前需要明确确认。');
     if (!isObject(payload) || !isObject(payload.room)) fail('INVALID_ROOM', '备份里没有房间数据。');
     const imported = readState(payload.room);
     const refs = refsOf(imported);
@@ -847,38 +862,66 @@ export class HomeRoom {
       }
     }
     const snapshots = Array.isArray(payload.snapshots) ? payload.snapshots : [];
+    if (snapshots.length > MAX_SNAPSHOTS) fail('LIMIT', `快照最多 ${MAX_SNAPSHOTS} 张。`);
+    if (existing.items.length + snapshots.length > MAX_SNAPSHOTS && !replace) fail('LIMIT', `导入后快照最多 ${MAX_SNAPSHOTS} 张。`);
     const cleanSnapshots = [];
+    const seenSnapshotIds = new Set();
     for (const entry of snapshots) {
       const id = String(entry?.id ?? '');
-      if (!SNAPSHOT_ID.test(id)) fail('INVALID_ROOM', '备份里的快照 ID 不对。');
+      if (!SNAPSHOT_ID.test(id) || seenSnapshotIds.has(id)) fail('INVALID_ROOM', '备份里的快照 ID 无效或重复。');
+      seenSnapshotIds.add(id);
       const data = snapshotRecord(entry?.data);
       for (const ref of refsOf(data)) {
         let ok = false;
         try {
-          ok = (await lstat(join(this.#artDir, ref))).isFile();
+          const info = await lstat(join(this.#artDir, ref));
+          if (info.isFile() && info.size <= MAX_COVER_BYTES) {
+            storedCover(ref, await readFile(join(this.#artDir, ref)));
+            ok = true;
+          }
         } catch {
           ok = false;
         }
-        if (!ok) fail('INVALID_ROOM', `快照引用的图片不在了：${ref}`);
+        if (!ok) fail('INVALID_ROOM', `快照引用的图片缺失或已损坏：${ref}`);
       }
       cleanSnapshots.push({ id, data });
     }
+    const originals = new Map();
+    let entries = [];
+    try { entries = await readdir(this.#snapDir); }
+    catch (error) { if (error?.code !== 'ENOENT') throw error; }
+    const targets = new Set(cleanSnapshots.map(({ id }) => `${id}.json`));
+    if (replace) {
+      for (const name of entries) {
+        if (name.endsWith('.json') && SNAPSHOT_ID.test(name.slice(0, -5))) targets.add(name);
+      }
+    }
+    for (const name of targets) originals.set(name, await readBounded(join(this.#snapDir, name)));
+    const next = { ...imported, revision: current.revision + 1, updatedAt: this.#now() };
     await mkdir(this.#snapDir, { recursive: true });
-    const created = [];
+    const changed = [];
     try {
       for (const { id, data } of cleanSnapshots) {
         await atomicWrite(join(this.#snapDir, `${id}.json`), JSON.stringify(data, null, 2));
-        created.push(id);
+        changed.push(`${id}.json`);
       }
-      await atomicWrite(this.#file, JSON.stringify(canonicalV2({
-        ...imported, revision: 0, updatedAt: this.#now(),
-      }), null, 2));
+      if (replace) {
+        for (const name of targets) {
+          if (seenSnapshotIds.has(name.slice(0, -5))) continue;
+          await unlink(join(this.#snapDir, name));
+          changed.push(name);
+        }
+      }
+      await atomicWrite(this.#file, JSON.stringify(canonicalV2(next), null, 2));
     } catch (error) {
-      for (const id of created) await unlink(join(this.#snapDir, `${id}.json`)).catch(() => {});
-      await unlink(this.#file).catch(() => {});
+      for (const name of changed.reverse()) {
+        const original = originals.get(name);
+        if (original === null) await unlink(join(this.#snapDir, name));
+        else await atomicWrite(join(this.#snapDir, name), original);
+      }
       throw error;
     }
-    return this.#public({ ...imported, revision: 0, updatedAt: this.#now() });
+    return this.#public(next);
   }
 
   /** 恢复默认：活动回「随时段变」、清备注/热点/位置；**图片保留**（素材不是状态）。 */

@@ -14,11 +14,14 @@
 
 ## 家
 
-「世界 → 从0开始的肥鱼大冒险 → 家」是打开这个世界的第一屏：一张 2D 房间，她此刻在家做什么（发呆 / 读书 / 刷视频 / 打牌 / 打游戏 / 画画 / 做饭 / 看窗外 / 睡觉 / 聊天），点一下换个姿势；「布置房间」里能换房间背景和每个姿势的图，还能写一句房间备注。
+「世界 → 从0开始的肥鱼大冒险 → 家」是打开这个世界的第一屏：一间暖色插画房间，活动、时间和住处显示在画面里。下面的一排活动胶囊可以切换十个姿势，窄屏可横滑；展开「布置与回忆」，就能布置房间、写计划、存快照、导入导出和复制待记文本。
 
-- **没图也能用**：默认是一间纯 CSS 的纸色房间（墙、窗、沙发、地毯），缺图只是少一张画，不会白屏。
+- **没图也能用**：内置宽、窄两种房间构图和原有十张 Q 版立绘，窄侧栏也能保留完整的房间画面。已上传的背景和已保存的站位仍优先；清空自传背景会换回内置房间。图片失败时显示示意房间和提示，不会白屏。
+- **轻微呼吸**：角色有很轻的待机起伏，系统开启「减少动态效果」或正在拖动布置时停止。房间插画来源见 [素材说明](assets/home/SOURCES.md)。
 - **不是记录**：这里显示的是房间里的样子，不是她真的做过这件事；面板不写生活记录、不推进任何行程。
 - **出门时只读**：显示「出门中 · 某地（逛了 1/3）」，在房间里换姿势不会影响正在走的行程。
+- **摆件与心愿**：当前家面板的纪念品摆件已关闭，也没有心愿入口；纪念品记录仍可在「回忆手账 → 珍藏柜」查看。
+- **房间布局导出/导入**：包含布局、图片引用和快照，不含图片字节；换机器需重新导入图片，单个导出 JSON 不能恢复图片。非空房间需明确确认覆盖，引用的图片须已在本机存在并通过校验；坏档保持只读，失败保留原档。
 - 素材规格、命名与十张贴图的对齐坐标见 [素材单](<E:/deep seek/素材单-鱼的家2D房间/素材单.md>)。
 
 ## 版本：0.4.4 → 0.8.0
@@ -26,11 +29,11 @@
 下游文档（用户手册、市场描述）一度停在 0.4.4，这里补一条线，细节仍以 [CHANGELOG.md](CHANGELOG.md) 为准：
 
 - **0.4.4** 新增第七个面板「家」：一张 2D 房间、十个活动、可换背景与每个姿势的图；房间状态单独存在 `fun/home/`，不写行程、不读别的插件。
-- **0.7.0** 家从 P0 推到 P5：站位改成 `{x, y, scale}` 并按 Q 版实测落地板、脚下接触阴影、随时段变色、可点热点、快照、画架选图、导出/导入房间；家同时成了入口（最近纪念品、未逛完的行程、第一个心愿、「今天想做什么」）；新增只读 `fun_home_state` 与写 `fun_home_activity`，`describe.json` 的工具数到 24。自动出门当时是「10:00–20:00 自己走一趟」。
-- **0.7.1** 把「自己出门」改成方案 B：`funHomeAutoGo`（许可）+ `funHomeAutoSlots`（时段，默认 `10:30,15:30,19:30`）都开且时段非空时，到点只推一条 internal 事件 `fun.home.free` 叫她先看当天日程（0.7.4 起取消时段与事件，见下）；**不读`鱼的每一天`的日程、不挑地方、不替她出门**。家里没上传角色图时改用随包内置的十张 Q 版立绘（约 1.2 MB），站位按 Q 版重新量过；修了画架选图不带 `kind` 必报 400 的问题；纪念品摆件因图标压字先不摆（`fun_home_state` 数据仍在，面板里把 `SHOW_KEEPSAKES` 改回 `true` 即恢复）。
-- **配置页现在 18 项**（`enabled` 由框架管）：`funOn` / `funSessionTTLMin` / `funAskReport` / `funTasteFromFeast` / `funHomeAutoGo` / `funStoryDM` / `funStoryTextOn` / `funStoryAuthorInChat` / `funStoryFree` / `funStoryFreeTurns` / `funStoryImages` / `funStoryAutoImages` / `funAutoSteps` / `funAutoCalls`，加上 0.7.3 归位的 `funStoryNodeLimit` / `funStoryDmUrl` / `funStoryDmModel` / `funStoryImageSource`。**API Key 不进配置**：仍在「出游 → 设置 → 高级」，只存本机 DPAPI 密文；自定义工作流也在那里。
+- **0.7.0** 家从 P0 推到 P5：站位改成 `{x, y, scale}` 并按 Q 版实测落地板、脚下接触阴影、随时段变色、可点热点、快照、画架选图、导出/导入房间布局（含图片引用，不含图片字节；换机器需重新导入图片）；家增加了未逛完的行程入口与「今天想做什么」（当前家面板不显示纪念品摆件，也没有心愿入口）；新增只读 `fun_home_state` 与写 `fun_home_activity`，`describe.json` 的工具数到 24。自动出门当时是「10:00–20:00 自己走一趟」。
+- **0.7.1** 把「自己出门」改成方案 B：`funHomeAutoGo`（许可）+ `funHomeAutoSlots`（时段，默认 `10:30,15:30,19:30`）都开且时段非空时，到点只推一条 internal 事件 `fun.home.free` 叫她先看当天日程（0.7.4 起取消时段与事件，见下）；**不读`鱼的每一天`的日程、不挑地方、不替她出门**。家里没上传角色图时改用随包内置的十张 Q 版立绘（约 1.2 MB），站位按 Q 版重新量过；修了画架选图不带 `kind` 必报 400 的问题；纪念品摆件因图标压字先不摆（当前仍关闭；纪念品记录保留，可在「回忆手账 → 珍藏柜」查看）。
+- **配置页现在 16 项**：3 项常用（`funOn` / `funAutoOuting` / `funShareAfter`）和 13 项高级，逐项默认值见下文「配置」；`enabled` 由框架管理，旧名 `funHomeAutoGo` / `funAskReport` 仅作兼容别名。主持方式、接口地址、模型名与 API Key 统一在「故事手账 → 设置 → 高级设置」配置；**API Key 不进普通配置**，只存本机 DPAPI 密文；自定义工作流也在该设置页。
 - **0.7.2** 是代码体检整改：六个只读故事查询加 10 分钟记忆化（重复问只回「没变化」，写操作立即失效，`full:true` 重取）；工具说明与提示词瘦身（实发 schema 9,472 → 9,216，`ENV_PROMPT` 1,202 → 903）；文字通道默认开，聊天里六个查询与开局推进都在，作者工具另有一个开关 `funStoryAuthorInChat`；`hmToMin` / `el()` / `feedback` 抽成共享模块，只读查询拆到 `src/story-read.js`。
-- **0.7.3** 是设置重组：故事长度、主持接口地址与模型、剧情图片来源搬进配置页（热改），旧 `story-node-limit.json` / `story-secrets.json` 密文里的地址与模型 / `story-images/settings.json` 的来源在首次启动时一次性迁移；「自动配图」开关移到出游页顶部；本地插画搬到「地点册 → 本地插画」；出游「设置」只剩「高级设置」（API Key、直连手动出图、自定义工作流）。面板 id 与页签名不变。
+- **0.7.3 当时**是设置重组：故事长度、主持接口地址与模型、剧情图片来源搬进配置页（热改；当前入口见下文「配置」），旧 `story-node-limit.json` / `story-secrets.json` 密文里的地址与模型 / `story-images/settings.json` 的来源在首次启动时一次性迁移；「自动配图」开关移到出游页顶部；本地插画搬到「地点册 → 本地插画」；出游「设置」只剩「高级设置」（API Key、直连手动出图、自定义工作流）。面板 id 与页签名不变。
 - **0.7.4** 把地点册改成「左栏分组 + 右侧封面列表」：左栏「我的地点册」六项带计数（全部 / 可玩 / 只是地点 / 故事 / 我的 / 住所），「整理与设置」三项（住所与默认画风 / 本地插画 / 从小世界迁入）；右栏搜索 + 分类 + 列表/卡片切换 + 封面缩略图行 + 「编辑地点」，窄屏左栏折成横向筛选。数据层、面板 id、编辑器与四个既有视图都不变。同一版把「允许她自己出门」改成只留许可：**不再有 `funHomeAutoSlots`，也不再推 `fun.home.free`**——几点算她自己的时间跟着「鱼的每一天」的「她自己的时间」走，那边叫醒她时她再按日程决定出不出门。`describe.json` 因此从 1 个事件变成 0 个。
 - **0.7.7** 两处面板体验修复：从回忆「从最近可继续检查点开分支」建好后直接跳到「出游」，不用再自己找；对话式出游的底部选项区可滚动，4 个选项不再被裁成 3 个（矮屏收起装饰性场景条，卡片高度固定）。存储、故事包格式与面板 id 不变。
 - **0.7.6** 修共同决定（两席同票）：异票时不再「只保留后投的那一票」，两票都留在票面上；空票面时两席都能先投，只剩一席没投时仍等那一席自己投，两票不一样时两席都能改自己那一票，改成一致才前进；异票僵住时也能直接回家。文字通道支持 `as: "fish"` 显式声明这一票是谁的（鱼先开口就记在她名下）。存储与故事包格式不变。
@@ -52,7 +55,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -CooRoot "E:\Coopanion" -
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -CooRoot "E:\Coopanion"
 ```
 
-安装属于后续人工流程，本轮不执行。以后安装并重启 Coo，面板 → 世界 →「从0开始的肥鱼大冒险」应为 `active`，普通配置页有 19 项；接口地址、模型与图片来源在配置页，API Key 在「出游 → 设置 → 高级」。
+安装属于后续人工流程，本轮不执行。以后安装并重启 Coo，面板 → 世界 →「从0开始的肥鱼大冒险」应为 `active`，配置组有 16 项（3 项常用、13 项高级）；主持方式、接口地址、模型与 API Key 在「故事手账 → 设置 → 高级设置」。剧情图片也可在该设置页选择关闭、委派或本机 ComfyUI，配置页仍保留图片总闸与来源等高级项。
 
 ## 故事工坊预览
 
@@ -78,15 +81,15 @@ v2 可在高级 JSON 中附加 `references`（最多 24 条）。每条使用 `{
 
 v2 节点可声明 owner/fish/joint，鱼自主只控制 fish，owner 必须通过用户按钮提交；共同选择按作者声明处理分歧，等待与超时不会变成同意。共同决定那一步：空票面时两席都能先投；只剩一席没投时，那一票只能由那一席自己投；两票不一样时两席都能改自己那一票，改成一致才前进。单人旧故事保持兼容；0.3.3 已移除双人预设故事，不影响作者自己编写双人作品。
 
-可选文本主持 `funStoryDM` 默认关闭。接口地址与模型名在配置页（`funStoryDmUrl` / `funStoryDmModel`，热改），API Key 在「出游 → 设置 → 高级 → 文本主持密钥」里填，是密码输入，失焦和保存后只显示掩码与「已保存 / 未设置」。地址与 Key 两项留空使用宿主 `cognition.request`；都填写则由本插件直连 OpenAI 兼容 `POST /chat/completions`（填写 `https://服务地址/v1` 或完整 `/chat/completions` 路径，不含 URL 凭据、查询或片段）。模型名按你的服务商填，例如 `deepseek-chat`、`qwen-plus`、`gpt-4o-mini`；留空则不发送 `model` 字段，由接口使用它自己的默认模型，宿主配置不受影响。仅 Windows 使用 DPAPI CurrentUser 加密密钥，密文单独保存在 `<dataDir>/fun/story-secrets.json`，地址与模型不在密文里；密钥由 Windows 用户环境保护，不与密文同文件。其他平台禁用自定义凭据保存，仍可使用宿主模型。密钥明文不进入 config/state、日志、工具回执、describe、提示词或作品导出。密钥只发送至配置里填写的接口，不发给宿主或其他插件；换机器或重装后需重填。「清除密钥」立即撤销旧请求和提议，随后删除密文；之后回到宿主模型，宿主不可用则明确提示，手动游玩始终可用。
+外接文本主持 `funStoryDM` 默认关闭，主持方式默认选「宿主默认」。在「故事手账 → 设置 → 高级设置」选择「外接接口」后，同处填写接口地址与模型名（`funStoryDmUrl` / `funStoryDmModel`）及 API Key；密钥是密码输入，失焦和保存后只显示掩码与「已保存 / 未设置」。宿主默认走宿主旁白会话；选外接并设置地址与 Key 后，由本插件直连 OpenAI 兼容 `POST /chat/completions`（填写 `https://服务地址/v1` 或完整 `/chat/completions` 路径，不含 URL 凭据、查询或片段）。模型名按你的服务商填，例如 `deepseek-chat`、`qwen-plus`、`gpt-4o-mini`；留空则不发送 `model` 字段，由接口使用它自己的默认模型，宿主配置不受影响。仅 Windows 使用 DPAPI CurrentUser 加密密钥，密文单独保存在 `<dataDir>/fun/story-secrets.json`，地址与模型不在密文里；密钥由 Windows 用户环境保护，不与密文同文件。其他平台禁用自定义凭据保存，仍可使用宿主模型。密钥明文不进入 config/state、日志、工具回执、describe、提示词或作品导出。密钥只发送至高级设置里填写的外接接口，不发给宿主或其他插件；换机器或重装后需重填。「清除密钥」立即撤销旧请求和提议，随后删除密文；之后回到宿主模型，宿主不可用则明确提示，手动游玩始终可用。
 
-主持严格只提议当前合法选项，须由当前行动者明确提交。每趟最多 6 次、每步最多 2 次（含重试、失败、取消）；请求前保存预算，重启后保留。已报告的实际 token 单独累计，未知用量不估算。接口等待最多 20 秒，401/403、429、超时与格式错误均给出固定安全提示；不回显地址、密钥或响应正文。取消或超时不会应用迟到提议，直连会中止本地 HTTP；宿主或上游已接收的请求仍可能计费。本地验证仅使用模拟 HTTP，不代表已验证任何真实模型服务。
+主持严格只提议当前合法选项，须由当前行动者明确提交。每趟最多 6 次、每步最多 2 次（含重试、失败、取消）；请求前保存预算，重启后保留。已报告的实际 token 单独累计，未知用量不估算。接口等待最多 120 秒，401/403、429、超时与格式错误均给出固定安全提示；不回显地址、密钥或响应正文。取消或超时不会应用迟到提议，直连会中止本地 HTTP；宿主或上游已接收的请求仍可能计费。本地验证仅使用模拟 HTTP，不代表已验证任何真实模型服务。
 
 故事动作保存包含内容与资源版本的检查点。回忆中可从可继续检查点创建新 runId，并保留来源和已消耗预算；分支不会覆盖源回忆，不写入正史探索、收藏、心愿或后续资格。事实摘要可复制，复制不会写入生活或长期记忆。
 
 「回忆」页每张卡有「移到回收站」：删掉的行程从回忆与纪念册移除，但会留在页面底部的「回收站（N）」里，可以恢复或彻底删除，也能一键清空。回收站最多 30 条、重启后仍在；纪念品架是独立收藏账本，删回忆不会拿走已经带回家的东西；正史完成记录也不会因此回退。
 
-剧情图片生成 `funStoryImages` 是独立的默认关闭开关。打开后在**配置页**填「剧情图片来源」；只有来源是本机 ComfyUI 时，「出游 → 设置 → 高级 → 直连出图」才显示「生成当前场景图片」按钮。委派来源靠出游页顶部的「自动配图」开关自动准备参数；回家时可取得委派回执。文字故事不等待图片，关闭时不发任何图片请求，只使用预制或显式导入插画。
+剧情图片生成 `funStoryImages` 默认关闭。在「故事手账 → 设置 → 高级设置」的「剧情图片来源」选择关闭、委派或本机 ComfyUI，并点「保存设置」；配置页也保留图片总闸与来源高级项。只有选择本机 ComfyUI 时，该设置页才显示 loopback 地址、「生成当前场景图片」按钮与自定义工作流。委派来源靠故事页顶部的「自动配图」开关自动准备参数；回家时可取得委派回执。文字故事不等待图片，关闭时不发任何图片请求，只使用预制或显式导入插画。
 
 |来源|谁执行 / 需要什么|失败与默认行为|图片位置|
 |---|---|---|---|
@@ -94,7 +97,7 @@ v2 节点可声明 owner/fish/joint，鱼自主只控制 fish，owner 必须通�
 |本机 URL，例如 `http://127.0.0.1:8188`|fun 直接调用本机 ComfyUI；只支持 loopback 根地址，无凭据/查询/hash/API路径。需要 ComfyUI 和可用传统 checkpoint|优先使用服务端返回的有效 default checkpoint，否则选第一个，固定 512×512、20 步 Euler workflow；30 秒总限时、8 MiB 图片上限，401/失败/无模型/错误格式保留原插画，可改用委派。Flux/SD3 等专用 workflow 可通过下面的自定义工作流接入|本插件 `<dataDir>/fun/story-images/` 随机图片 ID；ComfyUI 自己也会按 SaveImage 节点保存输出|
 |其他插件名 / 说明|fun 只输出结构化委派，主对话或指定插件执行；用户自行准备该插件|不探测私有状态，不假设插件API，不能执行就明确跳过|执行方管理|
 
-**自定义工作流（可选，仅直连本机 ComfyUI 时生效）**：在「出游 → 设置 → 高级 → 直连出图」的「自定义工作流」里贴 ComfyUI 的 **API 格式** JSON（界面里「Save (API Format)」导出），把正向提示词那段文字换成 `{{prompt}}`（必填）；想固定种子写 `{{seed}}`，不写则每次自动随机，避免 ComfyUI 按提示词缓存出同一张图。它会整体替换内置的 512×512 图：模型、尺寸、步数、LoRA 全由你的工作流决定，因此**不再查询 `/object_info/CheckpointLoaderSimple`**，出图取 `outputs` 里第一个带回 `images` 的节点（SaveImage 节点 ID 随意）。限制：≤ 32 KB、≤ 200 个节点、节点只接受 `class_type` / `inputs` / `_meta`；不合法时保存会被拒绝并保留原有工作流。工作流存在 `fun/story-images/settings.json`（只留工作流），来源在配置里；都不写 World 状态或普通配置。
+**自定义工作流（可选，仅直连本机 ComfyUI 时生效）**：在「故事手账 → 设置 → 高级设置 → 直连出图」的「自定义工作流」里贴 ComfyUI 的 **API 格式** JSON（界面里「Save (API Format)」导出），把正向提示词那段文字换成 `{{prompt}}`（必填）；想固定种子写 `{{seed}}`，不写则每次自动随机，避免 ComfyUI 按提示词缓存出同一张图。它会整体替换内置的 512×512 图：模型、尺寸、步数、LoRA 全由你的工作流决定，因此**不再查询 `/object_info/CheckpointLoaderSimple`**，出图取 `outputs` 里第一个带回 `images` 的节点（SaveImage 节点 ID 随意）。限制：≤ 32 KB、≤ 200 个节点、节点只接受 `class_type` / `inputs` / `_meta`；不合法时保存会被拒绝并保留原有工作流。工作流存在 `fun/story-images/settings.json`（只留工作流），来源在配置里；都不写 World 状态或普通配置。
 
 直连协议为 ComfyUI 的 `GET /object_info/CheckpointLoaderSimple` → `POST /prompt` → `GET /history/{prompt_id}` → `GET /view`。不访问宿主工具 HTTP 路由、不自动调用其他 World、不跟随重定向或外部图片 URL，因此不是越过 World 工具边界的内部 HTTP 旁路。取消/变更配置/继续故事会停止本地等待并拒绝迟到结果；ComfyUI 已排队任务可能仍执行。生成、轮询和下载均不占用故事动作队列。
 
@@ -102,11 +105,11 @@ v2 节点可声明 owner/fish/joint，鱼自主只控制 fish，owner 必须通�
 
 ### Configuration and authoring (0.3.3)
 
-In Fish Story World settings, the API URL and Key are password fields and the model name is a plain optional field. Blank URL and Key use host cognition; setting both calls OpenAI-compatible `POST /chat/completions` directly, and a blank model sends no `model` field so the endpoint applies its own default. Windows DPAPI CurrentUser encrypts URL and Key in `fun/story-secrets.json`; other platforms fail closed for custom credentials. No plaintext reaches ordinary configuration, state, logs, receipts or exports. Re-enter after changing machines or reinstalling. Clear revokes captured requests immediately and returns to host cognition. Limits remain 6 calls per trip / 2 per step, including failures and cancellations; timeout and upstream errors never echo credentials.
+In Story → Settings → Advanced settings, choose Host default (the default) or External endpoint. External mode shows a plain URL field, an optional model field and a password field for the API key together; choose this mode and set the URL and key to call OpenAI-compatible `POST /chat/completions` directly. A blank model sends no `model` field so the endpoint applies its own default. The URL and model remain configuration values; only the key is encrypted with Windows DPAPI CurrentUser in `fun/story-secrets.json`. Other platforms cannot save custom credentials. The plaintext key never enters ordinary configuration, state, logs, receipts or exports. Re-enter after changing machines or reinstalling. Clear revokes captured requests immediately and returns to host cognition. Limits remain 6 calls per trip / 2 per step, including failures and cancellations; timeout and upstream errors never echo credentials.
 
 Image generation is off by default. A blank source returns executable `imggen_draw` scene/outfits/prompt for the main conversation; Fish Image Studio is required. Without a verified discovery API its installation remains explicitly unknown, and the main conversation must report absence if that tool is missing. Other source text delegates to the named plugin or the conversation. Images belong to the executing plugin. An explicit loopback root URL instead opts into this plugin calling ComfyUI directly: traditional checkpoint, 512×512 workflow, 30 seconds total, maximum 8 MiB, no redirects or World tool routes. Direct images are stored under this plugin dataDir/fun/story-images (ComfyUI also saves its output); failures keep existing artwork. Text never waits. Turning the switch off sends no image requests.
 
-Write a story is collapsed by default and remembers expansion per World in browser localStorage; editing opens and scrolls to the shared editor. Collapsing an unsaved draft shows an Unsaved changes label. No story text or credentials are saved in browser storage. New installs include four approved built-in stories; upgrades back up story data and migrate only exact copies of promoted stories, preserving other creations, active trips and memories. The story-node limit is configurable in the top card of Story World settings; default is 16 and 0 means no node-count cap. This work does not install or publish the plugin.
+Write a story is collapsed by default and remembers expansion per World in browser localStorage; editing opens and scrolls to the shared editor. Collapsing an unsaved draft shows an Unsaved changes label. No story text or credentials are saved in browser storage. New installs include four approved built-in stories; upgrades back up story data and migrate only exact copies of promoted stories, preserving other creations, active trips and memories. The story-node limit is an Advanced item on the World configuration page; its default is 16 and 0 means no node-count cap. This work does not install or publish the plugin.
 
 ## 面板加载与开发构建
 
@@ -154,9 +157,9 @@ Write a story is collapsed by default and remembers expansion per World in brows
 
 | 键 | 默认 | 作用 |
 | --- | --- | --- |
-| `funStoryTextOn` | `false` | 允许从文字通道（QQ / 控制台）开始和推进故事。关掉时 `fun_story_start` / `fun_story_act` 明确报未开启，六个只读查询照常；面板永远可玩。World 看不到消息来源，所以这是「允许文字通道」的总开关，不能只对 QQ 生效。 |
-| `funStoryFree` | `false` | 允许 v3 场景包进入候选与开局。关掉时 v3 只显示「自由模式未开启」。 |
-| `funStoryFreeTurns` | `40` | 自由模式单趟回合上限（1 回合 = 1 次模型调用）；场景包自己写了更小的 `maxTurns` 就按更小的来。 |
+| `funStoryTextOn` | `true` | 允许从文字通道（QQ / 控制台）开始和推进故事。关掉时聊天里只留 `fun_story_candidates` / `fun_story_detail` 两个故事查询，其余故事工具不出现；面板永远可玩。World 看不到消息来源，所以这是「允许文字通道」的总开关，不能只对 QQ 生效。 |
+| `funStoryFree` | `true` | 允许 v3 场景包进入候选与开局。关掉时 v3 只显示「自由模式未开启」。 |
+| `funStoryFreeTurns` | `200` | 自由模式每段回合上限（5–200；每推进一回合需一次主持调用，鱼自己玩时另需一次鱼的决定调用）；场景包自己写了更小的 `maxTurns` 就按更小的来，一趟最多三段，需手动续段。 |
 
 ### 在聊天里怎么玩
 
@@ -423,35 +426,54 @@ fun_story_act      { tripId, stamp, intent: "close", confirm: true }
   - **珍藏柜**：跨趟攒下来的东西按地方归着——每样第一次是哪天拿到的、同一处买过几次；下面是每处的集齐进度（逛过几处 / 纪念品几件 / 拍过几个点），快逛遍的排前面。
 - **家** —— 一张 2D 房间与十个活动，见上一节。
 
-面板的查看与自动刷新只读，不改动出游状态。地点编辑、心愿管理、珍藏和未完行程恢复须明确点击才写入。面板每分钟刷新一次营业与时段信息。
+面板的查看与自动刷新只读，不改动出游状态。出发、批量推进、地点编辑、心愿管理、珍藏和未完行程恢复须明确点击才写入。面板每分钟刷新一次营业与时段信息。
 
-面板可处理已有的未完行程，不提供「点一下让她去这儿」——新行程的进门和游逛是**她自己**的动作，
-替她按下去就等于代码替她做决定，那和这个插件的立意相反（见下面「刻意没做的」）。
+「此刻去逛」顶部可选择地点与步数，再点「让她去逛」明确出发。默认 1 步只进门，2–8 步在同一地点批量逛；正在逛时显示「再逛 N 处」，继续当前行程，1 处也会真实推进。地点卡仍只看详情。按钮不代选故事选项、不买东西、不拍照；故事或待选项进行中会禁用并提示去故事手账。回执显示在按钮下方，遇选项、故事或没有新项目时提前停止。
 
-## 配置（`worlds.fun`，18 项，凭据不在普通配置中）
+故事的「鱼自己玩（选项）」与「鱼自己玩（自由）」旁有「这次走 N 步」（1–10，默认 1）和「批量自演 N 步」。仅在开关已开启、可由鱼推进、租约有效且当前动作完成后可用；点击后提交一批，显示完成步数、剩余步数、停下原因与逐步摘要，暂停本窗口的逐步循环供你查看。开关偏好不变，可以再次批量，或关掉再打开以恢复逐步游玩；原开关与不带 batch 的调用仍按原有单步流程运行。
+
+## 回执与批量推进
+
+`worlds.fun.funTerseReceipts` 默认 `false`，保留原版进门、游逛、回家回执。设为 `true` 后只缩短描写：可逛项目、纪念品、拍照点、吃喝品类与已记录的收获仍给全，配图提示改成短标记，详情可从面板取。固定样本的进门/游逛/回家目标为 120/120/150 字符；实际项目、收获或待选项很多时优先保留契约信息，不硬截字段。
+
+一次逛几处可用 `fun_go({place:"游乐场",steps:3})`。`steps` 为 1–8，省略或填 1 仍只进门；大于 1 才在同一地点内部调用游逛逻辑，逐处一句并汇总已有收获、剩余步数与下一处。没有新项目、出现待选项或正在进行故事时停下；故事须用 `fun_story_act` 按回合身份提交。批量不接受 `area/note/buy/photo/consume`，这些参数会在执行前被拒绝；实际买到、拍到或吃到的东西仍用单次 `fun_wander` 记录，批量不会代买或编造收获。
+
+已在故事面板明确开启鱼自主模式、拿到有效租约 `token` 后，可调用：
+
+```js
+fun_story_act({tripId, stamp, intent:"auto", token, batch:5})
+```
+
+`batch` 只用于 `auto`，默认 1、硬上限 10，每次有 90 秒推进窗口；面板 RPC 同样可用 `story.auto({tripId,stamp,token,batch:5})`，省略 `batch` 的原有面板单步协议照旧。批量要求已开启 `autoplay` 且租约仍有效，不会自行开启、续租失效授权或抢另一窗口的控制。每一步仍走原有预留额度、生成决定/台词、签票、验票与持久化流程；失败调用也计次。回执的 `batch` 给出 `completed`、`remaining`、每步摘要、最终状态与 `stop/reason`。额度用完、用户回合、共同决定待用户、待确认提议、`close`、需要续段、暂停、失败或超时均停止；不自动结束、不代用户确认、不自动开启下一段。重启后需重新明确授权，已花额度保留。
+
+## 配置（`worlds.fun`，配置组 16 项）
+
+配置组含 **3 项常用、13 项高级**（界面标题以「高级 · 」开头）；下表与配置页逐项对应。`enabled` 由框架的 World 开关管理，不计入这 16 项。
 
 | 键 | 默认 | 管什么 |
 |---|---|---|
 | `funOn` | `true` | 总开关。关掉=不注入场所清单，工具和面板照旧可用 |
-| `funSessionTTLMin` | `90` | 一趟挂多久就不再算「正在逛」；**不会催她回家，也不替她记** |
-| `funAskReport` | `true` | 回家回执要不要提醒她 `feast_life_play` 记一笔、跟主人说一句 |
-| `funTasteFromFeast` | `true` | 吃喝的味道去不去「鱼的每一天」拿（关掉就只说吃喝、一个字不提味道）。**不是自动探测**，装没装都要自己拨 |
-| `funHomeAutoGo` | `false` | 主人允许她自己出门；只是许可，不带时段，也不注册本插件的定时器。几点算她自己的时间跟着「鱼的每一天」；关着时提示词里没有这一段 |
-| `funStoryDM` | `false` | 可选文本主持；接口地址与模型在配置页，API Key 在「出游 → 设置 → 高级」，Windows DPAPI 加密 |
-| `funStoryNodeLimit` | `16` | 新建/导入故事最多几个节点；0 = 不限。旧 `story-node-limit.json` 首次启动迁移 |
-| `funStoryDmUrl` | `''` | 文本主持接口地址（OpenAI 兼容）；留空沿用宿主。API Key 不在配置里 |
-| `funStoryDmModel` | `''` | 文本主持模型名；留空由接口用自己的默认模型 |
-| `funStoryImageSource` | `''` | 剧情图片来源：空 = 委派「鱼的生图包」；loopback URL = 直连 ComfyUI；其他文本 = 指定插件 |
-| `funStoryTextOn` | `true` | 文字通道能不能开局 / 推进；关掉后聊天里只留两个故事查询 |
-| `funStoryAuthorInChat` | `false` | 聊天里也能用作者工具 `fun_story`；默认不挂，省约 1.1k 字符/轮 |
-| `funStoryFree` | `false` | 自由模式（v3 场景包） |
-| `funStoryFreeTurns` | `40` | 自由模式一段最多几回合（1 回合 = 1 次模型调用） |
-| `funStoryImages` | `false` | 剧情图片总闸；来源在配置页，默认委派，显式本机 URL 才可选直连 |
-| `funStoryAutoImages` | `true` | 自动准备配图参数（只对委派型来源）；开关也在出游页顶部 |
-| `funAutoSteps` | `20` | 鱼自己玩：每段最多几步 |
-| `funAutoCalls` | `6` | 鱼自己玩：每段最多几次决定（每次都是真实模型请求） |
+| `funAutoOuting` | `false` | 主人允许她自己出门；只是许可，不带自己的时段、叫醒或定时器。几点算她自己的时间跟着「鱼的每一天」；本插件不读对方日程、不挑地方、不替她出门 |
+| `funShareAfter` | `true` | 回家回执提醒她 `feast_life_play` 记一笔、跟主人说一句；只提醒，不代写日程 |
+| `funSessionTTLMin` | `90` | 高级。一趟多久不再算「正在逛」（15–480 分钟）；不会催她回家，也不替她记 |
+| `funTerseReceipts` | `false` | 高级。缩短进门、游逛、回家回执，保留可操作字段和实际收获，配图详情在面板查看 |
+| `funTasteFromFeast` | `true` | 高级。吃喝的味道去不去「鱼的每一天」拿（关掉只说吃喝、不提味道）；不是自动探测，装没装都要自己拨 |
+| `funStoryNodeLimit` | `16` | 高级。新建/导入故事最多几个节点；0 = 不限，单篇仍限 32 KB；改小不删除或阻断已有故事 |
+| `funStoryImages` | `false` | 高级。剧情图片总闸；故事手账高级设置也可选择关闭、委派或本机 ComfyUI；直连仍需手动触发 |
+| `funStoryAutoImages` | `true` | 高级。自动准备配图参数，只对委派型来源生效；故事页顶部也有同一开关，无行程或总闸关时禁用 |
+| `funStoryImageSource` | `''` | 高级。空 = 委派「鱼的生图包」；loopback 根地址 = 直连本机 ComfyUI；其他文本 = 交给指定插件。也可在故事手账高级设置选择来源 |
+| `funStoryTextOn` | `true` | 高级。文字通道能否开局/推进；关掉后聊天里只留 `fun_story_candidates` / `fun_story_detail` 两个故事查询，面板照常可玩 |
+| `funStoryAuthorInChat` | `false` | 高级。聊天里也能用作者工具 `fun_story`；默认不挂，面板创作不受影响 |
+| `funStoryFree` | `true` | 高级。默认允许 v3 自由场景包进入候选与开局，两种故事可同时存在 |
+| `funStoryFreeTurns` | `200` | 高级。自由模式每段最多 5–200 回合，场景包声明更小的 `maxTurns` 时取较小值；一趟最多三段，需手动续段 |
+| `funAutoSteps` | `20` | 高级。鱼自己玩每段最多几步（1–200），不限制你的手动操作 |
+| `funAutoCalls` | `6` | 高级。鱼自己玩每段最多几次决定（1–120）；自由模式每句另有一次主持调用，合计两次真实模型请求 |
 
-**没有自己的事件**：0.7.4 起 `funHomeAutoGo` 只是提示词里的许可，叫醒交给「鱼的每一天」的「她自己的时间」；本 World 不读对方的日程、不挑地方、不替她出门，也不再注册定时器或推 `fun.home.free`。
+**兼容旧键**：`funHomeAutoGo` → `funAutoOuting`（默认 `false`）；`funAskReport` → `funShareAfter`（默认 `true`）。旧配置仍可读取和迁移，配置组不重复显示这两个别名。
+
+**主持设置不在配置页**：`funStoryDM`（默认 `false`，即「宿主默认」）、`funStoryDmUrl`（默认空）、`funStoryDmModel`（默认空）仍在底层配置中保存，但统一在「故事手账 → 设置 → 高级设置」选择和填写。选「外接接口」才显示地址、模型与 API Key；密钥只存本机 Windows DPAPI 密文，不进普通配置。该页的修改需点「保存设置」。
+
+**没有自己的事件**：0.7.4 起「允许她自己出门」（现名 `funAutoOuting`，兼容旧名 `funHomeAutoGo`，默认 `false`）只是提示词里的许可，叫醒交给「鱼的每一天」的「她自己的时间」；本 World 不读对方的日程、不挑地方、不替她出门，也不再注册定时器或推 `fun.home.free`。
 
 ## 工具
 

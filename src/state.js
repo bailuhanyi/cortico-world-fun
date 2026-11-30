@@ -83,14 +83,14 @@ export function newState(day) {
 }
 
 export function newTripId(placeId, enteredAt, leftAt) {
-  return `${text(placeId, 40)}-${Number(enteredAt) || 0}-${Number(leftAt) || 0}`;
+  return `${text(placeId, 80)}-${Number(enteredAt) || 0}-${Number(leftAt) || 0}`;
 }
 
 function seedCollection(trips, timezone = 'Asia/Shanghai') {
   const entries = [];
   for (const trip of Array.isArray(trips) ? trips : []) {
     if (trip?.storyRun?.canonical === false) continue;
-    const placeId = text(trip?.placeId, 40);
+    const placeId = text(trip?.placeId, 80);
     const placeName = text(trip?.placeName, 40) || placeId;
     const day = tripDay(trip, timezone);
     for (const name of new Set(textList(trip?.souvenirs, 12, 40))) {
@@ -118,7 +118,7 @@ function stableTripId(raw) {
 function mergeCollection(existing, additions) {
   const map = new Map();
   for (const item of [...(Array.isArray(existing) ? existing : []), ...(Array.isArray(additions) ? additions : [])]) {
-    const placeId = text(item?.placeId, 40);
+    const placeId = text(item?.placeId, 80);
     const name = text(item?.name, 40);
     if (!placeId || !name) continue;
     const key = `${placeId}::${name}`;
@@ -195,7 +195,7 @@ function normalizeChoices(v) {
 const FREE_NAME_RE = /^[a-z0-9_-]{1,24}$/;
 
 /** 自由模式那一趟的持久状态；槽位合法性在读取时按场景包再裁一次。 */
-function normalizeFreeRun(raw) {
+function normalizeFreeRun(raw, party = []) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const turnCeiling = FREE_TURN_CAP * AUTO_SEGMENTS;
   const turn = Number.isSafeInteger(raw.turn) && raw.turn >= 0 ? Math.min(raw.turn, turnCeiling) : 0;
@@ -225,7 +225,7 @@ function normalizeFreeRun(raw) {
     const narration = entry.unstructured === true && typeof entry.narration === 'string'
       ? entry.narration.slice(0, 1500) : text(entry.narration, 900);
     if (!narration) return [];
-    const actions = normalizeFreeActions(entry.actions, entry.actions);
+    const actions = normalizeFreeActions(entry.actions, party);
     return [{ turn: Number.isSafeInteger(entry.turn) && entry.turn >= 0 ? entry.turn : 0, from: text(entry.from, 40),
       ...(entry.who ? { who: text(entry.who, 200) } : {}), say: typeof entry.say === 'string' ? entry.say.trim().slice(0, 1500) : '', narration,
       at: Number.isFinite(Number(entry.at)) ? Number(entry.at) : 0, ...(entry.unstructured === true ? { unstructured: true } : {}),
@@ -241,26 +241,28 @@ function normalizeStoryRun(raw) {
   const title = text(raw?.title, 80);
   if (!packId || !revision || !title) return {};
   const seq = Number.isSafeInteger(raw.seq) && raw.seq >= 0 ? raw.seq : 0;
+  const party = normalizeStoryParty(raw.party);
   const checkpoints = (Array.isArray(raw.checkpoints) ? raw.checkpoints : []).slice(-32).map((item) => {
     const id = text(item?.id, 80); const nodeId = text(item?.nodeId, 24);
     if (!id || !nodeId) return null;
+    const free = normalizeFreeRun(item?.free, party);
     return { id, nodeId, packId: text(item?.packId, 24) || packId, runId: text(item?.runId, 100) || null, revision: text(item?.revision, 60) || revision,
       resourceVersion: text(item?.resourceVersion, 80) || 'legacy-unknown',
       seq: Number.isSafeInteger(item?.seq) && item.seq >= 0 ? item.seq : 0,
       budget: storyBudget(item?.budget),
       progress: normalizeStoryProgress(item?.progress), events: textList(item?.events, 16, 120),
       visited: normalizeVisited(item?.visited), choices: normalizeChoices(item?.choices), timeline: normalizeTimeline(item?.timeline),
-      ...(normalizeFreeRun(item?.free) ? { free: normalizeFreeRun(item?.free) } : {}),
+      ...(free ? { free } : {}),
       pendingChoice: normalizePendingChoice(item?.pendingChoice), at: Number.isFinite(Number(item?.at)) ? Number(item.at) : 0 };
   }).filter(Boolean);
-  const free = normalizeFreeRun(raw.free);
+  const free = normalizeFreeRun(raw.free, party);
   return { storyRun: { packId, revision, title, endingNodeId: text(raw.endingNodeId, 24) || null, seq, budget: storyBudget(raw.budget), dmBudget: dmBudget(raw.dmBudget),
     ...(free ? { free } : {}),
     autoplay: raw.autoplay === true,
     freeCalls: Number.isSafeInteger(raw.freeCalls) && raw.freeCalls >= 0 ? Math.min(raw.freeCalls, AUTO_SEGMENTS * (FREE_TURN_CAP * 4 + 8)) : 0,
     forkToken: typeof raw.forkToken === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(raw.forkToken) ? raw.forkToken : null,
     participation: raw.participation === 'duo' ? 'duo' : 'solo',
-    party: normalizeStoryParty(raw.party),
+    party,
     runId: text(raw.runId, 100) || null, sourceRunId: text(raw.sourceRunId, 100) || null, sourceMemoryId: text(raw.sourceMemoryId, 100) || null,
     sourceCheckpointId: text(raw.sourceCheckpointId, 80) || null,
     canonical: raw.canonical !== false, resourceVersion: text(raw.resourceVersion, 80) || 'legacy-unknown', checkpoints } };
@@ -288,7 +290,7 @@ function isStoryPendingChoice(outing) {
 
 function normalizeTrip(raw, fallbackId = '') {
   if (!raw || typeof raw !== 'object') return null;
-  const placeId = text(raw.placeId, 40);
+  const placeId = text(raw.placeId, 80);
   if (!placeId) return null;
   return {
     id: fallbackId || text(raw.id, 100) || newTripId(placeId, raw.enteredAt, raw.leftAt),

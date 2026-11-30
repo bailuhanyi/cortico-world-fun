@@ -35,19 +35,20 @@ const DRAFT = {
   visited: [{ area: '海底隧道', note: '看了很久' }], souvenirs: [], photos: [], events: [],
 };
 
-async function mount(t, { seed = null } = {}) {
+async function mount(t, { seed = null, now = NOW } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'fun-home-entry-'));
+  let currentNow = now;
   if (seed) {
     await mkdir(join(dir, 'fun'), { recursive: true });
     await writeFile(join(dir, 'fun', 'state.json'), JSON.stringify(seed), 'utf8');
   }
   const world = new FunWorld({
-    cfg: { ...DEFAULTS, enabled: true }, dataDir: dir, timezone: TZ, now: () => NOW, persist: () => {},
+    cfg: { ...DEFAULTS, enabled: true }, dataDir: dir, timezone: TZ, now: () => currentNow, persist: () => {},
   });
   await world.start({ log: { info() {}, warn() {} } });
   cleanup(t, dir, world);
   const call = (method, payload) => world.webUi('zh').invoke('home', method, payload === undefined ? [] : [payload]);
-  return { dir, world, call, stateFile: join(dir, 'fun', 'state.json') };
+  return { dir, world, call, setNow: (value) => { currentNow = value; }, stateFile: join(dir, 'fun', 'state.json') };
 }
 
 test('空数据：不硬摆纪念品、没有未完行程、没有心愿；房间不退化', async (t) => {
@@ -90,6 +91,55 @@ test('未完行程：票笺列出地点与进度；继续后同一趟 id、runId
   assert.equal(stored.session.id, 'draft-1', '同一趟 id / runId 不变');
   assert.equal(stored.draft, null);
   assert.equal(stored.session.visited.length, 1, '进度没有丢');
+});
+
+test('活动中的同日行程随可控时钟从活跃变过期，但仍显示在外面且只读', async (t) => {
+  const session = {
+    ...DRAFT, id: 'same-day-session', enteredAt: NOW - HOUR, lastAt: NOW - 30 * 60000,
+  };
+  const { call, setNow, stateFile } = await mount(t, {
+    seed: { day: '2026-11-22', session, draft: null, trips: [], wishes: [] },
+  });
+  const before = await readFile(stateFile);
+
+  const live = await call('state');
+  assert.equal(live.trip.mode, 'out');
+  assert.equal(live.trip.placeName, '海洋馆');
+  assert.deepEqual(await readFile(stateFile), before, '读取活跃行程不落盘');
+
+  setNow(NOW + 2 * HOUR);
+  const expired = await call('state');
+  assert.equal(expired.trip.mode, 'out', '同日超时仍是正在外面，不伪装成未完草稿');
+  assert.equal(expired.trip.placeName, '海洋馆');
+  assert.equal(expired.resume, null, '同日超时不显示跨天继续票笺');
+  assert.deepEqual(await readFile(stateFile), before, '读取过期行程也不落盘');
+});
+
+test('跨天过期行程只读显示为草稿，resume 后才继续并写入原 id', async (t) => {
+  const previousNight = Date.parse('2026-11-21T23:50:00+08:00');
+  const session = {
+    ...DRAFT, id: 'overnight-session', enteredAt: previousNight - 40 * 60000, lastAt: previousNight,
+  };
+  const { call, setNow, stateFile } = await mount(t, {
+    seed: { day: '2026-11-21', session, draft: null, trips: [], wishes: [] }, now: previousNight,
+  });
+  const before = await readFile(stateFile);
+  assert.equal((await call('state')).trip.mode, 'out', '先在同一进程里启动活跃行程');
+  setNow(NOW);
+
+  const state = await call('state');
+  assert.equal(state.trip.mode, 'draft');
+  assert.equal(state.trip.placeName, '海洋馆');
+  assert.deepEqual(state.resume, { id: 'overnight-session', placeName: '海洋馆', visited: 1, total: 6 });
+  assert.deepEqual(await readFile(stateFile), before, '跨天降级只是只读投影，不改原存档');
+  await call('state');
+  assert.deepEqual(await readFile(stateFile), before, '重复读取也不写状态');
+
+  const resumed = await call('resume', { id: 'overnight-session' });
+  assert.equal(resumed.trip.mode, 'out');
+  const stored = JSON.parse(await readFile(stateFile, 'utf8'));
+  assert.equal(stored.session.id, 'overnight-session');
+  assert.equal(stored.draft, null);
 });
 
 test('旧心愿保留在存档，但不再进入家面板状态', async (t) => {

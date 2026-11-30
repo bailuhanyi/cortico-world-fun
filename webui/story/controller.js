@@ -4,7 +4,7 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
   const win = environment.window ?? globalThis.window;
   const state = {
     snapshot: null, loading: true, busy: '', error: '', notice: '', reason: '', dmBusy: false,
-    autoRunning: false, autoAuthorized: false, autoplay: false, recovering: false, ready: false,
+    autoRunning: false, autoAuthorized: false, autoplay: false, recovering: false, ready: false, batch: null,
   };
   let mounted = !ctx.signal?.aborted;
   let generation = 0;
@@ -40,10 +40,11 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
   async function call(method, payload, opts = {}) {
     if (typeof ctx.storyCall !== 'function') throw new Error('故事面板尚未连接调用适配器，请提供 ctx.storyCall。');
     const result = await ctx.storyCall(method, payload, {
-      timeoutMs: ['say', 'decide', 'dmPropose', 'improvise'].includes(method) ? 150000 : 20000,
+      timeoutMs: method === 'auto' && payload?.batch !== undefined ? 100000
+        : ['say', 'decide', 'dmPropose', 'improvise'].includes(method) ? 150000 : 20000,
       ...(opts.keepalive ? {} : { signal: ctx.signal }), ...opts,
     });
-    if (!result || result.ok !== true) throw new Error(description(result?.error ?? '服务没有返回可确认的结果。'));
+    if (!result || result.ok !== true && !(method === 'auto' && payload?.batch !== undefined && result.batch)) throw new Error(description(result?.error ?? '服务没有返回可确认的结果。'));
     return result;
   }
   function apply(snapshot) {
@@ -226,6 +227,9 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
           }
           if (!next || next.state !== 'active') { invalidate(); state.notice = '这一趟已收好，可以去回忆里翻看。'; break; }
           // Leave a readable beat after confirmed state; invalidation cancels it.
+          state.busy = '';
+          state.autoRunning = false;
+          emit();
           await pace();
           if (!alive() || hidden() || !state.autoAuthorized || generation !== epoch) break;
         } catch (error) {
@@ -242,10 +246,68 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
     try { await job; } finally { if (autoJob === job) autoJob = null; emit(); }
   }
 
+  function canBatch() {
+    const current = trip();
+    const autonomy = state.snapshot?.autonomy;
+    return alive() && !hidden() && state.ready && !state.loading && !state.recovering && !state.busy
+      && !mutationJob && !modeJob && !pauseJob && state.autoplay && autonomy?.enabled && autonomy.token
+      && !autonomy.stop && current?.state === 'active' && current.actor !== 'owner'
+      && !(current.pending?.actor === 'joint' && current.actor !== 'fish')
+      && !current.blocked && !['close', 'blocked', 'resume'].includes(current.step)
+      && !state.snapshot?.dm?.pending && !state.snapshot?.dm?.proposal;
+  }
+
+  function prepareBatch() {
+    if (!canBatch() || !state.autoAuthorized) return;
+    invalidate();
+    state.notice = '正在选择本次批量步数，逐步游玩已暂停；点批量自演继续。';
+  }
+
+  async function runBatch(batch) {
+    if (!canBatch() || !Number.isSafeInteger(batch) || batch < 1 || batch > 10) return;
+    const payload = { ...identityPayload(), token: token(), batch };
+    invalidate();
+    const epoch = generation;
+    const previousAuto = autoJob;
+    state.busy = '正在批量自演';
+    state.error = '';
+    state.batch = null;
+    const job = (async () => {
+      try {
+        if (previousAuto) await previousAuto;
+        if (!alive() || hidden() || generation !== epoch) return;
+        const snapshot = await call('auto', payload);
+        if (!alive()) return;
+        state.batch = snapshot.batch ?? null;
+        if (generation !== epoch || hidden()) { await recover('模式已改变，请核对批量结果。'); return; }
+        apply(snapshot);
+        if (!snapshot.ok) state.error = snapshot.error || snapshot.batch?.reason || '批量自演未完成。';
+        state.notice = '本次批量已停下；可再次批量推进，或重新打开开关继续逐步游玩。';
+      } catch (error) {
+        if (alive()) await recover(error);
+      } finally {
+        if (mutationJob === job) mutationJob = null;
+        state.busy = '';
+        emit();
+      }
+    })();
+    mutationJob = job;
+    emit();
+    await job;
+  }
+
   async function setMode(enabled) {
     // Invalidate synchronously, before waiting on any network operation.
     if (!enabled) { invalidate(); state.autoRunning = false; }
-    if (!alive() || modeJob || mutationJob || !state.ready || state.recovering) { emit(); return; }
+    if (!alive() || modeJob || mutationJob || !state.ready || state.recovering) {
+      if (!enabled && mutationJob) {
+        const pending = mutationJob;
+        await pause('已暂停本次推进，请核对实际进度。');
+        await pending;
+        if (alive()) await setMode(false);
+      }
+      emit(); return;
+    }
     const current = trip();
     if (!current || current.state !== 'active') return;
     if (enabled && state.snapshot?.autonomy?.stop) {
@@ -446,5 +508,5 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
   win?.addEventListener('pagehide', onPageHide);
   ctx.signal?.addEventListener('abort', dispose, { once: true });
   void refresh({ initial: true });
-  return { state, refresh, mutate, setMode, pause, fork, continueSegment, substitute, proposeDM, cancelDM, applyDM, dispose };
+  return { state, refresh, mutate, setMode, pause, canBatch, prepareBatch, runBatch, fork, continueSegment, substitute, proposeDM, cancelDM, applyDM, dispose };
 }

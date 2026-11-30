@@ -128,12 +128,12 @@ ok(cfgPaths.every((p) => p.startsWith('worlds.fun.')), `配置路径都在 world
 const PANEL_ONLY_KEYS = ['funStoryDM', 'funStoryDmUrl', 'funStoryDmModel'];
 const configKeys = Object.keys(DEFAULTS)
   .filter((key) => !['enabled', 'funAskReport', 'funHomeAutoGo', ...PANEL_ONLY_KEYS].includes(key));
-ok(cfgPaths.length === configKeys.length && cfgPaths.length === 15,
-  `面板配置项保持 3 个常用项 + 12 个高级项（实际 ${cfgPaths.length}）`);
+ok(cfgPaths.length === configKeys.length && cfgPaths.length === 16,
+  `面板配置项保持 3 个常用项 + 13 个高级项（实际 ${cfgPaths.length}）`);
 const configProperties = ui.config[0].schema.properties;
 const ordinaryCount = Object.values(configProperties).filter((property) => !String(property.title).startsWith('高级 · ')).length;
 const advancedCount = Object.values(configProperties).filter((property) => String(property.title).startsWith('高级 · ')).length;
-ok(ordinaryCount === 3 && advancedCount === 12, `普通 ${ordinaryCount} 项、高级 ${advancedCount} 项`);
+ok(ordinaryCount === 3 && advancedCount === 13, `普通 ${ordinaryCount} 项、高级 ${advancedCount} 项`);
 for (const key of PANEL_ONLY_KEYS) {
   ok(!cfgPaths.includes(`worlds.fun.${key}`), `${key} 只在故事手账设置里，不进配置页`);
 }

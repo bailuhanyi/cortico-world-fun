@@ -54,7 +54,7 @@ export function describePack(row, venue, nowMin, visits, completedStoryIds = [],
 export function describeMemory(trip) {
   const run = trip.storyRun;
   if (run?.free) {
-    const free = normalizeFreeState(run.free);
+    const free = normalizeFreeState(run.free, undefined, run.party);
     const summary = [`${free.ended ? '完整' : '中途结束'}：${run.title}`, trip.placeName, free.summary,
       free.log.length ? `实际经过：${free.log.slice(-6).map((entry) => `${entry.say ? `${entry.from || '有人'}说「${entry.say}」；` : ''}${entry.narration}`).join('；')}` : '']
       .filter(Boolean).join('。').slice(0, 900);
@@ -89,7 +89,7 @@ export function freeStoryStamp(id, run, free, isDraft) {
 export function freeTripView(outing, row, venue, isDraft, freeTurnLimit) {
   const run = outing.storyRun;
   const setting = row.pack.setting ?? {};
-  const free = normalizeFreeState(run.free, setting);
+  const free = normalizeFreeState(run.free, setting, run.party);
   const maxTurns = effectiveMaxTurns(row.pack, freeTurnLimit);
   const turnsLeft = freeTurnsLeft(free, maxTurns);
   const canContinue = freeCanContinue(free, maxTurns);
@@ -297,15 +297,26 @@ export class StoryAutonomy {
   }
 
   /** 提交前验票：面板不能凭空造一句「鱼说的话」。 */
-  takeLine(trip, token, ticket, now) {
+  takeLine(trip, token, ticket, now, rawLimits) {
     if (!this.#matches(trip.id, token, now)) return storyFailure('自主游玩已暂停，请重新开启或手动继续。');
+    if (trip.actor === 'owner') return storyFailure('当前是用户回合，鱼的自主模式不能提交。');
+    const limits = autoLimits(rawLimits);
+    if (storyBudget(trip.budget).steps >= limits.steps) {
+      this.clear();
+      return storyFailure(this.#stopNote('steps', limits));
+    }
     if (trip.step !== 'say') return storyFailure('当前不是自由模式的一句话回合。');
     const signed = this.#lease.line;
     if (!signed || !ticket || ticket !== signed.ticket || signed.stamp !== trip.stamp) return storyFailure('没有当前这一屏的已核验台词。');
     delete this.#lease.line;
-    this.#lease.expires = now + LEASE_MS;
-    this.#lease.deadline = now + 90_000;
+    this.#lease.expires = Math.max(this.#lease.expires, now + CALL_LEASE_MS);
+    this.#lease.deadline = Math.max(this.#lease.deadline, now + CALL_LEASE_MS);
     return { ok: true, say: signed.say };
+  }
+
+  completeLine(tripId, token, now) {
+    if (!this.#matches(tripId, token, now)) return;
+    this.#lease.expires = Math.min(this.#lease.deadline, now + LEASE_MS);
   }
 
   take(trip, token, ticket, now, rawLimits) {

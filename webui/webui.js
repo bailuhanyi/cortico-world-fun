@@ -27,9 +27,14 @@ import { el, errorCard, feedback, heading } from './dom.js';
 import { venueArtwork, souvenirArtwork, souvenirCategory } from './artwork.js';
 
 const CSS = `
-.fun{--f-line:var(--border,#e3e4e3);--f-ink:var(--foreground,#1b1a1e);--f-dim:var(--muted-foreground,#5c5c60);--f-card:var(--surface,#fbfbfb);--f-soft:color-mix(in srgb,var(--surface,#fbfbfb) 92%,var(--foreground,#1b1a1e));--f-accent:var(--accent,#00a870);--f-warm:#e0862f;--f-mint:#00a870;font:13px/1.6 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--f-ink);padding:4px 2px 24px}
+.fun{--f-line:var(--border,#e3e4e3);--f-ink:var(--foreground,#1b1a1e);--f-dim:var(--muted-foreground,#5c5c60);--f-card:var(--surface,#fbfbfb);--f-soft:color-mix(in srgb,var(--surface,#fbfbfb) 92%,var(--foreground,#1b1a1e));--f-accent:var(--accent,#00a870);--f-warm:#e0862f;--f-mint:#00a870;--f-link:color-mix(in srgb,var(--f-accent) 58%,var(--f-ink));--f-status-open:color-mix(in srgb,var(--f-accent) 68%,var(--f-ink));--f-status-out:color-mix(in srgb,#a45d1b 68%,var(--f-ink));font:13px/1.6 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--f-ink);padding:4px 2px 24px}
 .fun *{box-sizing:border-box}
-.fun-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.fun-panel-tabs{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--border,#e3e4e3);margin:0 0 14px;padding:0 2px;overflow-x:auto;scrollbar-width:thin}
+ .fun-panel-tabs button{flex:0 0 auto;min-height:38px;padding:6px 13px;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;color:var(--muted-foreground,#5c5c60);font:600 13px/1.4 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);cursor:pointer;white-space:nowrap}
+ .fun-panel-tabs button:hover{color:var(--foreground,#1b1a1e);background:color-mix(in srgb,var(--accent,#00a870) 8%,transparent)}
+ .fun-panel-tabs button[aria-selected="true"]{color:var(--foreground,#1b1a1e);border-bottom-color:var(--accent,#00a870);background:color-mix(in srgb,var(--accent,#00a870) 10%,transparent);font-weight:700}
+ .fun-panel-tabs button:focus-visible{outline:2px solid var(--accent,#00a870);outline-offset:-2px}
+ .fun-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .fun input,.fun select,.fun button{font:inherit;color:inherit;background:var(--f-card);border:1px solid var(--f-line);border-radius:var(--radius-sm,6px);padding:5px 9px;outline:none}
 .fun input:focus,.fun select:focus{border-color:var(--f-accent)}
 .fun-search{flex:1;min-width:140px}
@@ -93,8 +98,8 @@ const CSS = `
 .fun-card-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 .fun-card-name{font-weight:600;font-size:13.5px}
 .fun-card-state{font-size:11.5px;color:var(--f-dim);white-space:nowrap;margin-left:auto}
-.fun-card-state-open{color:var(--f-mint)}
-.fun-card-state-soon{color:var(--f-warm)}
+.fun-card-state-open{color:var(--f-status-open)}
+.fun-card-state-soon{color:var(--f-status-out)}
 .fun-card-arrow{font-size:11px;color:var(--f-dim);width:11px;text-align:center;flex:none}
 .fun-card-active .fun-card-arrow{color:var(--f-accent)}
 .fun-card-desc{font-size:12px;color:var(--f-dim);margin-top:4px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
@@ -133,7 +138,7 @@ const CSS = `
 .fun-stat b{display:block;font-size:17px;font-weight:600;line-height:1.25}
 .fun-stat span{font-size:11.5px;color:var(--f-dim)}
 .fun-empty{padding:22px 12px;text-align:center;color:var(--f-dim);font-size:12.5px}
-.fun-err{border:1px solid #d9534f;border-radius:var(--radius-sm,6px);padding:10px 12px;color:#d9534f;background:color-mix(in srgb,#d9534f 10%,transparent);font-size:12.5px}
+.fun-err{border:1px solid #d9534f;border-radius:var(--radius-sm,6px);padding:10px 12px;color:#a63d38;background:color-mix(in srgb,#d9534f 10%,transparent);font-size:12.5px}.fun-error-state{display:grid;place-items:center;min-height:220px;padding:20px}.fun-error-card{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;width:min(100%,460px);text-align:center;color:var(--f-ink)}.fun-error-icon{font-size:18px}.fun-error-card button{font:inherit;padding:5px 12px;border:1px solid currentColor;border-radius:999px;background:var(--f-card);color:inherit;cursor:pointer}.fun-error-card button:focus-visible{outline:2px solid var(--f-accent);outline-offset:2px}.fun-feedback .fun-error-card[data-retained="true"]{margin:0;padding:6px 10px;border:0;background:transparent;font-size:11.5px}
 /* 轻手账：跟随宿主主题，只用少量色彩区分内容层次。 */
 .fun{font-size:14px;line-height:1.65;padding:8px 4px 24px;--f-round:12px}
 .fun button,.fun input,.fun select{min-height:34px}
@@ -156,7 +161,7 @@ const CSS = `
 .fun-tabs,.fun-filters{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0 16px}
 .fun-tabs button,.fun-filters button{border-radius:999px;padding:5px 13px;background:transparent}
 .fun-tabs button[aria-pressed="true"],.fun-filters button[aria-pressed="true"]{border-color:var(--f-accent);color:var(--f-ink);background:color-mix(in srgb,var(--f-accent) 12%,var(--f-card));font-weight:600}
-.fun-stats{gap:18px;background:var(--f-soft);border:none}.fun-stat b{font-size:21px}.fun-stat span{font-size:12px}
+.fun-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:14px 16px;background:var(--f-soft);border:none}.fun-stat b{font-size:21px}.fun-stat span{font-size:12px}
 .fun-trip-head{flex-wrap:wrap}.fun-trip-name{font-size:14px}.fun-trip-when{white-space:normal}
 .fun-date{margin:20px 0 10px;font-size:12px;color:var(--f-dim);font-weight:600;display:flex;align-items:center;gap:10px}
 .fun-date:after{content:'';height:1px;background:var(--f-line);flex:1}
@@ -173,7 +178,7 @@ const CSS = `
 .fun-feedback:empty{display:none}.fun-feedback{margin:10px 0}.fun-feedback .fun-err{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .fun-loading{padding:18px;color:var(--f-dim);font-size:13px}.fun-empty{border:1px dashed var(--f-line);border-radius:var(--f-round);margin:10px 0;background:var(--f-soft)}
 @media(max-width:420px){.fun{padding-inline:0}.fun-live,.fun-trip,.fun-form{padding:12px}.fun-stats{gap:12px}.fun-detail-cols,.fun-form-grid{grid-template-columns:1fr}.fun-detail-top{flex-wrap:wrap}.fun-trip-actions{flex-wrap:wrap}}
-.fun-art{display:block;color:color-mix(in srgb,var(--f-ink) 64%,var(--f-card));background:color-mix(in srgb,var(--f-accent) 5%,var(--f-card));border-radius:8px;margin-bottom:10px;overflow:hidden;pointer-events:none}.fun-art svg{display:block;width:100%;height:116px}.fun-art-detail svg{height:160px}.fun-icon{display:inline-flex;vertical-align:middle;flex:none;width:22px;height:22px;color:var(--f-dim);margin-right:5px}.fun-icon svg{width:100%;height:100%}.fun-keepsake>summary .fun-icon{width:32px;height:32px;margin-bottom:5px}.fun-recommendations{margin:18px 0 20px}.fun-recommendations h3{font-size:16px;margin:0 0 3px}.fun-recommend-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(218px,100%),1fr));gap:12px;margin-top:10px}.fun-recommend-card{padding:13px;border:1px solid var(--f-line);border-radius:var(--f-round);background:var(--f-card);cursor:pointer;transition:border-color .15s,background .15s}.fun-recommend-card:hover{border-color:var(--f-accent)}.fun-recommend-card:focus-visible{outline:2px solid var(--f-accent);outline-offset:3px}.fun-recommend-name{font-weight:650;font-size:15px}.fun-recommend-reason{margin-top:7px;color:var(--f-dim);font-size:12px}.fun-management{margin:16px 0;color:var(--f-dim);font-size:12px}.fun-management>summary{cursor:pointer;padding:6px 0}.fun-management .fun-bar{margin-top:8px}.fun-detail-actions{flex-wrap:wrap}.fun-detail-edit{border-color:var(--f-line);color:var(--f-dim)}.fun-album-filters{display:grid;grid-template-columns:minmax(160px,2fr) minmax(130px,1fr) minmax(130px,1fr);gap:8px;margin:14px 0}.fun-link{background:transparent!important;color:var(--f-accent)!important;font-size:12px!important;min-height:30px!important}.fun-inspector{margin-top:10px;padding:12px;border:1px solid var(--f-line);border-radius:10px;background:var(--f-soft)}.fun-inspector h4{margin:0 0 4px}.fun-inline-status{font-size:12px;color:var(--f-dim);padding:8px 0}.fun-timeline{list-style:none;padding:0;margin:8px 0}.fun-timeline-block{border-left:2px solid var(--f-line);padding:0 0 12px 13px;margin-left:4px}.fun-timeline-block:last-child{padding-bottom:2px}.fun-timeline-area{font-size:13px;font-weight:600;margin-bottom:5px}.fun-timeline-row{display:grid;grid-template-columns:minmax(78px,auto) 1fr;gap:10px;font-size:12.5px;margin:5px 0;overflow-wrap:anywhere}.fun-timeline-time{color:var(--f-dim);font-size:11px;font-variant-numeric:tabular-nums}.fun-timeline-choice{border-left:2px solid color-mix(in srgb,var(--f-accent) 40%,var(--f-line));margin:5px 0 5px 10px;padding-left:8px}.fun-timeline-event{margin:6px 0}.fun-timeline-source{font-size:11px;color:var(--f-dim)}.fun-recommend-card,.fun-inspector,.fun-feedback,.fun-outing-result{animation:fun-appear .16s ease-out}@keyframes fun-appear{from{opacity:.4;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}.fun-trip-detail,.fun-detail,.fun-inspector{overflow-wrap:anywhere}.fun{--f-art-warm:color-mix(in srgb,#e9b97e 63%,var(--f-card));--f-art-mint:color-mix(in srgb,#79b7a6 62%,var(--f-card));--f-art-blue:color-mix(in srgb,#7cacc2 62%,var(--f-card));--f-art-pink:color-mix(in srgb,#ce91af 56%,var(--f-card))}@media(max-width:560px){.fun-album-filters{grid-template-columns:1fr}.fun-timeline-row{grid-template-columns:78px 1fr}.fun-art-detail svg{height:128px}}@media(prefers-reduced-motion:reduce){.fun *{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+.fun-art{display:block;color:color-mix(in srgb,var(--f-ink) 64%,var(--f-card));background:color-mix(in srgb,var(--f-accent) 5%,var(--f-card));border-radius:8px;margin-bottom:10px;overflow:hidden;pointer-events:none}.fun-art svg{display:block;width:100%;height:116px}.fun-art-detail svg{height:160px}.fun-icon{display:inline-flex;vertical-align:middle;flex:none;width:22px;height:22px;color:var(--f-dim);margin-right:5px}.fun-icon svg{width:100%;height:100%}.fun-keepsake>summary .fun-icon{width:32px;height:32px;margin-bottom:5px}.fun-recommendations{margin:18px 0 20px}.fun-recommendations h3{font-size:16px;margin:0 0 3px}.fun-recommend-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(218px,100%),1fr));gap:12px;margin-top:10px}.fun-recommend-card{padding:13px;border:1px solid var(--f-line);border-radius:var(--f-round);background:var(--f-card);cursor:pointer;transition:border-color .15s,background .15s}.fun-recommend-card:hover{border-color:var(--f-accent)}.fun-recommend-card:focus-visible{outline:2px solid var(--f-accent);outline-offset:3px}.fun-recommend-name{font-weight:650;font-size:15px}.fun-recommend-reason{margin-top:7px;color:var(--f-dim);font-size:12px}.fun-management{margin:16px 0;color:var(--f-dim);font-size:12px}.fun-management>summary{cursor:pointer;padding:6px 0}.fun-management .fun-bar{margin-top:8px}.fun-detail-actions{flex-wrap:wrap}.fun-detail-edit{border-color:var(--f-line);color:var(--f-dim)}.fun-album-filters{display:grid;grid-template-columns:minmax(160px,2fr) minmax(130px,1fr) minmax(130px,1fr);gap:8px;margin:14px 0}.fun-link{background:transparent!important;color:var(--f-link)!important;font-size:12px!important;min-height:30px!important}.fun-inspector{margin-top:10px;padding:12px;border:1px solid var(--f-line);border-radius:10px;background:var(--f-soft)}.fun-inspector h4{margin:0 0 4px}.fun-inline-status{font-size:12px;color:var(--f-dim);padding:8px 0}.fun-timeline{list-style:none;padding:0;margin:8px 0}.fun-timeline-block{border-left:2px solid var(--f-line);padding:0 0 12px 13px;margin-left:4px}.fun-timeline-block:last-child{padding-bottom:2px}.fun-timeline-area{font-size:13px;font-weight:600;margin-bottom:5px}.fun-timeline-row{display:grid;grid-template-columns:minmax(78px,auto) 1fr;gap:10px;font-size:12.5px;margin:5px 0;overflow-wrap:anywhere}.fun-timeline-time{color:var(--f-dim);font-size:11px;font-variant-numeric:tabular-nums}.fun-timeline-choice{border-left:2px solid color-mix(in srgb,var(--f-accent) 40%,var(--f-line));margin:5px 0 5px 10px;padding-left:8px}.fun-timeline-event{margin:6px 0}.fun-timeline-source{font-size:11px;color:var(--f-dim)}.fun-recommend-card,.fun-inspector,.fun-feedback,.fun-outing-result{animation:fun-appear .16s ease-out}@keyframes fun-appear{from{opacity:.4;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}.fun-trip-detail,.fun-detail,.fun-inspector{overflow-wrap:anywhere}.fun{--f-art-warm:color-mix(in srgb,#e9b97e 63%,var(--f-card));--f-art-mint:color-mix(in srgb,#79b7a6 62%,var(--f-card));--f-art-blue:color-mix(in srgb,#7cacc2 62%,var(--f-card));--f-art-pink:color-mix(in srgb,#ce91af 56%,var(--f-card))}@media(max-width:560px){.fun-album-filters{grid-template-columns:1fr}.fun-timeline-row{grid-template-columns:78px 1fr}.fun-art-detail svg{height:128px}}@media(prefers-reduced-motion:reduce){.fun *{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 
 
 
@@ -470,6 +475,8 @@ function mountPlaces(ctx) {
   const historyView = tripLookup(ctx, 'history', 'placeId', '回看这里的行程');
   let outingAction = '';
   let notice = null;
+  let outingPlace = '';
+  let outingSteps = 1;
   let loadSequence = 0;
   /** 最近一次拿到的数据（刷新/操作后用同一份补画）。 */
   let currentData = null;
@@ -496,6 +503,8 @@ function mountPlaces(ctx) {
         el('div', { class: 'fun-draft-actions' }, draftAction('resume', '继续逛'), draftAction('closeDraft', '按已有记录回家'))));
     }
 
+    const actionHub = el('section', { class: `fun-live${!data.session ? ' fun-live-idle' : ''}`, 'aria-label': '让她去逛' });
+    body.appendChild(actionHub);
     // ---- 正在逛的那一趟 ----
     if (data.session) {
       const s = data.session;
@@ -506,7 +515,7 @@ function mountPlaces(ctx) {
       const leftText = venue?.state === 'closed' ? '这处已经打烊'
         : leftAreas.length ? `还能逛：${leftAreas.slice(0, 5).join('、')}` : '这会儿开放的都逛过了';
       const progress = s.venueAreaCount ? `${s.visited.length}/${s.venueAreaCount}` : String(s.visited.length);
-      body.appendChild(el('div', { class: 'fun-live' },
+      actionHub.appendChild(el('div', null,
         el('h3', { text: `正在${s.placeName}逛` }),
         el('div', { class: 'fun-meta' },
           `${s.enteredHm} 进门 · 待了 ${s.stayedMin} 分钟 · 逛了 ${progress} 处`,
@@ -521,12 +530,36 @@ function mountPlaces(ctx) {
         venue ? el('div', { class: 'fun-meta', text: leftText }) : null,
       ));
     } else if (!draft) {
-      body.appendChild(el('div', { class: 'fun-live fun-live-idle' },
+      actionHub.appendChild(el('div', null,
         el('h3', { text: '这会儿没在逛' }),
         el('div', { class: 'fun-meta', text: `现在 ${data.nowHm} · ${data.total} 处地方里 ${data.openCount} 处开着` }),
-        el('div', { class: 'fun-meta fun-dim', text: '她会自己挑一处进去；你在下面点一张卡也能看细节。' }),
       ));
     }
+
+    const availablePlaces = data.places.filter((place) => place.state !== 'closed');
+    const plan = data.outing;
+    const blocked = Boolean(outingAction) || plan?.available !== true || !availablePlaces.length;
+    if (!availablePlaces.some((place) => place.id === outingPlace)) outingPlace = data.recommendationIds?.[0] ?? availablePlaces[0]?.id ?? '';
+    if (data.session) outingPlace = data.session.placeId;
+    const placeSelect = el('select', { 'aria-label': '让她去逛的地点', 'data-focus-key': 'outing-place',
+      disabled: blocked || data.session ? 'disabled' : null },
+    availablePlaces.map((place) => el('option', { value: place.id, text: place.name })));
+    placeSelect.value = outingPlace;
+    placeSelect.addEventListener('change', () => { outingPlace = placeSelect.value; });
+    const stepSelect = el('select', { 'aria-label': '这次逛几处', 'data-focus-key': 'outing-steps',
+      disabled: blocked ? 'disabled' : null }, Array.from({ length: 8 }, (_, index) =>
+      el('option', { value: index + 1, text: `${index + 1}${!data.session && index === 0 ? ' 步（只进门）' : ' 处'}` })));
+    stepSelect.value = String(outingSteps);
+    stepSelect.addEventListener('change', () => { outingSteps = Number(stepSelect.value); render(currentData); });
+    const goLabel = data.session ? `再逛 ${outingSteps} 处` : '让她去逛';
+    actionHub.appendChild(el('div', null,
+      el('div', { class: 'fun-bar' }, placeSelect, stepSelect,
+        el('button', { type: 'button', 'aria-label': goLabel, 'data-focus-key': 'outing-go',
+          disabled: blocked || !availablePlaces.some((place) => place.id === outingPlace) ? 'disabled' : null,
+          onclick: () => { void goOuting(); } }, outingAction === 'outingGo' ? '正在逛…' : goLabel)),
+      el('div', { class: 'fun-meta', text: plan?.reason || (data.session
+        ? '继续当前地点，1–8 处；不会换地方、代选、购买或拍照。'
+        : '确认地点和步数后点击出发：1 步只进门，2–8 步在同一地点批量逛。不会代选、购买或拍照。') })));
 
     if (notice) body.appendChild(el('div', {
       class: 'fun-meta fun-outing-result', role: notice.error ? 'alert' : 'status', tabindex: '-1', text: notice.text,
@@ -610,17 +643,17 @@ function mountPlaces(ctx) {
           el('div', { class: 'fun-chips' }, el('span', { class: 'fun-chip fun-chip-on', text: '此刻推荐' }),
             hero.crowdLabel ? el('span', { class: 'fun-chip', text: hero.crowdLabel }) : null,
             hero.phase ? el('span', { class: 'fun-chip', text: hero.phase }) : null),
-          el('h3', { class: 'fun-recommend-name', text: hero.name }),
-          el('p', { class: 'fun-recommend-reason', text: hero.revisitReason || `${hero.hours.open}–${hero.hours.close} · ${hero.crowdLabel} · ${hero.stateLabel}` }),
+          el('div', { class: 'fun-card-head' }, el('h3', { class: 'fun-recommend-name', text: hero.name }),
+            el('span', { class: 'fun-card-state', text: hero.stateLabel })),
+          el('p', { class: 'fun-recommend-reason', text: hero.revisitReason || hero.desc }),
           el('div', { class: 'fun-chips' },
             el('span', { class: 'fun-chip', text: `${hero.hours.open}–${hero.hours.close}` }),
-            el('span', { class: 'fun-chip', text: hero.stateLabel }),
             hero.tags?.length ? el('span', { class: 'fun-chip', text: hero.tags[0] }) : null)),
         sceneArt(hero));
         recommendBox.appendChild(heroCard);
         if (heroOpen) recommendBox.appendChild(detail(hero));
         if (rest.length) {
-          recommendBox.appendChild(el('p', { class: 'fun-note', text: '几处开着的地方，点开只看细节；出发与选择仍由她自己决定。' }));
+          recommendBox.appendChild(el('p', { class: 'fun-note', text: '点卡片看详情，或直接从卡片里带她出发。' }));
           recommendBox.appendChild(el('div', { class: 'fun-recommend-grid' }, rest.map((p) => {
             const selected = expanded === p.id && expandedOrigin === 'recommend';
             const cell = el('div', { class: selected ? 'fun-cell fun-cell-open' : 'fun-cell' }, card(p, true));
@@ -698,7 +731,7 @@ function mountPlaces(ctx) {
         p.phase ? el('span', { class: 'fun-chip fun-chip-phase', text: p.phase }) : null,
         el('span', { class: `fun-card-state ${stateCls}`, text: p.stateLabel }),
         el('span', { class: 'fun-card-arrow', text: selected ? '⌃' : '⌄' })),
-      recommended ? el('div', { class: 'fun-recommend-reason', text: p.revisitReason || `${p.hours.open}–${p.hours.close} · ${p.crowdLabel} · ${p.phase || p.tags?.slice(0, 2).join(' / ') || '现在开着'}` }) : null,
+      recommended ? el('div', { class: 'fun-recommend-reason', text: p.revisitReason || p.desc }) : null,
       recommended ? null : el('div', { class: 'fun-card-desc', text: p.desc }),
        !recommended && p.revisitReason ? el('div', { class: 'fun-meta', text: p.revisitReason }) : null,
       el('div', { class: 'fun-card-foot' },
@@ -744,6 +777,10 @@ function mountPlaces(ctx) {
           el('h4', { text: p.name },
             p.overridden ? el('span', { class: 'fun-chip fun-chip-on', text: '已改', style: { marginLeft: '6px' } }) : null),
           el('div', { class: 'fun-detail-actions' },
+            p.state !== 'closed' && data.outing?.available === true && (!data.session || data.session.placeId === p.id)
+              ? el('button', { type: 'button', class: 'fun-primary', disabled: outingAction ? 'disabled' : null,
+                onclick: (ev) => { ev?.stopPropagation?.(); outingPlace = p.id; void goOuting(); } },
+              outingAction === 'outingGo' ? '正在逛…' : data.session ? '在这里再逛几步' : '带她去这里逛') : null,
             el('button', {
               class: 'fun-detail-close',
               type: 'button',
@@ -809,10 +846,38 @@ function mountPlaces(ctx) {
       render(data);
     } catch (err) {
       if (sequence !== loadSequence || ctx.signal?.aborted) return;
-      if (!currentData) body.replaceChildren();
-      status.replaceChildren(errorCard(err, load, Boolean(currentData)));
+      if (currentData) status.replaceChildren(errorCard(err, load, true));
+      else {
+        status.replaceChildren();
+        body.replaceChildren(heading('今天，想去哪儿？', '有些地方适合热闹，有些地方适合慢慢待着。'),
+          el('div', { class: 'fun-error-state' }, errorCard(err, load)));
+      }
     }
   };
+
+  async function goOuting() {
+    if (outingAction || currentData?.outing?.available !== true) return;
+    const payload = { place: outingPlace, steps: outingSteps,
+      ...(currentData.session ? { tripId: currentData.session.id } : {}) };
+    outingAction = 'outingGo';
+    notice = null;
+    ++loadSequence;
+    render(currentData);
+    try {
+      const result = await ctx.invoke('outingGo', [payload]);
+      notice = { text: result.text || result.error || '行程已更新。', error: !result.ok };
+    } catch (error) {
+      notice = { text: error?.message ?? String(error), error: true };
+    } finally {
+      if (!ctx.signal?.aborted) {
+        currentData = { ...currentData, outing: { ...currentData.outing, available: false, reason: '请刷新确认当前行程。' } };
+        await load();
+        outingAction = '';
+        render(currentData);
+        body.querySelector('.fun-outing-result')?.focus?.();
+      }
+    }
+  }
 
   async function resolveDraft(method, id) {
     if (outingAction) return;
@@ -868,9 +933,9 @@ function mountBook(ctx) {
     body.replaceChildren(heading('那些一起出门的日子。', '每一趟都留在这里，想起时再翻一翻。'));
     if (data.session) body.appendChild(el('div', { class: 'fun-live' },
       el('h3', { text: '正在逛 · ' + data.session.placeName }), el('div', { class: 'fun-trip-sum', text: data.session.summary })));
-    else if (data.trips?.length) body.appendChild(el('div', { class: 'fun-live' },
-      el('div', { class: 'fun-meta', text: '最近一趟 · ' + data.trips[0].day }),
-      el('h3', { text: data.trips[0].placeName }), el('div', { class: 'fun-trip-sum', text: data.trips[0].summary })));
+    else if (data.draft) body.appendChild(el('div', { class: 'fun-live' },
+      el('h3', { text: '未完行程 · ' + data.draft.placeName }),
+      el('div', { class: 'fun-trip-sum', text: '这趟还没有收进手账，回到出游面板即可继续。' })));
 
     const tabs = el('nav', { class: 'fun-tabs', 'aria-label': '纪念册分类' });
     for (const [id, label] of [['all', '全部行程'], ['kept', '珍藏']]) tabs.appendChild(el('button', {
@@ -937,7 +1002,12 @@ function mountBook(ctx) {
           el('div', { class: 'fun-ticket-main' },
             el('div', { class: 'fun-trip-head' }, el('span', { class: 'fun-trip-name', text: trip.placeName }),
               trip.auto ? el('span', { class: 'fun-trip-auto', text: '自己出门' }) : null,
-              el('span', { class: 'fun-trip-when', text: (trip.enteredHm || '时间不详') + '–' + (trip.leftHm || '时间不详') + (trip.stayedMin ? ' · ' + trip.stayedMin + ' 分钟' : '') })),
+              el('span', { class: 'fun-trip-when', text: (() => {
+                const enteredHm = trip.enteredHm || '时间不详';
+                const leftHm = trip.leftHm || '时间不详';
+                const when = enteredHm === leftHm ? enteredHm : `${enteredHm}–${leftHm}`;
+                return when + (trip.stayedMin ? ` · ${trip.stayedMin} 分钟` : '');
+              })() })),
             el('div', { class: 'fun-trip-sum', text: trip.summary }),
             trip.company ? el('div', { class: 'fun-trip-extras', text: `同行 · ${trip.company}` }) : null,
             el('div', { class: 'fun-trip-actions' },
@@ -976,8 +1046,12 @@ function mountBook(ctx) {
       render(data);
     } catch (err) {
       if (propagate) throw err;
-      if (!currentData) body.replaceChildren();
-      status.replaceChildren(errorCard(err, load, Boolean(currentData)));
+      if (currentData) status.replaceChildren(errorCard(err, load, true));
+      else {
+        status.replaceChildren();
+        body.replaceChildren(heading('那些一起出门的日子。', '每一趟都留在这里，想起时再翻一翻。'),
+          el('div', { class: 'fun-error-state' }, errorCard(err, load)));
+      }
     }
   };
 
@@ -1078,8 +1152,12 @@ function mountShelf(ctx) {
       status.replaceChildren();
       render(data);
     } catch (err) {
-      if (!currentData) body.replaceChildren();
-      status.replaceChildren(errorCard(err, load, Boolean(currentData)));
+      if (currentData) status.replaceChildren(errorCard(err, load, true));
+      else {
+        status.replaceChildren();
+        body.replaceChildren(heading('带回来的小东西。', '一件纪念品，连着一处地方，也连着那一天。'),
+          el('div', { class: 'fun-error-state' }, errorCard(err, load)));
+      }
     }
   };
 
@@ -1087,28 +1165,56 @@ function mountShelf(ctx) {
   return { refresh: load };
 }
 
+let panelSequence = 0;
 function mergedPanel(ctx, sections, initial = 0) {
+  ctx.root.replaceChildren();
+  ensureStyle(ctx.root);
   const doc = ctx.root.ownerDocument;
   const nav = doc.createElement('div');
+  const key = `fun-panel-${++panelSequence}`;
+  let active = Math.min(Math.max(initial, 0), sections.length - 1);
   nav.className = 'fun-panel-tabs';
   nav.setAttribute('role', 'tablist');
-  const panes = sections.map((section, index) => {
+  nav.setAttribute('aria-orientation', 'horizontal');
+  const panes = [];
+  const buttons = [];
+  const activate = (next, focus = false) => {
+    active = (next + sections.length) % sections.length;
+    sections.forEach((_, i) => {
+      const selected = i === active;
+      panes[i].hidden = !selected;
+      buttons[i].setAttribute('aria-selected', selected ? 'true' : 'false');
+      buttons[i].setAttribute('tabindex', selected ? '0' : '-1');
+    });
+    if (focus) buttons[active].focus();
+  };
+  sections.forEach((section, index) => {
     const pane = doc.createElement('section');
-    pane.hidden = index !== initial;
-    pane.setAttribute('role', 'tabpanel');
     const button = doc.createElement('button');
+    pane.setAttribute('id', `${key}-panel-${index}`);
+    pane.hidden = index !== active;
+    pane.setAttribute('role', 'tabpanel');
+    pane.setAttribute('aria-labelledby', `${key}-tab-${index}`);
+    button.setAttribute('id', `${key}-tab-${index}`);
     button.type = 'button';
     button.textContent = section.title;
     button.setAttribute('role', 'tab');
-    button.setAttribute('aria-selected', index === initial ? 'true' : 'false');
-    button.addEventListener('click', () => {
-      sections.forEach((_, i) => { panes[i].hidden = i !== index; nav.children[i].setAttribute('aria-selected', i === index ? 'true' : 'false'); });
+    button.setAttribute('aria-controls', pane.getAttribute('id'));
+    button.setAttribute('aria-selected', index === active ? 'true' : 'false');
+    button.setAttribute('tabindex', index === active ? '0' : '-1');
+    button.addEventListener('click', () => activate(index));
+    button.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') { event.preventDefault(); activate(index + 1, true); }
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') { event.preventDefault(); activate(index - 1, true); }
+      else if (event.key === 'Home') { event.preventDefault(); activate(0, true); }
+      else if (event.key === 'End') { event.preventDefault(); activate(sections.length - 1, true); }
     });
+    buttons.push(button);
+    panes.push(pane);
     nav.appendChild(button);
     ctx.root.appendChild(pane);
     const childCtx = { ...ctx, root: pane, invoke: (method, args = []) => ctx.invoke(method, [...args, { __panelSource: section.source }]) };
     section.mount(childCtx);
-    return pane;
   });
   ctx.root.prepend(nav);
 }

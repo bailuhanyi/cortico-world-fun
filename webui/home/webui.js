@@ -13,10 +13,13 @@
  */
 import { pictureData } from '../places/helpers.js';
 import { elIn } from '../dom.js';
+import { COZY_BACKGROUND_NARROW, COZY_BACKGROUND_WIDE } from './room-art.js';
 import { HOME_LAYOUT, positionOf } from './layout.js';
 import { HOME_STYLES } from './styles.js';
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const NARROW_ROOM_WIDTH = 560;
+const NARROW_ROOM_MEDIA = `(max-width: ${NARROW_ROOM_WIDTH}px)`;
 const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp';
 /** 画架选图：和 attachPainting 认的 MIME 一致。 */
 const PICKER_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
@@ -93,7 +96,7 @@ function statusOf(snapshot) {
 }
 
 function placeOf(snapshot) {
-  if (snapshot.trip?.mode === 'out') return { text: `在外 · ${snapshot.trip.placeName}`, out: true };
+  if (snapshot.trip?.mode === 'out') return { text: `去${snapshot.trip.placeName}逛着了`, out: true };
   if (snapshot.place?.name) return { text: snapshot.place.name, out: false };
   return { text: '还没设住所', out: false };
 }
@@ -110,20 +113,39 @@ export function mountHome(ctx) {
   let disposed = false;
   let busy = false;
   let snapshot = null;
+  let loadError = null;
+  let refreshHint = '';
   let ticker = null;
   const view = {
-    editing: false, noteDraft: null, planDraft: null, feedback: '', tone: '', batch: null, copyFallback: '',
+    editing: false, toolsOpen: false, roomSize: null, noteDraft: null, planDraft: null, feedback: '', tone: '', batch: null, copyFallback: '',
     placements: null, hotspots: null, snapshots: [], exportText: '',
+    posesOpen: false, placementsOpen: false,
   };
   const live = () => !disposed && !ctx.signal?.aborted;
+  const readOnly = () => Boolean(snapshot?.damaged);
+  const readOnlyMessage = () => '房间数据需要修复，当前为只读；可以继续查看、用「记一笔」复制文本。仅房间档案完好时可导出备份；修复 fun/ 房间数据后再回来。';
+
+  function explainReadOnly(container) {
+    if (!readOnly()) return;
+    for (const control of container.querySelectorAll('input,button,textarea,select')) {
+      if (!control.disabled) continue;
+      control.setAttribute('aria-describedby', 'fhm-readonly-note');
+      control.setAttribute('title', readOnlyMessage());
+    }
+  }
 
   function call(method, payload) {
     return ctx.invoke(method, payload === undefined ? [] : [payload]);
   }
 
   function accept(result) {
-    if (result && Array.isArray(result.activities) && result.room) snapshot = result;
-    return snapshot;
+    if (result?.ok === false) throw new Error(result.error || '房间状态读取失败。');
+    // 有些成功写接口只返回操作结果，不会重复回传完整 state；这不应把一次成功写误报成失败。
+    if (result && Array.isArray(result.activities) && result.room) {
+      snapshot = result;
+      return true;
+    }
+    return false;
   }
 
   function tell(text, tone = '') {
@@ -155,33 +177,44 @@ export function mountHome(ctx) {
   async function loadSnapshots() {
     try {
       const result = await call('snapshotList');
-      view.snapshots = result?.ok === true && Array.isArray(result.items) ? result.items : [];
-    } catch {
-      view.snapshots = [];
-    }
+      if (result?.ok === true && Array.isArray(result.items)) view.snapshots = result.items;
+    } catch { /* 列表短暂读不到时保留上次结果，不清空已显示的快照。 */ }
   }
 
   async function refresh() {
     if (disposed) return;
     try {
-      accept(await call('state'));
+      const result = await call('state');
+      if (!accept(result)) throw new Error('房间状态返回不完整。');
+      loadError = null;
+      refreshHint = '';
       tell('');
+      await loadSnapshots();
     } catch (error) {
-      tell(error?.message ?? '房间暂时读不出来。', 'error');
+      if (snapshot) {
+        // 已有可读快照时只提示轻微过期状态，不用失败响应覆盖画面。
+        refreshHint = '刚才没能刷新，仍显示上次读到的房间。';
+      } else {
+        loadError = error;
+      }
     }
-    await loadSnapshots();
     render();
   }
 
   async function write(method, payload, okText = '') {
     if (busy || !live()) return null;
+    if (readOnly()) {
+      tell(readOnlyMessage(), 'error');
+      render();
+      return null;
+    }
     busy = true;
     section.setAttribute('aria-busy', 'true');
     try {
       const result = await call(method, payload);
       if (result?.ok === false) throw new Error(result.error || '宿主拒绝了这次修改。');
       if (result?.ok !== true) throw new Error('宿主没有返回结果。');
-      accept(result);
+      if (accept(result)) refreshHint = '';
       tell(okText, okText ? 'ok' : '');
       return result;
     } catch (error) {
@@ -197,28 +230,54 @@ export function mountHome(ctx) {
 
   async function tick() {
     if (!live() || busy || view.editing) return;
+    const hadSnapshot = Boolean(snapshot);
+    const wasReadOnly = readOnly();
+    const previousTrip = `${snapshot?.trip?.mode}:${snapshot?.trip?.placeName}`;
     try {
       const result = await call('state');
-      if (result?.ok === false) return;
-      accept(result);
+      if (!accept(result)) throw new Error('房间状态返回不完整。');
+      loadError = null;
+      const hadRefreshHint = Boolean(refreshHint);
+      refreshHint = '';
+      if (!hadSnapshot || wasReadOnly !== readOnly() || hadRefreshHint
+        || previousTrip !== `${snapshot.trip?.mode}:${snapshot.trip?.placeName}`) {
+        render();
+        return;
+      }
       if (refs.status) refs.status.textContent = statusOf(snapshot);
       if (refs.place) {
         const place = placeOf(snapshot);
         refs.place.textContent = place.text;
         refs.place.setAttribute('data-out', place.out ? '1' : '0');
       }
-    } catch { /* 定时刷新失败不打扰；下一次手动刷新还在。 */ }
+    } catch (error) {
+      if (snapshot) refreshHint = '刚才没能刷新，仍显示上次读到的房间。';
+      else loadError = error;
+      render();
+    }
   }
 
   const refs = {};
 
   const clamp01 = (value) => Math.min(1, Math.max(0, value));
   const round3 = (value) => Math.round(value * 1000) / 1000;
+  const roomSize = () => view.roomSize ?? (document.defaultView?.matchMedia?.(NARROW_ROOM_MEDIA)?.matches ? 'narrow' : 'wide');
+  const baseSpot = (activity) => positionOf(activity, snapshot.art?.background ? 'custom' : 'cozy', roomSize());
+  const placementOverride = (activity) => (view.placements ?? snapshot.placements ?? {})[activity];
+
+  function syncRoomWidth(width) {
+    if (!live() || !(width > 0)) return;
+    const next = width <= NARROW_ROOM_WIDTH ? 'narrow' : 'wide';
+    if (view.roomSize === next) return;
+    view.roomSize = next;
+    refs.syncStageSize?.();
+    refs.syncPlacementInputs?.();
+  }
 
   /** 当前活动实际站位：默认表 + `room.placements` 里的覆盖（有才用）。 */
   function effectiveSpot(activity) {
-    const base = positionOf(activity);
-    const override = (view.placements ?? snapshot.placements ?? {})[activity];
+    const base = baseSpot(activity);
+    const override = placementOverride(activity);
     return override ? { ...base, ...override } : base;
   }
 
@@ -228,7 +287,7 @@ export function mountHome(ctx) {
 
   /** 只把「和默认值不同」的活动写进 placements；改回默认就删掉这一条。 */
   function setPlacement(activity, next) {
-    const base = positionOf(activity);
+    const base = baseSpot(activity);
     const draft = placementDraft();
     const same = Math.abs(next.x - base.x) < 0.0005 && Math.abs(next.y - base.y) < 0.0005
       && Math.abs(next.scale - base.scale) < 0.0005;
@@ -238,6 +297,7 @@ export function mountHome(ctx) {
   }
 
   function savePlacementsDraft() {
+    if (readOnly()) return;
     void write('savePlacements', { placements: placementDraft(), revision: snapshot.revision }, '位置存好了。');
   }
 
@@ -246,6 +306,7 @@ export function mountHome(ctx) {
   }
 
   function saveHotspotsDraft() {
+    if (readOnly()) return;
     void write('saveHotspots', { hotspots: hotspotDraft(), revision: snapshot.revision }, '热点存好了。');
   }
 
@@ -255,10 +316,10 @@ export function mountHome(ctx) {
     return { x: clamp01((event.clientX - rect.left) / rect.width), y: clamp01((event.clientY - rect.top) / rect.height) };
   }
 
-  function attachCharacterDrag(img, activity, shadow) {
+  function attachCharacterDrag(img, activity, moveCharacter) {
     let drag = null;
     img.addEventListener('pointerdown', (event) => {
-      if (!view.editing || busy) return;
+      if (!view.editing || busy || readOnly()) return;
       drag = { rect: img.parentNode?.getBoundingClientRect?.() ?? null };
       event.preventDefault?.();
     });
@@ -270,10 +331,7 @@ export function mountHome(ctx) {
       const y = clamp01((event.clientY - rect.top) / rect.height);
       const next = { x, y, scale: effectiveSpot(activity).scale };
       setPlacement(activity, next);
-      img.style.left = `${(x * 100).toFixed(2)}%`;
-      img.style.bottom = `${((1 - y) * 100).toFixed(2)}%`;
-      shadow.style.left = `${(x * 100).toFixed(2)}%`;
-      shadow.style.bottom = `${((1 - y) * 100).toFixed(2)}%`;
+      moveCharacter(next);
     };
     const up = () => {
       if (!drag) return;
@@ -288,7 +346,7 @@ export function mountHome(ctx) {
   function attachHotspotDrag(node, id, stage) {
     let drag = null;
     node.addEventListener('pointerdown', (event) => {
-      if (!view.editing || busy) return;
+      if (!view.editing || busy || readOnly()) return;
       drag = true;
       event.preventDefault?.();
     });
@@ -311,27 +369,56 @@ export function mountHome(ctx) {
     node.addEventListener('pointercancel', up);
   }
 
+  function cssRoom() {
+    return el(document, 'div', { class: 'fhm-room' },
+      el(document, 'div', { class: 'fhm-window' }),
+      el(document, 'div', { class: 'fhm-baseboard' }),
+      el(document, 'div', { class: 'fhm-sofa' }),
+      el(document, 'div', { class: 'fhm-rug' }));
+  }
+
   function renderStage() {
+    const bgRef = snapshot.art?.background;
+    const away = snapshot.trip?.mode === 'out';
     const stage = el(document, 'div', {
       class: 'fhm-stage',
       tabindex: '0',
-      role: 'img',
-      'aria-label': `鱼的家，正在${snapshot.room.label}`,
+      role: 'group',
+      'aria-label': away ? `鱼的家，她去${snapshot.trip.placeName}逛着了，屋里这会儿空着` : `鱼的家，正在${snapshot.room.label}`,
+      'data-scene': bgRef ? 'custom' : 'cozy',
+      'data-editing': view.editing && !readOnly() ? '1' : '0',
     });
-    const bgRef = snapshot.art?.background;
+    const liveStage = () => live() && stage.isConnected !== false;
+    const artNotes = new Set();
+    const artNoteNode = el(document, 'p', { class: 'fhm-art-fallback-note', role: 'status', hidden: true });
+    const addArtNote = (text) => {
+      artNotes.add(text);
+      artNoteNode.textContent = [...artNotes].join(' ');
+      artNoteNode.hidden = false;
+    };
+    const fallbackBackground = (art) => {
+      if (!liveStage()) return;
+      art.remove?.();
+      stage.setAttribute('data-scene', 'fallback');
+      if (!stage.querySelector('.fhm-room')) stage.insertBefore(cssRoom(), stage.firstChild);
+      addArtNote('背景图暂时读不出来，先用房间示意。');
+    };
+    let narrowSource;
     if (bgRef) {
       const img = el(document, 'img', { class: 'fhm-bg', alt: '', decoding: 'async' });
+      img.addEventListener('error', () => fallbackBackground(img), { once: true });
       stage.append(img);
-      loadArt('background').then((src) => { if (src && live()) img.setAttribute('src', src); });
+      loadArt('background').then((src) => {
+        if (src && liveStage()) img.setAttribute('src', src);
+        else fallbackBackground(img);
+      });
     } else {
-      stage.append(el(document, 'div', { class: 'fhm-room' },
-        el(document, 'div', { class: 'fhm-window' }),
-        el(document, 'div', { class: 'fhm-baseboard' }),
-        el(document, 'div', { class: 'fhm-sofa' }),
-        el(document, 'div', { class: 'fhm-rug' }),
-        el(document, 'p', { class: 'fhm-room-note' },
-          el(document, 'b', { text: '还没有房间图' }),
-          '点「布置房间」换一张。没有她的图也行，一样看得到她在做什么。')));
+      narrowSource = el(document, 'source', { srcset: COZY_BACKGROUND_NARROW });
+      const img = el(document, 'img', { class: 'fhm-bg', alt: '', decoding: 'async' });
+      const picture = el(document, 'picture', { class: 'fhm-default-art' }, narrowSource, img);
+      img.addEventListener('error', () => fallbackBackground(picture), { once: true });
+      stage.append(picture);
+      img.setAttribute('src', COZY_BACKGROUND_WIDE);
     }
 
     const status = el(document, 'p', { class: 'fhm-status', text: statusOf(snapshot) });
@@ -351,42 +438,82 @@ export function mountHome(ctx) {
     // 画架/相框：固定位置、只读；图是用户自己选的本地图，复制进 art/。
     if (snapshot.art?.painting) {
       const frame = el(document, 'img', { class: 'fhm-painting', alt: '画架上的画', decoding: 'async' });
+      const fallbackPainting = () => { frame.remove?.(); addArtNote('画架图片暂时读不出来。'); };
+      frame.addEventListener('error', fallbackPainting, { once: true });
       stage.append(frame);
-      loadArt('painting').then((src) => { if (src && live()) frame.setAttribute('src', src); });
+      loadArt('painting').then((src) => {
+        if (src && live()) frame.setAttribute('src', src);
+        else if (live()) fallbackPainting();
+      });
     }
 
     const builtin = snapshot.art?.builtin ?? [];
     const hasCharacter = Boolean(snapshot.art?.characters?.[snapshot.room.activity]
       ?? snapshot.art?.characters?.idle)
       || builtin.includes(snapshot.room.activity) || builtin.includes('idle');
-    const spot = effectiveSpot(snapshot.room.activity);
-    // 接触阴影：有图没图都在，角色才不像贴纸。位置跟脚底走，大小跟缩放走。
-    const shadow = el(document, 'div', {
-      class: 'fhm-char-shadow',
-      'aria-hidden': 'true',
-      style: `left:${(spot.x * 100).toFixed(2)}%;bottom:${((1 - spot.y) * 100).toFixed(2)}%;width:${(spot.scale * 62).toFixed(2)}%`,
-    });
-    stage.append(shadow);
-    if (hasCharacter) {
+    const characterActivity = snapshot.room.activity;
+    const characterLabel = snapshot.room.label;
+    const placeSprite = (node, spot, extent = '') => {
+      node.setAttribute('style', `left:${(spot.x * 100).toFixed(2)}%;bottom:${((1 - spot.y) * 100).toFixed(2)}%${extent}`);
+    };
+    let silhouette;
+    let moveCharacter;
+    const showSilhouette = () => {
+      if (silhouette) return;
+      silhouette = el(document, 'div', {
+        class: 'fhm-char-fallback', role: 'img', 'aria-label': `鱼在家的样子：${characterLabel}`,
+      });
+      placeSprite(silhouette, effectiveSpot(characterActivity));
+      stage.append(silhouette);
+    };
+    if (!away && hasCharacter) {
+      const shadow = el(document, 'div', {
+        class: 'fhm-char-shadow',
+        'aria-hidden': 'true',
+      });
       const char = el(document, 'img', {
         class: 'fhm-char',
-        alt: `鱼在家的样子：${snapshot.room.label}`,
+        alt: `鱼在家的样子：${characterLabel}`,
         decoding: 'async',
-        // 站位：水平居中、底边落在 y 上；高度按角色高度/舞台高。不再有 76% 硬上限。
-        style: `left:${(spot.x * 100).toFixed(2)}%;bottom:${((1 - spot.y) * 100).toFixed(2)}%;height:${(spot.scale * 100).toFixed(2)}%`,
       });
+      moveCharacter = (spot) => {
+        placeSprite(char, spot, `;height:${(spot.scale * 100).toFixed(2)}%`);
+        placeSprite(shadow, spot, `;width:${(spot.scale * 62).toFixed(2)}%`);
+      };
+      const fallbackCharacter = () => {
+        if (!liveStage()) return;
+        char.remove?.();
+        shadow.remove?.();
+        moveCharacter = null;
+        showSilhouette();
+        addArtNote('角色插画暂时读不出来，先显示剪影。');
+      };
+      char.addEventListener('load', () => {
+        if (!liveStage() || char.parentNode !== stage) return;
+        // 接触阴影只在图片确实 load 后出现，避免图没加载时留下孤零零的黑影。
+        stage.insertBefore(shadow, char);
+        if (view.editing) attachCharacterDrag(char, characterActivity, moveCharacter);
+      }, { once: true });
+      char.addEventListener('error', fallbackCharacter, { once: true });
       stage.append(char);
-      loadArt('character', snapshot.room.activity).then((src) => {
-        if (src && live()) char.setAttribute('src', src);
+      loadArt('character', characterActivity).then((src) => {
+        if (src && liveStage()) char.setAttribute('src', src);
+        else fallbackCharacter();
       });
-      if (view.editing) attachCharacterDrag(char, snapshot.room.activity, shadow);
+    } else if (!away) {
+      showSilhouette();
     }
 
     // 前景层：可选图，叠在角色前面。
     if (snapshot.art?.foreground) {
       const front = el(document, 'img', { class: 'fhm-foreground', alt: '', decoding: 'async' });
+      const fallbackForeground = () => { front.remove?.(); addArtNote('前景图片暂时读不出来。'); };
+      front.addEventListener('error', fallbackForeground, { once: true });
       stage.append(front);
-      loadArt('foreground').then((src) => { if (src && live()) front.setAttribute('src', src); });
+      loadArt('foreground').then((src) => {
+        if (src && live()) front.setAttribute('src', src);
+        else if (live()) fallbackForeground();
+      });
     }
 
     // 热点：按钮可 Tab、Enter 打开；布置态可拖。点开是只读气泡（家具名 + 那一句）。
@@ -407,7 +534,7 @@ export function mountHome(ctx) {
         text: '·',
         style: `left:${(item.x * 100).toFixed(2)}%;top:${(item.y * 100).toFixed(2)}%`,
         onclick: () => {
-          if (view.editing) return;
+          if (view.editing && !readOnly()) return;
           const open = bubble.hidden;
           for (const other of spotBubbles) other.hidden = true;
           bubble.hidden = !open;
@@ -450,7 +577,21 @@ export function mountHome(ctx) {
         },
       }), bubble);
     }
-    return stage;
+    refs.stage = stage;
+    refs.syncStageSize = () => {
+      const size = roomSize();
+      stage.setAttribute('data-room-size', size);
+      narrowSource?.setAttribute('media', view.roomSize === null ? NARROW_ROOM_MEDIA : size === 'narrow' ? 'all' : 'not all');
+      const spot = effectiveSpot(characterActivity);
+      moveCharacter?.(spot);
+      if (silhouette) placeSprite(silhouette, spot);
+    };
+    refs.syncStageSize();
+    return el(document, 'div', { class: 'fhm-stage-wrap' }, stage,
+      away ? el(document, 'p', {
+        class: 'fhm-away-note', role: 'status',
+        text: `她去「${snapshot.trip.placeName}」逛着了，屋里这会儿空着；去「自己去逛」看看`,
+      }) : null, artNoteNode);
   }
 
   function renderChips() {
@@ -462,7 +603,7 @@ export function mountHome(ctx) {
         class: 'fhm-chip',
         'aria-pressed': current ? 'true' : 'false',
         title: activity.hint,
-        disabled: Boolean(snapshot.damaged) || busy,
+        disabled: readOnly() || busy,
         onclick: () => {
           if (activity.id === snapshot.room.activity) return;
           void write('setActivity', { activity: activity.id, revision: snapshot.revision },
@@ -478,6 +619,9 @@ export function mountHome(ctx) {
       el(document, 'button', {
         type: 'button',
         text: view.editing ? '收起布置' : '布置房间',
+        disabled: busy,
+        'aria-expanded': view.editing ? 'true' : 'false',
+        'aria-controls': 'fhm-dress',
         onclick: () => {
           view.editing = !view.editing;
           if (view.editing) {
@@ -490,21 +634,12 @@ export function mountHome(ctx) {
           }
           render();
         },
-      }),
-      el(document, 'button', {
-        type: 'button',
-        text: '恢复默认',
-        disabled: Boolean(snapshot.damaged) || busy,
-        onclick: () => {
-          if (typeof globalThis.confirm === 'function' && !globalThis.confirm('把活动、备注、热点和位置恢复默认？活动会改回「随时段变」，已上传的图片会保留。')) return;
-          void write('resetRoom', { revision: snapshot.revision }, '已恢复默认。');
-        },
-      }),
-      el(document, 'span', { class: 'fhm-fine', text: 'ⓘ 这里显示的是房间里的样子，不是记录' }));
+      }));
     return row;
   }
 
   async function upload(kind, activity, input) {
+    if (readOnly()) return;
     const file = input?.files?.[0];
     if (!file) return;
     input.value = '';
@@ -524,6 +659,7 @@ export function mountHome(ctx) {
    * 单张失败只跳过并汇总，不中断其余文件；认不出的进「未使用」，不上传。
    */
   async function importMany(input) {
+    if (readOnly()) return;
     const files = [...(input?.files ?? [])];
     input.value = '';
     if (!files.length) return;
@@ -553,6 +689,7 @@ export function mountHome(ctx) {
   }
 
   async function choosePainting() {
+    if (readOnly()) return;
     if (typeof ctx.pickPath !== 'function') {
       tell('这个宿主不支持选本地图片。', 'error');
       render();
@@ -571,12 +708,14 @@ export function mountHome(ctx) {
   }
 
   async function saveSnapshotNow() {
+    if (readOnly()) return;
     const result = await write('snapshotSave', {}, '快照存好了。');
     if (result) await loadSnapshots();
     render();
   }
 
   async function removeSnapshotNow(id) {
+    if (readOnly()) return;
     const result = await write('snapshotRemove', { id }, '快照删掉了。');
     if (result) await loadSnapshots();
     render();
@@ -592,7 +731,7 @@ export function mountHome(ctx) {
       link.download = 'fish-home-export.json';
       link.click();
       setTimeout(() => URL.revokeObjectURL?.(url), 0);
-      tell('备份已导出（只有引用，没有图片字节）。', 'ok');
+      tell('备份已导出；换设备时需要重新导入图片。', 'ok');
     } catch {
       view.exportText = text;
       tell('浏览器不给下载，备份内容放进下面的文本框了。', '');
@@ -612,6 +751,7 @@ export function mountHome(ctx) {
   }
 
   async function importBackup(input) {
+    if (readOnly() || busy || !live()) return;
     const file = input?.files?.[0];
     if (!file) return;
     input.value = '';
@@ -626,7 +766,26 @@ export function mountHome(ctx) {
       });
       let data;
       try { data = JSON.parse(text); } catch { throw new Error('这不是一份备份 JSON。'); }
-      await write('importRoom', { data, revision: snapshot.revision }, '导入完成。');
+      if (readOnly() || busy || !live()) return;
+      const occupied = snapshot.revision > 0 || snapshot.room?.note || snapshot.room?.plan
+        || snapshot.art?.background || snapshot.art?.foreground || snapshot.art?.painting
+        || Object.values(snapshot.art?.characters ?? {}).some(Boolean) || snapshot.art?.hotspots?.length
+        || Object.keys(snapshot.placements ?? {}).length || view.snapshots.length;
+      if (occupied) {
+        const confirm = document.defaultView?.confirm ?? globalThis.confirm;
+        if (typeof confirm !== 'function') throw new Error('这个环境无法确认覆盖，请在支持确认弹窗的宿主中导入备份。');
+        if (!confirm.call(document.defaultView, '导入备份会覆盖当前房间布局、备注与画架引用（已保存快照也会按备份替换），确定继续？')) return;
+      }
+      const result = await write('importRoom', { data, replace: true }, '导入完成。');
+      if (result) {
+        view.noteDraft = null;
+        view.planDraft = null;
+        view.placements = null;
+        view.hotspots = null;
+        if (!accept(result)) accept(await call('state'));
+        await loadSnapshots();
+        render();
+      }
     } catch (error) {
       tell(error?.message ?? '导入失败。', 'error');
       render();
@@ -644,8 +803,8 @@ export function mountHome(ctx) {
     const box = el(document, 'div', { class: 'fhm-snaps' },
       el(document, 'div', { class: 'fhm-snaps-head' },
         el(document, 'span', { class: 'fhm-plan-label', text: '快照' }),
-        el(document, 'button', { type: 'button', text: '存快照', onclick: () => { void saveSnapshotNow(); } })),
-      el(document, 'p', { class: 'fhm-fine', text: '只记那一刻的房间；图按 digest 引用，不复制字节。删快照不影响当前房间。' }));
+        el(document, 'button', { type: 'button', text: '存快照', disabled: readOnly() || busy, onclick: () => { void saveSnapshotNow(); } })),
+      el(document, 'p', { class: 'fhm-fine', text: '只记这一刻的房间配置；换设备需重新导入图片，删快照不影响当前房间。' }));
     if (!view.snapshots.length) {
       box.append(el(document, 'p', { class: 'fhm-deps-empty', text: '还没有快照。' }));
     } else {
@@ -656,16 +815,24 @@ export function mountHome(ctx) {
           el(document, 'button', {
             type: 'button',
             text: '删除',
+            disabled: readOnly() || busy,
             'aria-label': `删除快照 ${item.id}`,
             onclick: () => { void removeSnapshotNow(item.id); },
           })));
       }
     }
+    return box;
+  }
+
+  function renderBackup() {
+    const box = el(document, 'div', { class: 'fhm-dress-section fhm-backup' },
+      el(document, 'h4', { text: '房间备份' }),
+      el(document, 'p', { class: 'fhm-dress-note', text: '备份保存房间配置与快照；换设备需重新导入图片。' }));
     box.append(el(document, 'div', { class: 'fhm-row-actions' },
       el(document, 'button', { type: 'button', text: '导出备份', onclick: () => { void exportBackup(); } }),
       el(document, 'label', { class: 'fhm-import' }, '导入备份',
         el(document, 'input', {
-          type: 'file', accept: '.json,application/json', 'aria-label': '导入房间备份',
+          type: 'file', accept: '.json,application/json', 'aria-label': '导入房间备份', disabled: readOnly() || busy,
           onchange: (event) => { void importBackup(event.target); },
         }))));
     if (view.exportText) {
@@ -678,23 +845,23 @@ export function mountHome(ctx) {
 
   function renderDress() {
     if (!view.editing) return null;
-    const box = el(document, 'div', { class: 'fhm-dress' },
+    const box = el(document, 'div', { class: 'fhm-dress', id: 'fhm-dress', 'aria-disabled': readOnly() ? 'true' : null },
       el(document, 'h3', { text: '布置房间' }),
       el(document, 'p', {
         class: 'fhm-dress-note',
-        text: '没传角色图时用内置的 Q 版立绘（十个活动都有，透明边已裁掉）；想换就传自己的图。背景 1920×1080；角色图十个活动同一张画布、底边对齐。单张不超过 8 MiB，支持 PNG / JPG / WebP / GIF。批量导入按文件名认领：bg-* 背景、ch-idle* 待机、act-<活动>* 对应活动；chibi-* 与其他会列进未使用（内置已经有了，不用再导）。',
+        text: '不上传就用内置房间和十张 Q 版立绘。自传背景推荐 1920×1080；角色图建议同一画布、底边对齐。单张不超过 8 MiB，支持 PNG / JPG / WebP / GIF。批量导入：bg-* 是背景、ch-idle* 是待机、act-<活动>* 是对应姿势；chibi-* 已内置，无需导入。',
       }));
 
     const bgRow = el(document, 'div', { class: 'fhm-row' },
       el(document, 'span', { class: 'fhm-row-name', text: '房间背景' }),
       el(document, 'input', { type: 'file', accept: ACCEPT, 'aria-label': '选择房间背景' , onchange: (event) => { void upload('background', '', event.target); } }),
-      el(document, 'span', { class: 'fhm-row-name', text: snapshot.art?.background ? '已设置' : '未设置' }),
+      el(document, 'span', { class: 'fhm-row-name', text: snapshot.art?.background ? '已设置' : '内置房间' }),
       el(document, 'button', {
         type: 'button',
         text: '清空',
         disabled: !snapshot.art?.background || busy,
         'aria-label': '清空房间背景',
-        onclick: () => { void write('clearBackground', { revision: snapshot.revision }, '背景清掉了。'); },
+        onclick: () => { void write('clearBackground', { revision: snapshot.revision }, '已换回内置房间。'); },
       }));
     box.append(bgRow);
 
@@ -742,11 +909,15 @@ export function mountHome(ctx) {
       box.append(el(document, 'p', { class: 'fhm-batch-result', text: bits.join('；') }));
     }
 
+    const poses = el(document, 'details', { class: 'fhm-dress-section fhm-poses' },
+      el(document, 'summary', { text: '10 个姿势上传' }));
+    poses.open = view.posesOpen;
+    refs.poses = poses;
     for (const activity of snapshot.activities) {
       const has = Boolean(snapshot.art?.characters?.[activity.id]);
       const usingBuiltin = !has && ((snapshot.art?.builtin ?? []).includes(activity.id)
         || (snapshot.art?.builtin ?? []).includes('idle'));
-      box.append(el(document, 'div', { class: 'fhm-row' },
+      poses.append(el(document, 'div', { class: 'fhm-row' },
         el(document, 'span', { class: 'fhm-row-name', text: activity.label }),
         el(document, 'input', {
           type: 'file',
@@ -763,9 +934,10 @@ export function mountHome(ctx) {
           onclick: () => { void write('clearCharacter', { activity: activity.id, revision: snapshot.revision }, '这张图清掉了。'); },
         })));
     }
+    box.append(poses);
 
     // ---- 热点编辑：增 / 删 / 改名 / 改一句；舞台上的点也能拖 ----
-    const hotspotList = view.hotspots ?? [];
+    const hotspotList = view.hotspots ?? snapshot.art?.hotspots ?? [];
     const spotRows = hotspotList.map((item) => {
       const label = el(document, 'input', { type: 'text', maxlength: '24', 'aria-label': '热点名称' });
       label.value = item.label ?? '';
@@ -777,6 +949,7 @@ export function mountHome(ctx) {
         el(document, 'button', {
           type: 'button',
           text: '删除',
+          disabled: readOnly() || busy,
           'aria-label': `删除热点 ${item.label || item.id}`,
           onclick: () => {
             view.hotspots = hotspotList.filter((row) => row.id !== item.id);
@@ -805,12 +978,13 @@ export function mountHome(ctx) {
         el(document, 'button', {
           type: 'button',
           text: '保存热点',
-          disabled: busy,
+          disabled: readOnly() || busy,
           onclick: () => { saveHotspotsDraft(); },
         })));
     box.append(spotSection);
 
     // ---- 位置微调：每个活动可改 x/y/scale；只存和默认值不同的 ----
+    const syncInputs = [];
     const placementRows = snapshot.activities.map((activity) => {
       const current = effectiveSpot(activity.id);
       const makeNumber = (key, value, min, max, step) => {
@@ -824,6 +998,13 @@ export function mountHome(ctx) {
       const x = makeNumber('x', current.x, 0, 1, 0.001);
       const y = makeNumber('y', current.y, 0, 1, 0.001);
       const scale = makeNumber('scale', current.scale, 0.1, 2, 0.001);
+      syncInputs.push(() => {
+        if (placementOverride(activity.id)) return;
+        const next = baseSpot(activity.id);
+        x.value = String(next.x);
+        y.value = String(next.y);
+        scale.value = String(next.scale);
+      });
       const update = () => {
         const next = { x: Number(x.value), y: Number(y.value), scale: Number(scale.value) };
         if (!Number.isFinite(next.x) || !Number.isFinite(next.y) || !Number.isFinite(next.scale)) return;
@@ -847,8 +1028,9 @@ export function mountHome(ctx) {
           },
         }));
     });
-    const placeSection = el(document, 'div', { class: 'fhm-dress-section' },
-      el(document, 'h4', { text: '位置微调' }),
+    refs.syncPlacementInputs = () => syncInputs.forEach((sync) => sync());
+    const placeSection = el(document, 'details', { class: 'fhm-dress-section fhm-placements' },
+      el(document, 'summary', { text: '位置微调' }),
       el(document, 'p', { class: 'fhm-dress-note', text: 'x / y / 缩放（x、y 是 0–1，缩放 0.1–2）。也可以直接在画面上拖角色。只保存和默认站位不同的。' }),
       ...placementRows,
       el(document, 'div', { class: 'fhm-row-actions' },
@@ -860,9 +1042,11 @@ export function mountHome(ctx) {
         el(document, 'button', {
           type: 'button',
           text: '保存位置',
-          disabled: busy,
+          disabled: readOnly() || busy,
           onclick: () => { savePlacementsDraft(); },
         })));
+    placeSection.open = view.placementsOpen;
+    refs.placements = placeSection;
     box.append(placeSection);
 
     const note = el(document, 'textarea', {
@@ -876,13 +1060,27 @@ export function mountHome(ctx) {
       el(document, 'button', {
         type: 'button',
         text: '保存备注',
-        disabled: busy,
+        disabled: readOnly() || busy,
         onclick: () => {
           void write('setNote', { note: note.value, revision: snapshot.revision }, '备注记下了。').then(() => {
             view.noteDraft = null;
           });
         },
       })));
+    if (readOnly()) {
+      for (const control of box.querySelectorAll('input,button,textarea,select')) {
+        control.disabled = true;
+        control.setAttribute('disabled', 'true');
+      }
+    }
+    box.append(el(document, 'div', { class: 'fhm-row-actions' },
+      el(document, 'button', {
+        type: 'button', text: '恢复默认', disabled: readOnly() || busy,
+        onclick: () => {
+          if (typeof globalThis.confirm === 'function' && !globalThis.confirm('把活动、备注、热点和位置恢复默认？活动会改回「随时段变」，已上传的图片会保留。')) return;
+          void write('resetRoom', { revision: snapshot.revision }, '已恢复默认。');
+        },
+      })), renderBackup());
     return box;
   }
 
@@ -930,7 +1128,7 @@ export function mountHome(ctx) {
         el(document, 'button', {
           type: 'button',
           text: '继续',
-          disabled: busy,
+          disabled: readOnly() || busy,
           onclick: () => { void write('resume', { id: r.id }, '接着逛这趟。'); },
         }),
         el(document, 'span', { class: 'fhm-fine', text: '只接着逛；回不回家由你决定' })));
@@ -944,6 +1142,7 @@ export function mountHome(ctx) {
       rows: '1',
       placeholder: '今天想做什么？写一句，比如「想读半小时书」',
       'aria-label': '今天想做什么',
+      disabled: readOnly() || busy,
     });
     plan.value = view.planDraft ?? snapshot.room.plan ?? '';
     plan.addEventListener('input', () => { view.planDraft = plan.value; });
@@ -953,7 +1152,7 @@ export function mountHome(ctx) {
       el(document, 'button', {
         type: 'button',
         text: '保存',
-        disabled: busy,
+        disabled: readOnly() || busy,
         onclick: () => {
           void write('setPlan', { plan: plan.value, revision: snapshot.revision }).then((result) => {
             if (result) { view.planDraft = null; render(); }
@@ -964,22 +1163,52 @@ export function mountHome(ctx) {
   }
 
   function render() {
-    if (disposed || !snapshot) return;
+    if (disposed) return;
     const head = el(document, 'header', { class: 'fhm-head' },
-      el(document, 'p', { class: 'fhm-kicker', text: '从0开始的肥鱼大冒险 · 回家看看' }),
-      el(document, 'h2', { class: 'fhm-title', text: '鱼的家' }),
-      el(document, 'p', { class: 'fhm-sub', text: '她此刻在家做什么，换一个姿势，或者看看她在不在外面。' }));
+      el(document, 'h2', { class: 'fhm-title', text: '鱼的家' }));
+
+    if (!snapshot) {
+      const message = loadError?.message ?? '房间暂时读不出来。';
+      const errorCard = el(document, 'div', { class: 'fhm-error-card', role: 'alert' },
+        el(document, 'span', { class: 'fhm-error-icon', 'aria-hidden': 'true', text: '!' }),
+        el(document, 'p', { text: message }),
+        el(document, 'button', { type: 'button', text: '重试', disabled: busy, onclick: () => { void refresh(); } }));
+      const errorState = el(document, 'div', { class: 'fhm-error-state' }, errorCard);
+      section.replaceChildren(style, head, errorState);
+      section.setAttribute('aria-busy', busy ? 'true' : 'false');
+      return;
+    }
+
+    if (refs.tools) view.toolsOpen = refs.tools.open;
+    if (refs.poses) view.posesOpen = refs.poses.open;
+    if (refs.placements) view.placementsOpen = refs.placements.open;
+    const focused = section.getRootNode?.().activeElement ?? document.activeElement;
+    const chipFocus = Array.from(refs.chips?.querySelectorAll('button') ?? []).indexOf(focused);
+    const chipScroll = refs.chips?.scrollLeft ?? 0;
     const feedback = el(document, 'div', {
       class: 'fhm-feedback',
       role: view.tone === 'error' ? 'alert' : 'status',
       'data-tone': view.tone,
       text: snapshot.warning || view.feedback,
     });
-    const nodes = [head, feedback, renderStage(), ...renderEntry(), renderChips(), renderActions(), renderPlan(), renderSnapshots(), renderPending()];
-    const dress = renderDress();
-    if (dress) nodes.push(dress);
-    nodes.push(el(document, 'p', { class: 'fhm-foot', text: '出门在「去哪儿」，故事在「出游」。这里只记她在家里的样子。' }));
+    const nodes = [head, feedback];
+    if (refreshHint) nodes.push(el(document, 'p', { class: 'fhm-refresh-hint', role: 'status', text: refreshHint }));
+    if (readOnly()) nodes.push(el(document, 'p', { class: 'fhm-readonly-note', id: 'fhm-readonly-note', role: 'status', text: readOnlyMessage() }));
+    refs.chips = renderChips();
+    refs.syncPlacementInputs = null;
+    const tools = el(document, 'details', { class: 'fhm-tools' },
+      el(document, 'summary', { class: 'fhm-tools-summary', text: '布置与回忆' }),
+      renderPlan(), renderSnapshots(), renderPending(), renderActions(), renderDress(),
+      el(document, 'p', { class: 'fhm-foot', text: '出门在『自己去逛』，故事在『故事手账』' }));
+    tools.open = view.toolsOpen;
+    refs.tools = tools;
+    nodes.push(renderStage(), refs.chips, ...renderEntry(), tools,
+      el(document, 'p', { class: 'fhm-foot', text: '这里显示的是房间里的样子，不是记录' }));
     section.replaceChildren(style, ...nodes);
+    syncRoomWidth(refs.stage?.getBoundingClientRect?.().width);
+    refs.chips.scrollLeft = chipScroll;
+    refs.chips.querySelectorAll('button')[chipFocus]?.focus?.({ preventScroll: true });
+    explainReadOnly(section);
     section.setAttribute('aria-busy', busy ? 'true' : 'false');
   }
 
@@ -987,9 +1216,14 @@ export function mountHome(ctx) {
     if (disposed) return;
     disposed = true;
     if (typeof ticker === 'function') ticker();
+    sizeObserver?.disconnect();
     ctx.signal?.removeEventListener('abort', dispose);
   }
 
+  const ResizeObserver = document.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
+  const sizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(([entry]) => syncRoomWidth(entry?.contentRect.width)) : null;
+  sizeObserver?.observe(section);
   ctx.signal?.addEventListener('abort', dispose, { once: true });
   if (typeof ctx.interval === 'function') {
     const handle = ctx.interval(tick, 60_000);

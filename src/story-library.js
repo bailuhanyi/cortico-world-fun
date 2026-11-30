@@ -71,13 +71,14 @@ const failure = (error, errors = [error]) => ({ ok: false, error, errors });
 
 /** Original local content library. Construction is pure; load is explicit. */
 export class StoryLibrary {
-  constructor({ file, venues, visits = () => 0, nowMin = () => 0, nodeLimit = () => 16, migrationIo = { writeFile, rename } }) {
+  constructor({ file, venues, visits = () => 0, nowMin = () => 0, nodeLimit = () => 16, migrationIo = { writeFile, rename }, onCommit = () => {} }) {
     this.file = file;
     this.venues = venues;
     this.visits = visits;
     this.nowMin = nowMin;
     this.nodeLimit = nodeLimit;
     this.migrationIo = migrationIo;
+    this.onCommit = onCommit;
     this.data = { version: 1, packs: [], disabledIds: [], migrations: { [STORY_PRESET_MIGRATION]: true, [PROMOTED_STORY_MIGRATION]: true, [ADDITIONAL_STORY_MIGRATION]: true } };
     this.warnings = [];
     this.damagedSource = null;
@@ -169,6 +170,8 @@ export class StoryLibrary {
     await writeFile(this.file + '.tmp', JSON.stringify(serialized, null, 2), 'utf8');
     await rename(this.file + '.tmp', this.file);
     this.data = { ...next, migrations }; this.warnings = []; this.damagedSource = null;
+    // Synchronous notification after disk and memory publish; failed saves never invalidate readers.
+    this.onCommit();
   }
 
   async act(args = {}) {

@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { VENUES } from '../src/venues.js';
+import { collectSouvenirs, progressFor } from '../src/keepsakes.js';
+import { explorationFor } from '../src/exploration.js';
+import { normalizeRoute } from '../src/journeys.js';
 import {
   buySouvenir, closeSession, dayIn, enterVenue, favoriteTrip, hmIn, isStale, minutesIn,
   newState, normalizeState, photoSpotsFor, recentPlaceIds, sessionAlive, souvenirsFor,
@@ -293,7 +296,61 @@ test('收摊将收藏次数写入独立账本，珍藏行程可取消且不丢�
   assert.equal(st.trips.length, 1, '取消珍藏不删近期行程');
 });
 
+test('自由日志按真实 party 归属，当前状态和检查点往返不信任动作自报名单', () => {
+  const actions = [{ who: '阿枫', say: '看看' }, { who: '冒名者', say: '借过' }];
+  const free = { turn: 1, log: [{ turn: 1, actions, narration: '有人经过。' }] };
+  const storyRun = { packId: 'free-test', revision: 'r1', title: '自由故事', party: [{ who: '阿枫', tag: '观察者' }],
+    free, checkpoints: [{ id: 'cp1', nodeId: 't1', free }] };
+  const raw = { day: '2026-11-15', session: { id: 'run1', placeId: 'con', storyRun } };
+  const once = normalizeState(raw, raw.day);
+  const run = once.session.storyRun;
+  const expected = [{ who: '阿枫', say: '看看' }, { who: '路人', say: '借过' }];
+  assert.deepEqual(run.free.log[0].actions, expected);
+  assert.deepEqual(run.checkpoints[0].free.log[0].actions, expected);
+  const twice = normalizeState(JSON.parse(JSON.stringify(once)), raw.day);
+  assert.deepEqual(twice.session.storyRun.free.log[0].actions, expected);
+  assert.deepEqual(twice.session.storyRun.checkpoints[0].free.log[0].actions, expected);
+  raw.session.storyRun.party = [];
+  assert.deepEqual(normalizeState(raw, raw.day).session.storyRun.free.log[0].actions.map(({ who }) => who), ['路人', '路人']);
+});
+
 test('venueById 找不到返回 null', () => {
   assert.equal(venueById('con').name, '漫展');
   assert.equal(venueById('nope'), null);
+});
+
+test('41–80 字符 placeId 在行程、收藏、探索与联程往返中不截断不串地点', () => {
+  for (const length of [41, 42, 80]) {
+    const placeId = 'place-' + 'a'.repeat(length - 6);
+    const otherId = placeId.slice(0, -1) + 'b';
+    const state = newState('2026-11-15');
+    const venue = { ...CON, id: placeId };
+    enterVenue(state, venue, 100);
+    wanderOnce(state, venue, 101, () => 0);
+    buySouvenir(state, '吧唧', 102);
+    const closed = closeSession(state, 103);
+    assert.equal(closed.trip.placeId, placeId);
+    favoriteTrip(state, closed.trip.id);
+    const restored = normalizeState(JSON.parse(JSON.stringify(state)), state.day, 103, 90, TZ);
+    assert.equal(restored.trips[0].placeId, placeId);
+    assert.equal(restored.keepsakeTrips[0].placeId, placeId);
+    assert.equal(restored.collection[0].placeId, placeId);
+    assert.equal(collectSouvenirs(restored.trips, TZ, restored.collection).items[0].placeId, placeId);
+    assert.equal(explorationFor(restored.exploration, placeId).visits, 1);
+    assert.equal(explorationFor(restored.exploration, otherId), null);
+    assert.equal(progressFor(venue, restored.trips, restored.collection, restored.exploration).visits, 1);
+    const route = normalizeRoute({ id: 'long-id-route', stops: [
+      { placeId, placeName: '甲地' }, { placeId: otherId, placeName: '乙地' },
+    ] });
+    assert.deepEqual(route.stops.map((stop) => stop.placeId), [placeId, otherId]);
+  }
+});
+
+test('旧自由回忆只有 free.ended 也补建正史，重读不重复收录', () => {
+  const trip = { id: 'free-legacy', placeId: 'con', leftAt: 100,
+    storyRun: { packId: 'free-legacy', title: '自由故事', revision: 'r1', runId: 'free-run',
+      free: { turn: 1, ended: 'home' } } };
+  const restored = normalizeState({ day: '2026-11-15', trips: [trip] }, '2026-11-15');
+  assert.deepEqual(restored.storyCanon, [{ packId: 'free-legacy', runId: 'free-run', revision: 'r1', endingNodeId: 'home' }]);
+  assert.deepEqual(normalizeState(restored, restored.day).storyCanon, restored.storyCanon);
 });

@@ -81,7 +81,7 @@ if ($WhatIf) {
 }
 
 # ---------- 4. 复制到 vendor + junction ----------
-$skipTop = @('node_modules', '.git', '.tmp', 'test', 'backups', '*.bak*')
+$skipTop = @('node_modules', '.git', '.tmp', 'test', 'backups', 'fun', 'tools', 'webui', 'docs', 'HANDOFF*.md', 'PUBLISHING-*.md', 'verification-token.log', '*.bak*')
 if ($WhatIf) {
   Say "[DryRun] 会复制 $PluginDir -> $destDir（排除 test/node_modules/.git），再建 junction"
 } else {
@@ -92,7 +92,7 @@ if ($WhatIf) {
     Move-Item $destDir $bak
   }
   New-Item -ItemType Directory -Path $destDir -Force | Out-Null
-  $items = Get-ChildItem -Path $PluginDir -Force | Where-Object { $_.Name -notin $skipTop -and $_.Name -notlike '*.bak*' }
+  $items = Get-ChildItem -Path $PluginDir -Force | Where-Object { $_.Name -notin $skipTop -and $_.Name -notlike '*.bak*' -and $_.Name -notlike 'HANDOFF*.md' -and $_.Name -notlike 'PUBLISHING-*.md' }
   foreach ($it in $items) { Copy-Item -Path $it.FullName -Destination $destDir -Recurse -Force }
   Say "已复制到 $destDir（$(@($items).Count) 个顶层项）"
 
@@ -133,7 +133,7 @@ $defaults = [ordered]@{
   enabled           = $true
   funOn             = $true
   funSessionTTLMin  = 90
-  funAskReport      = $true
+  funShareAfter     = $true
 }
 if (-not (Test-Path $companionCfg)) {
   Say "WARN 没找到 $companionCfg（Coo 还没初始化过？先启动一次 Coo 再装）"

@@ -27,4 +27,34 @@ export const HOME_LAYOUT = Object.freeze({
 
 export const HOME_FALLBACK = Object.freeze({ x: 0.52, y: 0.93, scale: 0.40 });
 
-export const positionOf = (activity) => HOME_LAYOUT[activity] ?? HOME_FALLBACK;
+export const COZY_LAYOUT = Object.freeze({
+  idle: { x: 0.52, y: 0.84, scale: 0.56 },
+  reading: { x: 0.49, y: 0.86, scale: 0.62 },
+  watching: { x: 0.53, y: 0.86, scale: 0.50 },
+  cards: { x: 0.49, y: 0.86, scale: 0.52 },
+  gaming: { x: 0.52, y: 0.86, scale: 0.44 },
+  chatting: { x: 0.52, y: 0.84, scale: 0.55 },
+  cooking: { x: 0.46, y: 0.84, scale: 0.56 },
+  painting: { x: 0.46, y: 0.85, scale: 0.54 },
+  looking_outside: { x: 0.34, y: 0.82, scale: 0.56 },
+  sleeping: { x: 0.51, y: 0.87, scale: 0.42 },
+});
+
+export const COZY_NARROW_LAYOUT = Object.freeze({
+  idle: { x: 0.48, y: 0.86, scale: 0.52 },
+  reading: { x: 0.48, y: 0.87, scale: 0.58 },
+  watching: { x: 0.48, y: 0.87, scale: 0.48 },
+  cards: { x: 0.48, y: 0.87, scale: 0.48 },
+  gaming: { x: 0.48, y: 0.87, scale: 0.43 },
+  chatting: { x: 0.48, y: 0.86, scale: 0.50 },
+  cooking: { x: 0.46, y: 0.86, scale: 0.52 },
+  painting: { x: 0.45, y: 0.86, scale: 0.50 },
+  looking_outside: { x: 0.38, y: 0.84, scale: 0.52 },
+  sleeping: { x: 0.48, y: 0.88, scale: 0.38 },
+});
+
+export function positionOf(activity, scene = 'custom', size = 'wide') {
+  if (scene !== 'cozy') return HOME_LAYOUT[activity] ?? HOME_FALLBACK;
+  const layout = size === 'narrow' ? COZY_NARROW_LAYOUT : COZY_LAYOUT;
+  return layout[activity] ?? layout.idle;
+}

@@ -131,7 +131,7 @@ function clampCounter(decl, value) {
 const declared = (setting, kind) => new Map((Array.isArray(setting?.[kind]) ? setting[kind] : []).map((item) => [item.id, item]));
 
 /** 存档里读回来的状态：只保留作者还登记着的槽位，其余丢掉；日志有界。 */
-export function normalizeFreeState(raw, setting = {}) {
+export function normalizeFreeState(raw, setting = {}, party = []) {
   const base = newFreeState(setting);
   if (!isRecord(raw)) return base;
   const facts = declared(setting, 'facts');
@@ -161,7 +161,7 @@ export function normalizeFreeState(raw, setting = {}) {
     const narration = entry.unstructured === true && typeof entry.narration === 'string'
       ? entry.narration.slice(0, FREE_GROUP_SAY_MAX) : str(entry.narration, FREE_NARRATION_MAX);
     if (!narration) return [];
-    const actions = normalizeFreeActions(entry.actions, entry.actions);
+    const actions = normalizeFreeActions(entry.actions, party);
     return [{ turn: Math.max(0, int(entry.turn, 0)), from: str(entry.from, 40),
       ...(entry.who ? { who: str(entry.who, 200) } : {}), say, narration, at: int(entry.at, 0),
       ...(actions.ok ? { actions: actions.actions } : {}),
@@ -300,8 +300,8 @@ export function checkEnd(setting, free, endRequest) {
  * `maxTurns` 是**这一段的上限**（`turnBase + maxTurns`），不是整趟的总数。
  * 不写盘；调用方负责提交与预算。
  */
-export function freeTurn(setting, free, output, { now = 0, from = '', who = '', say = '', actions, maxTurns = FREE_DEFAULT_TURNS } = {}) {
-  const current = normalizeFreeState(free, setting);
+export function freeTurn(setting, free, output, { now = 0, from = '', who = '', say = '', actions, maxTurns = FREE_DEFAULT_TURNS, party = [] } = {}) {
+  const current = normalizeFreeState(free, setting, party);
   if (current.ended) return { ok: false, error: '这一段已经结束了。' };
   if (current.turn >= freeTurnLimit(current, maxTurns)) return { ok: false, error: '这一段的回合数已经用完。' };
   const slotted = ['facts', 'flags', 'counters', 'ends'].some((key) => Array.isArray(setting?.[key]) && setting[key].length > 0);

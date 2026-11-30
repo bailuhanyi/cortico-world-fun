@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rmdir } from 'node:fs/promises';
 import { FunWorld } from '../src/world.js';
 import { cleanupAll, tempDir, trackWorld } from './tmp.mjs';
 after(cleanupAll);
@@ -41,6 +41,49 @@ test('检索可组合条件，地点和收藏链接只读真实保留的行程',
   assert.equal(await readFile(b.world.stateFile(),'utf8'),before);
   assert.ok(trip.timeline.some((x)=>x.kind==='buy'&&x.at&&x.hm));
   assert.equal(trip.timeline[0].kind,'enter'); assert.equal(trip.timeline.at(-1).kind,'close');
+});
+
+test('journal favorite / keep 面板别名在原子 rename 失败时回滚内存与磁盘，重试可成功',async()=>{
+  const b=await boot();
+  await b.tool('fun_go',{place:'漫展',company:'阿岚'});
+  await b.tool('fun_home',{note:'留下这趟回忆'});
+  const {trips:[trip]}=await b.data('book');
+  assert.ok(trip?.id);
+  const stateFile=b.world.stateFile();
+
+  for(const method of ['favorite','keep']){
+    const before=await readFile(stateFile,'utf8');
+    const backup=`${stateFile}.before-failed-${method}-rename`;
+    await rename(stateFile,backup);
+    await mkdir(stateFile);
+    try{
+      const failed=await b.data('journal',method,[{id:trip.id,keep:true}]);
+      assert.equal(failed.ok,false,failed.error);
+      assert.match(failed.error,/rename/i);
+      const memory=await b.data('book');
+      assert.equal(memory.totalKept,0,`${method} 失败后内存不能残留收藏`);
+      assert.equal(memory.trips.find((item)=>item.id===trip.id).kept,false);
+    }finally{
+      await rmdir(stateFile);
+      await rename(backup,stateFile);
+    }
+
+    assert.equal(await readFile(stateFile,'utf8'),before,`${method} 失败不改磁盘存档`);
+    const disk=JSON.parse(await readFile(stateFile,'utf8'));
+    assert.equal(disk.keepsakeTrips.some((item)=>item.id===trip.id),false);
+    assert.equal(disk.trips.find((item)=>item.id===trip.id).favorite,false);
+
+    const retried=await b.data('journal',method,[{id:trip.id,keep:true}]);
+    assert.equal(retried.ok,true,retried.error);
+    const kept=await b.data('book');
+    assert.equal(kept.totalKept,1);
+    assert.equal(kept.trips.find((item)=>item.id===trip.id).kept,true);
+    assert.ok(JSON.parse(await readFile(stateFile,'utf8')).keepsakeTrips.some((item)=>item.id===trip.id));
+
+    const released=await b.data('journal',method,[{id:trip.id,keep:false}]);
+    assert.equal(released.ok,true,released.error);
+    assert.equal((await b.data('book')).totalKept,0);
+  }
 });
 
 test('普通游逛事件不再生成分支待选，行程和时间线仍持续记录',async()=>{

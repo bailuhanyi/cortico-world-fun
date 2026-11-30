@@ -100,20 +100,22 @@ try {
 
   console.log('4) 从安装形态真加载');
   const mod = await import(pathToFileURL(join(pkgDir, pkg.main)).href);
-  const def = mod.default;
+  const { default: def, FUN_TOOL_DECLS } = mod;
   ok(def?.id === 'fun', 'default export 有 id=fun');
   ok(typeof def.create === 'function', 'create 是函数');
 
   const dataDir = join(work, 'data');
   const world = def.create({ cfg: def.defaults(), dataDir, timezone: 'Asia/Shanghai', persist: () => {} });
   await world.start({ log: { info() {}, warn() {}, error() {} } });
-  const tool = (n) => world.tools().find((t) => t.name === n).handler;
-  // 不写死条数：0.1.6 加了 fun_shelf 之后，写死的 6 让验包一直红。
-  // 真正要查的是「该有的工具都在、describe 和代码一致」。
-  const MUST_HAVE = ['fun_go', 'fun_home', 'fun_places', 'fun_shelf', 'fun_start', 'fun_view', 'fun_wander'];
-  const missing = MUST_HAVE.filter((n) => !world.tools().some((t) => t.name === n));
-  ok(!missing.length, `工具都在${missing.length ? `（缺 ${missing.join(',')}）` : ''}`);
-  const toolCount = world.tools().length;
+  const tools = world.tools();
+  const tool = (n) => tools.find((t) => t.name === n).handler;
+  const MUST_HAVE = ['fun_places', 'fun_go', 'fun_wander', 'fun_home', 'fun_home_room', 'fun_story_places',
+    'fun_story_candidates', 'fun_story_detail', 'fun_story_current', 'fun_story_recap', 'fun_story_schedule',
+    'fun_journal', 'fun_story_start', 'fun_story_act'];
+  const missing = MUST_HAVE.filter((n) => !tools.some((t) => t.name === n));
+  ok(!missing.length, `当前默认工具都在${missing.length ? `（缺 ${missing.join(',')}）` : ''}`);
+  const toolCount = tools.length;
+  ok(toolCount === 14, `默认可见工具数为 14（${toolCount}）`);
 
   const go = await tool('fun_go')({ place: '海洋馆' });
   ok(/进了海洋馆/.test(go.text), '进门正常');
@@ -130,7 +132,8 @@ try {
 
   console.log('5) 包里的 describe.json 自洽');
   const onDisk = JSON.parse(await readFile(join(pkgDir, 'describe.json'), 'utf8'));
-  ok(Array.isArray(onDisk.tools) && onDisk.tools.length === toolCount, `describe 里的工具数与代码一致（${onDisk.tools?.length} / ${toolCount}）`);
+  ok(Array.isArray(onDisk.tools) && onDisk.tools.length === FUN_TOOL_DECLS.length,
+    `describe 里的工具数与 FUN_TOOL_DECLS 一致（${onDisk.tools?.length} / ${FUN_TOOL_DECLS.length}）`);
   ok(Array.isArray(onDisk.events) && onDisk.events.length === 0,
     'describe 里不再有叫醒事件（自己出门跟着「她自己的时间」）');
   ok(Array.isArray(onDisk.prompts) && onDisk.prompts.length === 1, 'describe 里有 1 份提示词');

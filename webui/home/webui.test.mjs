@@ -5,8 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FunWorld } from '../../src/world.js';
 import { DEFAULTS } from '../../src/config.js';
-import { HOME_LAYOUT } from './layout.js';
+import { COZY_LAYOUT, COZY_NARROW_LAYOUT, HOME_LAYOUT, positionOf } from './layout.js';
 import { classifyHomeFile, mountHome } from './webui.js';
+import { COZY_BACKGROUND_NARROW, COZY_BACKGROUND_WIDE } from './room-art.js';
+// 由既有 npm test 入口运行家失败/降级/只读专项，不改变包脚本。
+import '../../test/frontend-home-usability.test.mjs';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 /** 固定在一个时段（21:30 → 刷视频），否则时段默认会让断言随运行时间漂。 */
@@ -72,12 +75,14 @@ async function mountHomePanel(t, prepare, options = {}) {
   return { root, calls, mounted, button, buttons, settle, document, clock, dir, world };
 }
 
-test('没素材也能打开：CSS 房间、十个活动、时段默认活动', async (t) => {
+test('没上传素材也能打开：内置插画房间、十个活动、时段默认活动', async (t) => {
   const h = await mountHomePanel(t);
   const text = h.root.textContent;
-  assert.match(text, /从0开始的肥鱼大冒险 · 回家看看/);
   assert.match(text, /鱼的家/);
-  assert.match(text, /还没有房间图/);
+  assert.doesNotMatch(text, /还没有房间图/);
+  assert.equal(h.root.querySelectorAll('picture').length, 1);
+  const stage = h.root.querySelectorAll('div').find((item) => item.className === 'fhm-stage');
+  assert.equal(stage.getAttribute('data-scene'), 'cozy');
   assert.match(text, /这里显示的是房间里的样子，不是记录/);
   const chips = h.buttons().filter((item) => item.getAttribute('aria-pressed') !== null);
   assert.equal(chips.length, 10);
@@ -87,10 +92,15 @@ test('没素材也能打开：CSS 房间、十个活动、时段默认活动', a
   assert.equal(active[0].textContent, '刷视频');
   await h.settle();
   const imgs = h.root.querySelectorAll('img');
-  assert.equal(imgs.length, 1, '没传图时画内置 Q 版立绘');
-  assert.equal(imgs[0].className, 'fhm-char');
-  for (let i = 0; i < 50 && !imgs[0].getAttribute('src'); i += 1) await flush();
-  assert.match(imgs[0].getAttribute('src') ?? '', /^data:image\/webp;base64,/, '内置立绘要真的取到图，不留破图标');
+  assert.equal(imgs.length, 2, '没传图时画内置房间和原有 Q 版立绘');
+  const character = imgs.find((item) => item.className === 'fhm-char');
+  assert.ok(character);
+  for (let i = 0; i < 50 && !character.getAttribute('src'); i += 1) await flush();
+  assert.match(character.getAttribute('src') ?? '', /^data:image\/webp;base64,/, '内置立绘要真的取到图，不留破图标');
+  assert.equal(h.calls.filter((call) => call.method === 'art' && call.args?.[0]?.slot === 'background').length, 0);
+  const snapshot = await h.world.webUi('zh').invoke('home', 'state', []);
+  assert.equal(snapshot.art.background, '');
+  await assert.rejects(readFile(join(h.dir, 'fun', 'home', 'room.json')), { code: 'ENOENT' });
 });
 
 test('十个站位都带缩放，且按素材实测表落地板', () => {
@@ -108,6 +118,39 @@ test('十个站位都带缩放，且按素材实测表落地板', () => {
     assert.equal(HOME_LAYOUT[id].y, y, `${id} y`);
     assert.equal(HOME_LAYOUT[id].scale, scale, `${id} scale`);
     assert.ok(HOME_LAYOUT[id].scale >= 0.2 && HOME_LAYOUT[id].scale <= 0.45, `${id} 比例在 Q 版范围内`);
+  }
+});
+
+test('内置插画使用独立站位表，自传背景保持旧站位且不会修改旧默认值', () => {
+  assert.deepEqual(Object.keys(COZY_LAYOUT).sort(), Object.keys(HOME_LAYOUT).sort());
+  assert.deepEqual(Object.keys(COZY_NARROW_LAYOUT).sort(), Object.keys(HOME_LAYOUT).sort());
+  for (const activity of Object.keys(HOME_LAYOUT)) {
+    assert.deepEqual(positionOf(activity), HOME_LAYOUT[activity]);
+    assert.deepEqual(positionOf(activity, 'custom'), HOME_LAYOUT[activity]);
+    assert.deepEqual(positionOf(activity, 'custom', 'narrow'), HOME_LAYOUT[activity]);
+    assert.deepEqual(positionOf(activity, 'cozy'), COZY_LAYOUT[activity]);
+    assert.deepEqual(positionOf(activity, 'cozy', 'narrow'), COZY_NARROW_LAYOUT[activity]);
+    assert.ok(COZY_LAYOUT[activity].x >= 0 && COZY_LAYOUT[activity].x <= 1, `${activity} 的 x 有效`);
+    assert.ok(COZY_LAYOUT[activity].y >= 0.7 && COZY_LAYOUT[activity].y <= 0.95, `${activity} 的接触点在地板`);
+    assert.ok(COZY_LAYOUT[activity].scale >= 0.2 && COZY_LAYOUT[activity].scale <= 0.65, `${activity} 的缩放有效`);
+    assert.ok(COZY_NARROW_LAYOUT[activity].x >= 0.3 && COZY_NARROW_LAYOUT[activity].x <= 0.6, `${activity} 的窄屏中心不落在两侧家具上`);
+    assert.ok(COZY_NARROW_LAYOUT[activity].y >= 0.8 && COZY_NARROW_LAYOUT[activity].y <= 0.95, `${activity} 的窄屏接触点在地板`);
+    assert.ok(COZY_NARROW_LAYOUT[activity].scale >= 0.2 && COZY_NARROW_LAYOUT[activity].scale <= 0.65, `${activity} 的窄屏缩放有效`);
+  }
+  assert.notDeepEqual(COZY_LAYOUT.idle, HOME_LAYOUT.idle);
+  assert.notDeepEqual(COZY_NARROW_LAYOUT.idle, COZY_LAYOUT.idle);
+  assert.deepEqual(positionOf('unknown', 'cozy', 'narrow'), COZY_NARROW_LAYOUT.idle);
+  assert.deepEqual(positionOf('unknown', 'cozy', 'wide'), COZY_LAYOUT.idle);
+});
+
+test('内嵌宽窄背景与随包 WebP 字节一致', async () => {
+  for (const [filename, dataUrl] of [
+    ['room-cozy-wide.webp', COZY_BACKGROUND_WIDE],
+    ['room-cozy-narrow.webp', COZY_BACKGROUND_NARROW],
+  ]) {
+    const source = await readFile(new URL(`./${filename}`, import.meta.url));
+    assert.match(dataUrl, /^data:image\/webp;base64,/);
+    assert.deepEqual(Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64'), source, `${filename} 与内嵌资源一致`);
   }
 });
 
@@ -166,7 +209,10 @@ test('出门中：状态改成出门，活动不被覆盖，也不多出写操�
   });
   const text = h.root.textContent;
   assert.match(text, /出门中 · 海洋馆/);
-  assert.match(text, /在外 · 海洋馆/);
+  assert.match(text, /去海洋馆逛着了/);
+  assert.match(text, /屋里这会儿空着/);
+  assert.equal(h.root.querySelectorAll('img').some((node) => node.className === 'fhm-char'), false);
+  assert.equal(h.root.querySelectorAll('div').some((node) => ['fhm-char-shadow', 'fhm-char-fallback'].includes(node.className)), false);
   assert.equal(h.calls.filter((call) => !['state', 'art', 'snapshotList', 'exportRoom'].includes(call.method)).length, 0);
 });
 
@@ -185,6 +231,7 @@ test('恢复默认把活动改回随时段变，已上传的图不删', async (t
   const h = await mountHomePanel(t);
   h.button('读书').click();
   await h.settle();
+  h.button('布置房间').click();
   h.button('恢复默认').click();
   await h.settle();
   const pressed = h.buttons().filter((item) => item.getAttribute('aria-pressed') === 'true');
@@ -301,7 +348,7 @@ test('位置微调：只保存改过的活动，能单个/全部还原', async (
   await h.settle();
   const write = h.calls.find((call) => call.method === 'savePlacements');
   assert.ok(write);
-  assert.deepEqual(write.args[0].placements, { reading: { x: 0.42, y: 0.92, scale: 0.3 } });
+  assert.deepEqual(write.args[0].placements, { reading: { ...COZY_LAYOUT.reading, x: 0.42 } });
 
   h.buttons().find((item) => item.getAttribute('aria-label') === '还原「读书」的位置').click();
   await h.settle();
@@ -357,6 +404,23 @@ test('画架选图：选择器必须收到 kind=file，选中的图落到 art.pa
   assert.equal(write?.args?.[0]?.path, pickedFile);
   assert.match(h.root.textContent, /挂到画架上了。/);
   assert.doesNotMatch(h.root.textContent, /kind 必须/);
+});
+
+test('损坏房间保留导出入口并如实提示失败，不覆盖损坏档案', async (t) => {
+  const damaged = '{damaged-home-export-regression';
+  const h = await mountHomePanel(t, async ({ dir }) => {
+    await mkdir(join(dir, 'fun', 'home'), { recursive: true });
+    await writeFile(join(dir, 'fun', 'home', 'room.json'), damaged);
+  });
+  assert.match(h.root.textContent, /仅房间档案完好时可导出备份/);
+  h.button('布置房间').click();
+  const exportButton = h.button('导出备份');
+  assert.equal(exportButton.disabled, false);
+  exportButton.click();
+  await h.settle();
+  assert.ok(h.calls.some(({ method }) => method === 'exportRoom'));
+  assert.match(h.root.textContent, /房间档案损坏/);
+  assert.equal(await readFile(join(h.dir, 'fun', 'home', 'room.json'), 'utf8'), damaged);
 });
 
 test('前景层：可选图叠在角色前面', async (t) => {

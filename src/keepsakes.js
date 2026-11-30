@@ -8,7 +8,7 @@ export function collectSouvenirs(trips, timezone = 'Asia/Shanghai', collection =
   const map = new Map();
   for (const t of list) {
     if (!t || typeof t !== 'object') continue;
-    const placeId = norm(t.placeId, 40); if (!placeId) continue;
+    const placeId = norm(t.placeId, 80); if (!placeId) continue;
     const placeName = norm(t.placeName, 40) || placeId;
     const day = tripDay(t, timezone);
     const memory = { day, leftAt: Number(t.leftAt) || 0, company: norm(t.company, 40), note: norm(t.note, 120), summary: tripSummary({ ...t, placeName, visited: (Array.isArray(t.visited) ? t.visited : []).filter((v) => norm(v?.area, 40)) }) };
@@ -23,7 +23,7 @@ export function collectSouvenirs(trips, timezone = 'Asia/Shanghai', collection =
     const historical = new Map(map);
     map.clear();
     for (const x of collection) {
-      const placeId = norm(x?.placeId, 40); const name = norm(x?.name, 40); if (!placeId || !name) continue;
+      const placeId = norm(x?.placeId, 80); const name = norm(x?.name, 40); if (!placeId || !name) continue;
       const key = `${placeId}::${name}`;
       map.set(key, { key, placeId, placeName: norm(x.placeName, 40) || placeId, name, firstDay: norm(x.firstDay, 10), lastDay: norm(x.lastDay, 10), times: Math.max(1, Number(x.times) || 1), memories: historical.get(key)?.memories ?? (Array.isArray(x.tripIds) ? x.tripIds : []).map((id) => ({ tripId: id, archived: true })) });
     }
@@ -47,7 +47,7 @@ export function collectSouvenirs(trips, timezone = 'Asia/Shanghai', collection =
  * recent-trip behavior.
  */
 export function progressFor(place, trips, collection = null, exploration = null) {
-  const placeId = norm(place?.id, 40);
+  const placeId = norm(place?.id, 80);
   const mine = (Array.isArray(trips) ? trips : []).filter((t) => t && t.placeId === placeId);
   const hasExploration = Array.isArray(exploration) || Array.isArray(exploration?.places)
     || (exploration && typeof exploration === 'object');

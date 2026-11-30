@@ -74,6 +74,8 @@ const ENV_PROMPT = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 const IMAGE_DELEGATION_TTL_MS = 45 * 60 * 1000;
 /** 六个只读故事查询的记忆化窗口：同一参数 10 分钟内只回一条「没变化」。 */
 const STORY_READ_TTL_MS = 10 * 60 * 1000;
+const STORY_AUTO_BATCH_MAX = 10;
+const STORY_AUTO_BATCH_MS = 90_000;
 const plainStoryReport = (value) => String(value ?? '').replace(/```[\s\S]*?```/g, ' ')
   .replace(/[{}\[\]]/g, ' ').replace(/(?:^|[\s,;])(?:report|narration|turn|stamp|recorded)\s*[:：]/gi, ' ')
   .replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 400);
@@ -127,13 +129,14 @@ export const FUN_TOOL_DECLS = [
 {
     name: 'fun_go',
     tags: ['write'],
-    description: '开始一趟出游，返回当下描写与可逛项目；续走未完行程时改填 tripId。place 用 fun_places 给的地点名或别名。',
+    description: '开始一趟出游，返回当下描写与可逛项目；续走未完行程时改填 tripId。steps>1 在同一地点批量逛，遇待选项或故事即停；不接受 area/note/buy/photo/consume，收获另用 fun_wander 记录。place 用 fun_places 给的地点名或别名。',
     parameters: {
       type: 'object',
       properties: {
         place: { type: 'string', description: '去哪儿，如「海洋馆」。' },
         company: { type: 'string', description: '同行人，可选；一个人不填。' },
         tripId: { type: 'string', description: '继续这趟未完行程时填 fun_journal 返回的行程 ID。' },
+        steps: { type: 'integer', minimum: 1, maximum: 8, description: '默认 1 只进门；2–8 表示进门后在当前地点连续逛几处，遇待选项即停并汇总。' },
       },
       additionalProperties: false,
     },
@@ -234,13 +237,15 @@ export const FUN_TOOL_DECLS = [
   },
 {
     name: 'fun_story_act', tags: ['write'],
-    description: '在聊天里推进当前故事。自由故事可用 say（≤1500 字）或 actions 一次汇总多人发言（每人≤500 字、合计≤1500 字），一组只推进一回合；早提交用 redo 重跑。选项式按回合身份提交：用户回合记 owner，鱼回合由鱼决定；原话对不上先返回 proposalId，确认后再带 proposalId+optionId。close 需 confirm:true。',
+    description: '在聊天里推进当前故事。自由故事可用 say（≤1500 字）或 actions 一次汇总多人发言（每人≤500 字、合计≤1500 字），一组只推进一回合；早提交用 redo 重跑。选项式按回合身份提交：用户回合记 owner，鱼回合由鱼决定；原话对不上先返回 proposalId，确认后再带 proposalId+optionId。close 需 confirm:true。auto 携面板 mode 授权的 token，可用 batch:1–10 批量自演；须已开 autoplay，逐步验票计费，用户回合、待确认与 close 立即停。',
     parameters: {
       type: 'object',
       properties: {
         tripId: { type: 'string', description: 'fun_story_current 的行程 ID。' },
         stamp: { type: 'string', description: 'fun_story_current 的进度戳；变了重读，别猜。' },
-        intent: { type: 'string', enum: ['say', 'close', 'redo'], description: 'say 推进；close 结束；redo 重跑当前回合。' },
+        intent: { type: 'string', enum: ['say', 'close', 'redo', 'auto'], description: 'say 推进；close 结束；redo 重跑当前回合；auto 仅执行已授权的鱼回合。' },
+        batch: { type: 'integer', minimum: 1, maximum: STORY_AUTO_BATCH_MAX, description: '仅 auto 可用，默认 1；每次最多 10 步、90 秒，不自动续段或结束。' },
+        token: { type: 'string', description: 'auto 必填：面板开启鱼自主模式时返回的有效租约 token。不会凭空开启自主模式。' },
         say: { type: 'string', description: '用户原话。' },
         actions: { type: 'array', maxItems: 20, description: '多人动作一次性汇总提交；每条 say ≤500 字，合计 ≤1500 字。', items: { type: 'object', properties: { who: { type: 'string', maxLength: 40 }, say: { type: 'string', maxLength: 500 } }, required: ['who', 'say'], additionalProperties: false } },
         proposalId: { type: 'string', description: '上次返回的提议 ID。' },
@@ -316,7 +321,7 @@ export class FunWorld {
       removeVenue: (id) => this.#removeVenue(id),
     });
     this.#home = new HomeRoom({ dataDir: this.dataDir, now: () => this.#now() });
-    this.#storyLibrary = new StoryLibrary({ file: this.storiesFile(), venues: () => this.#places(), visits: (id) => this.#state ? this.#history(id)?.visitCount ?? 0 : 0, nowMin: () => minutesIn(this.timezone, this.#now()), nodeLimit: () => this.#storyNodeLimitValue() });
+    this.#storyLibrary = new StoryLibrary({ file: this.storiesFile(), venues: () => this.#places(), visits: (id) => this.#state ? this.#history(id)?.visitCount ?? 0 : 0, nowMin: () => minutesIn(this.timezone, this.#now()), nodeLimit: () => this.#storyNodeLimitValue(), onCommit: () => this.#bumpCache() });
   }
 
   get cfg() { return { ...DEFAULTS, ...(this.#rawCfg ?? {}) }; }
@@ -625,6 +630,7 @@ export class FunWorld {
 
   /** This World adds no dynamic venue list to the always-present prompt. */
   envPromptVars() {
+    if (!this.#on()) return { fun_places_block: '' };
     return { fun_places_block: this.#imageDelegationBlock() + this.#selfGoBlock() };
   }
 
@@ -657,10 +663,12 @@ export class FunWorld {
     const title = pending.by === 'auto'
       ? `### 这一处可以配一张图（${when}自动准备的参数）`
       : `### 主人刚在面板上给你点了一张图（${when}）`;
-    const who = pending.by === 'auto' ? '不是主人点的，是自动准备的；' : '';
+    if (pending.by === 'auto') return `\n\n${title}\n`
+      + `这是刚推进到的故事画面，请调用 imggen_draw 按以下参数配一张图：${scene}，${outfits}，prompt 用「${pending.prompt}」。\n`
+      + '画完后别反复重画同一幕。这条 45 分钟后自己消失，不要反复提。';
     return `\n\n${title}\n`
       + `用 imggen_draw 画的话：${scene}，${outfits}，prompt 用「${pending.prompt}」。\n`
-      + `${who}想画就画；不想画、或者已经画过了就不用管。这条 45 分钟后自己消失，不要反复提。`;
+      + '想画就画；不想画、或者已经画过了就不用管。这条 45 分钟后自己消失，不要反复提。';
   }
 
   // -------------------------------------------------------------------------
@@ -695,7 +703,7 @@ export class FunWorld {
   #readCacheKey(name, args) {
     const { full: _full, ...rest } = args ?? {};
     const keys = Object.keys(rest).sort();
-    return `${name}\u0000${JSON.stringify(keys.map((key) => [key, rest[key]]))}`;
+    return `${name}\u0000${this.language}\u0000${JSON.stringify([this.cfg?.funStoryFree, this.cfg?.funStoryFreeTurns, keys.map((key) => [key, rest[key]])])}`;
   }
 
   /**
@@ -721,18 +729,50 @@ export class FunWorld {
   }
 
   /** 只在成功时记；失败不缓存，免得把一次临时错误钉住 10 分钟。 */
-  #readCacheSet(name, args, result) {
+  #readCacheSet(name, args, result, epoch) {
+    // A write may have committed while this snapshot was being read. Never certify it
+    // with the new epoch or replace a newer cache entry with this late result.
+    if (epoch !== this.#cacheEpoch) return;
     this.#readCache.set(this.#readCacheKey(name, args), {
-      epoch: this.#cacheEpoch,
+      epoch,
       at: this.#now(),
       since: hmIn(this.timezone, Number(result?.queryAt) || this.#now()),
     });
   }
 
   #runTool(name, args) {
+    if (name === 'fun_story_act' && args?.intent === 'auto') {
+      return this.#storyAutoBatch(args).then((result) => {
+        const trip = result.trip;
+        const payload = { ok: result.ok, tripId: trip?.id ?? args.tripId, stamp: trip?.stamp ?? args.stamp,
+          state: trip?.state ?? null, step: trip?.step ?? null, actor: trip?.actor ?? null,
+          pending: trip?.pending ?? null, nextArea: trip?.nextArea ?? null, budget: trip?.budget ?? null,
+          batch: result.batch ?? null, ...(result.error ? { error: result.error } : {}) };
+        return { ...payload, text: JSON.stringify(payload), ...(result.ok ? {} : { failed: true }) };
+      });
+    }
+    const decl = FUN_TOOL_DECLS.find((item) => item.name === name);
+    if (name === 'fun_story_act' && ['say', 'redo'].includes(args?.intent)) {
+      return this.#serial(async () => {
+        this.#bumpCache();
+        if ((this.#state?.session ?? this.#state?.draft)?.storyRun?.free) {
+          return { pending: this.#tool(name, args) };
+        }
+        return { result: await this.#tool(name, args) };
+      }).then(({ pending, result }) => pending ?? result)
+        .catch((error) => ({ text: `[${name} 失败] ${msg(error)}`, failed: true }));
+    }
+    if (['fun_story_candidates', 'fun_story_detail', 'fun_story_schedule'].includes(name)) {
+      // Start catalog reads after preceding writes, but wait outside the queue so a
+      // pending catalog cannot block a later import. Other reads retain their full
+      // serialized lifetime, including the asynchronous place-library snapshot.
+      return this.#serial(() => ({ pending: this.#tool(name, args) }))
+        .then(({ pending }) => pending)
+        .catch((err) => ({ text: `[${name} 失败] ${msg(err)}`, failed: true }));
+    }
     return this.#serial(async () => {
-      // 写工具一律先清只读缓存：`fun_story_current` 这类回执必须反映最新写结果。
-      if (FUN_TOOL_DECLS.find((decl) => decl.name === name)?.tags?.includes('write')) this.#bumpCache();
+      // Story-library writes invalidate only after a successful save (including author aliases).
+      if (name !== 'fun_story' && decl?.tags?.includes('write')) this.#bumpCache();
       const previous = this.#state ? structuredClone(this.#state) : null;
       try {
         return await this.#tool(name, args);
@@ -747,7 +787,7 @@ export class FunWorld {
     this.#ensureStarted();
     switch (name) {
       case 'fun_places': return args?.now === true ? this.#startTool() : this.#placesTool(args);
-      case 'fun_go': return args?.tripId ? await this.#resumeTool(args.tripId) : await this.#goTool(args);
+      case 'fun_go': return this.#goOuting(args);
       case 'fun_wander': return await this.#wanderTool(args, this.#state.session?.storyRun?.participation === 'duo' ? 'fish' : undefined);
       case 'fun_home': {
         if ((this.#state.session ?? this.#state.draft)?.storyRun?.participation === 'duo') return { failed: true, text: '双人故事由用户在故事面板明确结束，鱼不能代替用户回家。' };
@@ -763,11 +803,12 @@ export class FunWorld {
       case 'fun_story_schedule': {
         const cached = this.#readCacheGet(name, args);
         if (cached) return cached;
+        const epoch = this.#cacheEpoch;
         let result;
         try { result = await this.#storyRead(name, args); }
         catch (error) { result = { ok: false, code: 'QUERY_FAILED', error: msg(error) }; }
         const receipt = { ...result, text: JSON.stringify(result), ...(result.ok ? {} : { failed: true }) };
-        if (result.ok) this.#readCacheSet(name, args, result);
+        if (result.ok) this.#readCacheSet(name, args, result, epoch);
         // The host model consumes text; keep typed fields for direct local callers.
         return receipt;
       }
@@ -996,11 +1037,84 @@ export class FunWorld {
     return { text: lines.join('\n') };
   }
 
+  #venueOffers(venue, nowMin) {
+    return [
+      `能逛的：${areasNow(venue, nowMin).join('、')}。`,
+      ...(venue.souvenirs?.length ? [`纪念品：${venue.souvenirs.join('、')}。`] : []),
+      ...(venue.photoSpots?.length ? [`拍照点：${venue.photoSpots.join('、')}。`] : []),
+      ...(hasFood(venue) ? [`可${venue.food.verb}：${venue.food.items.join('、')}。`] : []),
+    ];
+  }
+
+  async #goOuting(args = {}, { continueSession = false } = {}) {
+    const requested = args.steps === undefined ? 1 : args.steps;
+    if (!Number.isSafeInteger(requested) || requested < 1 || requested > 8) return { failed: true, text: 'steps 必须是 1–8 的整数；默认 1 只进门。' };
+    if (requested >= 1 && ['area', 'note', 'buy', 'photo', 'consume'].some((key) => Object.hasOwn(args, key))) {
+      return { failed: true, text: 'steps>1 不接受 area/note/buy/photo/consume；本次未执行，请另用 fun_wander 在一处记录真实收获。' };
+    }
+    const beforeEntry = structuredClone(this.#state);
+    let entered;
+    try {
+      entered = continueSession ? { text: '继续当前行程。' }
+        : args.tripId ? await this.#resumeTool(args.tripId) : await this.#goTool(args);
+    } catch (error) {
+      this.#state = beforeEntry;
+      throw error;
+    }
+    if (entered.already && !continueSession
+      && (requested === 1 || findVenue(this.#places(), args.place)?.id !== this.#state.session?.placeId)) return entered;
+    if ((requested === 1 && !continueSession) || entered.failed) return entered;
+    const session = this.#state.session;
+    const venue = this.#places().find(({ id }) => id === session?.placeId);
+    if (!session || !venue || (!args.tripId && findVenue(this.#places(), args.place)?.id !== venue.id)) return entered;
+    const visits = [];
+    let stop = 'requested';
+    let reason = '已完成请求步数。';
+    for (let index = 0; index < requested; index++) {
+      const current = this.#state.session;
+      if (!current || current.id !== session.id) { stop = 'changed'; reason = '当前行程已变化。'; break; }
+      if (current.pendingChoice) { stop = 'choice'; reason = this.#storyChoiceHint(current.pendingChoice); break; }
+      if (current.storyRun) { stop = 'story'; reason = '故事须用 fun_story_act 按回合身份和进度戳提交。'; break; }
+      const liveAreas = areasNow(venue, minutesIn(this.timezone, this.#now()));
+      if (!liveAreas.some((area) => !current.visited.some((entry) => entry.area === area))) {
+        stop = 'exhausted'; reason = '当前时段的项目已经逛完。'; break;
+      }
+      const previous = structuredClone(this.#state);
+      try {
+        const result = await this.#wanderTool({});
+        const updated = this.#state.session;
+        if (result.failed || updated?.visited.length !== current.visited.length + 1) {
+          stop = 'blocked'; reason = result.text; break;
+        }
+        visits.push({ area: updated.visited.at(-1).area,
+          event: updated.events.length > current.events.length ? updated.events.at(-1) : '' });
+      } catch (error) {
+        this.#state = previous;
+        stop = 'failed'; reason = msg(error); break;
+      }
+    }
+    const current = this.#state.session;
+    const nowMin = minutesIn(this.timezone, this.#now());
+    const nextArea = areasNow(venue, nowMin).find((area) => !current.visited.some((entry) => entry.area === area)) ?? null;
+    const story = current.storyRun ? this.#storyStatus().trip : null;
+    const gains = { buy: [...current.souvenirs], photo: [...current.photos], consume: current.ate.map((entry) => ({ ...entry })) };
+    const batch = { requested, completed: visits.length, remaining: requested - visits.length, stop, reason, visits, gains, nextArea };
+    const lines = [`${venue.name}批量逛：${batch.completed}/${requested}，剩 ${batch.remaining} 步。行程 ID：${current.id}。`];
+    if (story) lines.push(`stamp：${story.stamp}。`);
+    if (this.cfg?.funTerseReceipts !== true) lines.push(descNow(venue, nowMin));
+    lines.push(...visits.map(({ area, event }) => `${area}：${event ? event.split(/[。！？\n]/u)[0].slice(0, 60) : '已逛过'}。`));
+    lines.push(`累计收获：${tripSummary(current)}。`, ...this.#venueOffers(venue, nowMin));
+    lines.push(`停下原因：${reason}`, nextArea ? `下一处：${nextArea}；可用 fun_wander 继续。` : '下一处：无；可用 fun_home 回家。');
+    return { text: lines.join('\n'), tripId: current.id, ...(story ? { stamp: story.stamp } : {}), batch,
+      ...(stop === 'failed' ? { failed: true } : {}) };
+  }
+
   async #goTool(args, storyRun) {
     const now = this.#now();
     const day = dayIn(this.timezone, now);
     this.#state = this.#normalizeState();
     if (this.#state.draft) return { text: this.#draftHint(this.#state.draft), failed: true };
+    if (this.#state.session && !storyRun) return { text: `你已经在「${this.#state.session.placeName}」逛着；请用 fun_wander 继续当前地点，或用 fun_home 回家。`, already: true };
 
     const places = this.#places();
     const venue = storyRun ? places.find(({ id }) => id === storyRun.placeId) : findVenue(places, args?.place);
@@ -1054,16 +1168,16 @@ export class FunWorld {
     const nowMin = minutesIn(this.timezone, now);
     const label = phaseLabelAt(venue, nowMin);
 
-    const lines = [`进了${venue.name}${label ? `（${label}）` : ''}。`, descNow(venue, nowMin)];
+    const terse = this.cfg?.funTerseReceipts === true;
+    const lines = [`进了${venue.name}${label ? `（${label}）` : ''}。`];
+    if (!terse) lines.push(descNow(venue, nowMin));
     if (routeMatches) lines.push(routeText(route) + ' · 第' + session.routeOrder + '站。');
     if (routeAbandoned) lines.push('这次改去另一处，旧联程已停止继续，原记录保留。');
     if (args?.company) lines.push(`跟${String(args.company).slice(0, 40)}一起。`);
     if (state === 'closingSoon') lines.push(`（快到打烊时间了，${venue.hours.close} 就关，别排太长的队。）`);
     if (state === 'closed') lines.push(`（其实这会儿已经过了开放时段（${venue.hours.open}–${venue.hours.close}），当它开着逛也行，只是别写外头太亮。）`);
-    lines.push(`能逛的：${areasNow(venue, nowMin).join('、')}。`);
-    if (venue.souvenirs?.length) lines.push(`纪念品：${venue.souvenirs.join('、')}。`);
-    if (venue.photoSpots?.length) lines.push(`拍照点：${venue.photoSpots.join('、')}。`);
-    if (hasFood(venue)) lines.push(`可${venue.food.verb}：${venue.food.items.join('、')}。`);
+    lines.push(...this.#venueOffers(venue, nowMin));
+    if (terse) return { text: lines.join('\n') };
     // 有分时段的场所，提醒一句「换个时间来是另一副样子」——这是这个世界最耐玩的地方。
     const phaseCount = Array.isArray(venue.phases) ? venue.phases.length : 0;
     if (phaseCount > 1) {
@@ -1260,23 +1374,27 @@ export class FunWorld {
       return { text: lines.join('\n') };
     }
 
-    const lines = [`${venue.name}${phaseName ? `（${phaseName}）` : ''} · ${picked.area}`, this.#areaLine(venue, picked.area, nowMin)];
+    const terse = this.cfg?.funTerseReceipts === true;
+    const lines = [`${venue.name}${phaseName ? `（${phaseName}）` : ''} · ${picked.area}`];
+    if (!terse) lines.push(this.#areaLine(venue, picked.area, nowMin));
     if (picked.event) {
-      lines.push(`——${picked.event}`);
+      if (!terse) lines.push(`——${picked.event}`);
       if (session.pendingChoice?.event === picked.event) {
         lines.push(this.#storyChoiceHint(session.pendingChoice));
       }
     }
     const last = session.visited[session.visited.length - 1];
-    if (last?.note) lines.push(`（你记的：${last.note}）`);
+    if (last?.note && !terse) lines.push(`（你记的：${last.note}）`);
+    if (terse && picked.event && !session.pendingChoice) lines.push(`——${picked.event.slice(0, 24)}${picked.event.length > 24 ? '…' : ''}`);
 
     if (bought) lines.push(bought.duplicate ? `（${bought.item} 你之前已经买过了。）` : `买了：${bought.item}。`);
     if (shot) lines.push(shot.duplicate ? `（${shot.spot} 已经拍过了。）` : `拍了张照：${shot.spot}。`);
     if (ate) lines.push(ate.duplicate ? `（${ate.item} 你这一趟已经${ate.verb}过了。）` : `${ate.verb}了：${ate.item}。`);
     for (const m of misfit) lines.push(`（${m}。）`);
-    if (hasFood(venue) && ate) lines.push(this.#foodHint(venue));
+    if (hasFood(venue) && ate) lines.push(terse
+      ? (this.cfg?.funTasteFromFeast ? '味道用 feast_menu/feast_eat；否则只记名字。' : '只记名字，不编味道。') : this.#foodHint(venue));
     const imageOffer = this.#autoImageHint(session);
-    if (imageOffer) lines.push(imageOffer);
+    if (imageOffer) lines.push(terse ? '[配图见面板]' : imageOffer);
 
     if (staleBefore) {
       lines.push(`（这一趟挂得有点久了，上一次动是 ${hmIn(this.timezone, idleSince)}。想回家就用 fun_home。）`);
@@ -1324,6 +1442,7 @@ export class FunWorld {
 
     const { trip, stayedMin, note } = closed;
     const summary = tripSummary(trip);
+    const terse = this.cfg?.funTerseReceipts === true;
     const lines = [`回家：这一趟在${summary}。`];
     if (route) {
       const nextStop = route.stops?.[route.nextIndex];
@@ -1334,8 +1453,8 @@ export class FunWorld {
           : `。下一站「${nextStop.placeName}」已不在地点清单；直接选择别处出发即可，旧联程会保留为已停止。`));
       } else lines.push(routeText(route) + '。');
     }
-    if (stayedMin >= 5) lines.push(`待了大约 ${stayedMin} 分钟。`);
-    if (note) lines.push(`（你记的：${note}）`);
+    if (stayedMin >= 5 && !terse) lines.push(`待了大约 ${stayedMin} 分钟。`);
+    if (note && !terse) lines.push(`（你记的：${note}）`);
 
     // 只认场所有没有 scene：trip.scene 是从 session 抄来的，两边一致；
     // 老状态文件里可能有「scene 被兜成场所名」的脏数据，所以用 venue 判定为主。
@@ -1345,18 +1464,23 @@ export class FunWorld {
     if (this.cfg?.funStoryImages === true) {
       const images = this.#storyImages.status(true);
       if (images.state === 'direct') {
-        lines.push('剧情图片已选本机 ComfyUI；请在「出游」面板明确点击生成。回家不等待图片，也不会自动发图片请求。');
+        lines.push(terse ? '[配图：面板手动生成]' : '剧情图片已选本机 ComfyUI；请在「出游」面板明确点击生成。回家不等待图片，也不会自动发图片请求。');
       } else {
         const image = await this.#storyImages.generate({ enabled: true, scene, outfits: trip.outfit || '', prompt: `仅画实际经历：${summary}` });
-        lines.push(image.message, `图片委派参数：${JSON.stringify({ source: image.source, tool: image.tool, scene: image.scene, outfits: image.outfits, prompt: image.prompt })}`);
+        if (terse) lines.push('[配图：委派待执行，见面板]');
+        else lines.push(image.message, `图片委派参数：${JSON.stringify({ source: image.source, tool: image.tool, scene: image.scene, outfits: image.outfits, prompt: image.prompt })}`);
       }
+    } else if (terse) {
+      lines.push('[配图见面板]');
     } else if (scene) {
       lines.push(`要发图的时候就照这一趟画：imggen_draw 的 scene 填「${scene}」，outfits 填${trip.outfit ? `「${trip.outfit}」` : '你这一趟穿的那身'}，道具/情境按当时的样子填，别自己编地方。`);
     } else {
       lines.push(`要发图的时候，scene 不用填（素材库里没有${trip.placeName}这个场景），按当时的样子写进 prompt 就行，outfits 填${trip.outfit ? `「${trip.outfit}」` : '你这一趟穿的那身'}。`);
     }
 
-    if (this.#askReport()) {
+    if (terse) {
+      if (this.#askReport()) lines.push('可用 feast_life_play 记一笔，跟主人说一句。');
+    } else if (this.#askReport()) {
       lines.push('这会儿顺手做两件事：');
       lines.push(`1) 用 feast_life_play 记一笔（activity 写「去${trip.placeName}逛」，note 就写上面那句话里你真有感觉的部分）；`);
       lines.push('2) 跟主人说一句你刚才去了哪儿、看到什么——一句话就够，别列清单。');
@@ -1387,8 +1511,12 @@ export class FunWorld {
 
   async #favorite(id, keep = true) {
     return this.#serial(async () => {
+      const previous = this.#state ? structuredClone(this.#state) : null;
       const result = favoriteTrip(this.#state, id, keep);
-      if (result.ok) await this.#save();
+      if (result.ok) {
+        try { await this.#save(); }
+        catch (error) { this.#state = previous; throw error; }
+      }
       return result;
     });
   }
@@ -1442,7 +1570,7 @@ export class FunWorld {
         return storyFailure('这条行程已经在纪念册里了。');
       }
       if (entry.from === 'keepsakeTrips' || entry.trip.favorite === true) {
-        state.keepsakeTrips = [...state.keepsakeTrips, entry.trip].sort((a, b) => b.leftAt - a.leftAt).slice(0, MAX_TRIPS);
+        state.keepsakeTrips = [...state.keepsakeTrips, entry.trip].sort((a, b) => b.leftAt - a.leftAt);
       } else {
         state.trips = [...state.trips, entry.trip].sort((a, b) => b.leftAt - a.leftAt).slice(0, MAX_TRIPS);
       }
@@ -1537,7 +1665,7 @@ export class FunWorld {
     }
 
     const trips = this.#savedTrips();
-    const allMemories = [...trips, ...(this.#state.keepsakeTrips ?? [])];
+    const allMemories = trips;
     const rack = collectSouvenirs(allMemories, this.timezone, this.#state.collection);
     const target = only ? rack.byPlace.find((p) => p.placeId === only.id) : null;
 
@@ -1691,6 +1819,7 @@ export class FunWorld {
     const tmp = `${file}.tmp`;
     await writeFile(tmp, JSON.stringify(state, null, 2), 'utf8');
     await rename(tmp, file);
+    this.#bumpCache();
   }
 
   async #commitState(next) {
@@ -1764,8 +1893,8 @@ export class FunWorld {
         {
           id: 'outing', title: this.language === 'en' ? 'Go explore' : '自己去逛',
           description: this.language === 'en' ? 'Explore places and manage the place library.' : '推荐并管理能去逛的地方。',
-          getMethods: ['list', 'blank', 'history'],
-          methods: ['save', 'remove', 'reset', 'resetAll', 'resume', 'closeDraft', 'get', 'cover', 'create', 'update', 'setHome', 'setDefaultStyle', 'setCover', 'clearCover', 'previewImport', 'commitImport', 'restoreImport'],
+          getMethods: ['list', 'blank', 'history', 'outingPlan'],
+          methods: ['outingGo', 'save', 'remove', 'reset', 'resetAll', 'resume', 'closeDraft', 'get', 'cover', 'create', 'update', 'setHome', 'setDefaultStyle', 'setCover', 'clearCover', 'previewImport', 'commitImport', 'restoreImport'],
         },
         {
           id: 'story', title: this.language === 'en' ? 'Story Journal' : '故事手账',
@@ -1844,7 +1973,7 @@ export class FunWorld {
     return autoLimits(this.cfg ?? {});
   }
 
-  #storyStatus(token) {
+  #storyStatus(token, { autoImage = true } = {}) {
     if (this.cfg?.funStoryImages !== true) this.#storyImages.cancel();
     if (this.#stateError) return storyFailure(this.#stateError);
     const state = this.#normalizeState();
@@ -1860,7 +1989,7 @@ export class FunWorld {
     const trip = describeStoryTrip(outing, Boolean(state.draft), catalog, place(outing?.placeId), nowMin, visits(outing?.placeId), completed, this.cfg?.funStoryFreeTurns, this.language);
     if (trip) trip.dmBudget = dmBudget(outing.storyRun.dmBudget);
     // 新的一屏 = 一次「要不要配图」的机会；同一个进度戳只准备一次，不会反复刷。
-    this.#maybeAutoImageRequest(trip, outing);
+    if (autoImage) this.#maybeAutoImageRequest(trip, outing);
     const pendingRoute = state.route && !['completed', 'cancelled'].includes(state.route.status) ? state.route : null;
     const nextStop = pendingRoute?.stops?.[pendingRoute.nextIndex];
     const conflict = outing && !trip ? `「${outing.placeName}」还有一趟普通出游，请在从0开始的肥鱼大冒险继续或结束。`
@@ -2134,6 +2263,7 @@ export class FunWorld {
 
   async #storyTextAct(args) {
     if (this.cfg?.funStoryTextOn !== true) return this.#textOff();
+    if (args?.batch !== undefined) return { text: 'batch 只用于 intent: auto。', failed: true };
     const status = this.#storyStatus();
     if (!status.ok) return { text: status.error, failed: true };
     const trip = status.trip;
@@ -2165,7 +2295,7 @@ export class FunWorld {
       if (!closed.ok) return { text: closed.error || '没有结束成功。', failed: true };
       return closeReply(closed.receipt);
     }
-    if (args?.intent !== 'say') return { text: 'intent 只能是 say、close 或 redo。', failed: true };
+    if (args?.intent !== 'say') return { text: 'intent 只能是 say、close、redo 或 auto。', failed: true };
     const result = await this.#storyTextStatic(args, trip);
     if (result.failed) return result;
     let payload;
@@ -2218,7 +2348,10 @@ export class FunWorld {
     if (!say) return { text: '请把用户这一回合的原话放进 say（最多 200 字）。', failed: true };
     const hit = pending.options.find((option) => {
       const label = option.label.replace(/\s+/g, '');
-      return label && (say.replace(/\s+/g, '').includes(label) || label.includes(say.replace(/\s+/g, '')));
+      const compactSay = say.replace(/\s+/g, '');
+      const index = compactSay.indexOf(label);
+      const prefix = index < 0 ? '' : compactSay.slice(Math.max(0, index - 3), index);
+      return label.length >= 2 && compactSay.length >= 2 && index >= 0 && !/(?:不|没|未|别|不要|并非)$/.test(prefix);
     });
     if (hit) return this.#commitTextChoice(trip, pending, hit.id, `按用户原话命中：${hit.label}`, voter);
     const ordinal = this.#ordinalPick(pending, say);
@@ -2326,14 +2459,15 @@ export class FunWorld {
     return this.#storyStatus();
   }
 
-  async #storyTextFree(args, trip) {
+  async #storyTextFree(args, trip, options = {}) {
+    const storyEpoch = this.#storyEpoch;
     const row = this.#storyLibrary.catalog().find(({ pack }) => pack.id === trip.packId && pack.revision === trip.revision);
     if (!row || !isFreePack(row.pack)) return { text: '这篇故事不是自由模式（场景包）。', failed: true };
     const setting = row.pack.setting;
     const outing = this.#state.session ?? this.#state.draft;
     if (!outing?.storyRun) return { text: '故事已经不在进行中了。', failed: true };
     const storyRun = outing.storyRun;
-    const free = normalizeFreeState(storyRun.free, setting);
+    const free = normalizeFreeState(storyRun.free, setting, storyRun.party);
     const maxTurns = effectiveMaxTurns(row.pack, this.cfg?.funStoryFreeTurns);
     const intent = args?.intent === 'redo' ? 'redo' : 'say';
     const usesActions = args?.actions !== undefined;
@@ -2347,7 +2481,7 @@ export class FunWorld {
     let signedLine = null;
     if (auto) {
       if (intent !== 'say' || usesActions) return { text: '自动提交只能用于说这一句。', failed: true };
-      const taken = this.#autonomy.takeLine(trip, args?.token, args?.ticket, this.#now());
+      const taken = this.#autonomy.takeLine(trip, args?.token, args?.ticket, this.#now(), this.#autoLimits());
       if (!taken.ok) return { text: taken.error, failed: true };
       signedLine = taken.say;
       from = '鱼';
@@ -2422,15 +2556,26 @@ export class FunWorld {
     let narrationText = '';
     const payload = freePromptPayload(setting, baseFree, { say, from, who, actions, party: storyRun.party, turn: baseFree.turn });
     for (let attempt = 0; attempt < 2 && !outcome; attempt += 1) {
-      const reserved = this.#normalizeState();
-      const run = (reserved.session ?? reserved.draft)?.storyRun;
-      if (!run) return { text: '故事已经不在进行中了。', failed: true };
-      if (run.freeCalls >= callsLimit) break;
-      // 先预留调用；无论返回还是落盘失败，都不退已经用过的额度。故事进度只在成功后提交。
-      run.freeCalls += 1;
-      await this.#commitState(reserved);
+      if (options.deadline && Date.now() >= options.deadline) { lastError = '批量自演已超时'; break; }
+      if (options.autoGuard && !options.autoGuard()) { lastError = '自主授权或进度已变化'; break; }
+      const reserved = await this.#serial(async () => {
+        if (!this.#started || this.#storyEpoch !== storyEpoch) return null;
+        const state = this.#normalizeState();
+        const outing = state.session ?? state.draft;
+        const run = outing?.storyRun;
+        if (!outing || outing.id !== trip.id || !run || freeStoryStamp(trip.id, run, run.free, Boolean(state.draft)) !== trip.stamp) return null;
+        if (run.freeCalls >= callsLimit) return false;
+        run.freeCalls += 1;
+        await this.#commitState(state);
+        return true;
+      });
+      if (reserved === null) return { text: '故事行程或授权已变化，请刷新当前进度。', failed: true };
+      if (!reserved) break;
       // 宿主没有开放旁白会话时走兼容补丁 v2 的前缀；外接适配器仍是原样的 brief。
-      const answer = await requestFreeTurn(cognition, payload, lastError, undefined, cognition?.storyDmDirect !== true);
+      const answer = await requestFreeTurn(cognition, payload, lastError,
+        options.deadline ? Math.max(1, Math.min(120_000, options.deadline - Date.now())) : undefined, cognition?.storyDmDirect !== true);
+      if (options.deadline && Date.now() >= options.deadline) { lastError = '批量自演已超时'; break; }
+      if (options.autoGuard && !options.autoGuard()) { lastError = '自主授权或进度已变化'; break; }
       if (!answer.ok) {
         lastError = answer.error;
         // 回退宿主会盖掉外接接口的真实原因；先把第一次的错留下来，报错时优先用它。
@@ -2441,17 +2586,19 @@ export class FunWorld {
         }
         continue;
       }
-      const turn = freeTurn(setting, baseFree, answer.output, { now: this.#now(), from, who, say, actions, maxTurns });
+      const turn = freeTurn(setting, baseFree, answer.output, { now: this.#now(), from, who, say, actions, maxTurns, party: storyRun.party });
       if (!turn.ok) { lastError = turn.error; continue; }
       outcome = turn;
       narrationText = answer.output.narration;
     }
     if (!outcome) return { text: `这一回合没有提交：${providerError || lastError}。进度没有变化，可以重说一句。`, failed: true };
 
+    return this.#serial(async () => {
+    if (!this.#started || this.#storyEpoch !== storyEpoch) return { text: '故事状态已经变化，请刷新当前进度。', failed: true };
     const next = this.#normalizeState();
     const nextOuting = next.session ?? next.draft;
     const nextRun = nextOuting?.storyRun;
-    if (!nextRun) return { text: '故事已经不在进行中了。', failed: true };
+    if (!nextRun || nextOuting.id !== trip.id || freeStoryStamp(trip.id, nextRun, nextRun.free, Boolean(next.draft)) !== trip.stamp) return { text: '故事进度已经变化，未提交这次结果。', failed: true };
     nextRun.free = outcome.free;
     nextRun.seq = (nextRun.seq ?? 0) + 1;
     if (auto) {
@@ -2472,6 +2619,7 @@ export class FunWorld {
     };
     nextRun.checkpoints = [...(nextRun.checkpoints ?? []), checkpoint].slice(-32);
     const stamp = freeStoryStamp(trip.id, nextRun, outcome.free, Boolean(next.draft));
+    if (outcome.free.ended) nextRun.endingNodeId = outcome.free.ended;
     const report = plainStoryReport(narrationText) || '这一回合已经推进。';
     const recordedCount = actions ? actions.length : 1;
     const reply = {
@@ -2489,6 +2637,7 @@ export class FunWorld {
     this.#recordFreeReceipt(next, trip, nextRun, identity, intent, reply, auto ? 'fish' : 'owner');
     await this.#commitState(next);
     return { text: JSON.stringify(reply) };
+    });
   }
 
   #recordFreeReceipt(next, trip, run, identity, action, reply, actor = 'owner') {
@@ -2500,7 +2649,7 @@ export class FunWorld {
 
   #freeRewindTarget(run, free, setting) {
     const target = [...(run.checkpoints ?? [])].reverse().find((entry) => entry?.free && entry.free.turn === free.turn - 1);
-    return target ? { ...normalizeFreeState(target.free, setting), redo: Math.min((free.redo ?? 0) + 1, 100_000) } : null;
+    return target ? { ...normalizeFreeState(target.free, setting, run.party), redo: Math.min((free.redo ?? 0) + 1, 100_000) } : null;
   }
 
   /**
@@ -2517,7 +2666,7 @@ export class FunWorld {
     const row = this.#storyLibrary.catalog().find(({ pack }) => pack.id === run.packId && pack.revision === run.revision);
     if (!row || !isFreePack(row.pack)) return storyFailure('这篇故事的场景包已经不在了，没法退回。');
     const setting = row.pack.setting;
-    const free = normalizeFreeState(run.free, setting);
+    const free = normalizeFreeState(run.free, setting, run.party);
     if (free.turn < 1) return storyFailure('还没有可以退回的回合。');
     const target = this.#freeRewindTarget(run, free, setting);
     if (!target) return storyFailure('找不到上一回合的检查点，没法退回。');
@@ -2784,7 +2933,7 @@ export class FunWorld {
     const row = outing?.storyRun
       ? this.#storyLibrary.catalog().find(({ pack }) => pack.id === outing.storyRun.packId && pack.revision === outing.storyRun.revision)
       : null;
-    const free = row && isFreePack(row.pack) ? normalizeFreeState(outing.storyRun.free, row.pack.setting) : null;
+    const free = row && isFreePack(row.pack) ? normalizeFreeState(outing.storyRun.free, row.pack.setting, outing.storyRun.party) : null;
     const narration = free?.log?.at(-1)?.narration ?? '';
     const freePlace = free
       ? [row.pack.setting.locations?.[0]?.name, row.pack.setting.locations?.[0]?.desc].filter(Boolean).join('：')
@@ -2811,6 +2960,31 @@ export class FunWorld {
     if (!params.prompt) return;
     this.#autoImageStamp = key;
     this.#imageDelegation = { at: this.#now(), ...params, by: 'auto' };
+    this.#pushImageDelegation(trip, this.#imageDelegation);
+  }
+
+  async #pushPanelEvent(event) {
+    try {
+      if (typeof this.#host?.pushEvent !== 'function') throw new Error('宿主未提供 pushEvent');
+      const result = await this.#host.pushEvent(event, { deliver: true, trigger: 'flush' });
+      if (result === false || result?.ok === false) throw new Error('宿主未接受事件');
+      return true;
+    } catch (error) {
+      this.#host?.log?.warn?.('从0开始的肥鱼大冒险：未能唤醒主会话，已保存的状态不受影响', { type: event.type, err: msg(error) });
+      return false;
+    }
+  }
+
+  #pushImageDelegation(trip, { by, scene, outfits, prompt }) {
+    const event = {
+      type: 'fun_story_image', source: this.id, senderKey: 'fun-story-image', origin: 'internal',
+      ts: new Date(this.#now()).toISOString(),
+      text: `${by === 'auto' ? '这是刚推进到的故事画面' : '主人在故事手账点了配图'}，请调用 imggen_draw 配一张图。参数：${JSON.stringify({ scene, outfits, prompt })}。画完后别反复重画同一幕。`,
+      meta: { tripId: trip?.id ?? null, stamp: trip?.stamp ?? null, by, scene, outfits },
+    };
+    void this.#queue.then(() => this.#pushPanelEvent(event)).catch((error) => {
+      this.#host?.log?.warn?.('从0开始的肥鱼大冒险：故事配图唤醒失败', { err: msg(error) });
+    });
   }
 
   /**
@@ -2834,7 +3008,7 @@ export class FunWorld {
       const home = !outing ? (await this.#locationLibrary.snapshot()).places.find((item) => item.isHome) : null;
       const params = this.#imageSceneParams(outing);
       const prompt = outing ? params.prompt : home ? `${home.name}。${home.desc || ''}` : '鱼的家，安静的日常场景。';
-      return { epoch: this.#storyEpoch, enabled: this.cfg?.funStoryImages === true, ...params, prompt };
+      return { epoch: this.#storyEpoch, enabled: this.cfg?.funStoryImages === true, trip: this.#storyStatus(undefined, { autoImage: false }).trip, ...params, prompt };
     });
     // Network and polling never hold the story-action queue.
     const image = await this.#storyImages.generate(prepared);
@@ -2845,11 +3019,114 @@ export class FunWorld {
     // 委派型来源：画不画由她定，但参数得送到她眼前，否则这一下点了等于没点。
     if (image?.status === 'delegated') {
       this.#imageDelegation = { at: this.#now(), scene: image.scene ?? '', outfits: image.outfits ?? '', prompt: image.prompt ?? '', by: 'owner' };
+      this.#pushImageDelegation(prepared.trip, this.#imageDelegation);
     }
     return { ok: true, image };
   }
 
-  async #invokeStory(method, payload) {
+  #storyBatchStop(status, token, stamp) {
+    const trip = status.trip;
+    if (!status.ok || !trip) return { code: 'unavailable', reason: status.error || '当前没有进行中的故事。' };
+    if (trip.stamp !== stamp) return { code: 'changed', reason: '进度已由其他操作改变，请读取最新进度。' };
+    if (trip.state !== 'active' || trip.blocked) return { code: 'blocked', reason: trip.blocked || '未完行程需要用户明确续走。' };
+    if (trip.step === 'close') return { code: 'confirm', reason: '需要用户明确确认 close；批量不会自动结束。' };
+    if (trip.actor === 'owner' || (trip.pending?.actor === 'joint' && trip.actor !== 'fish')) {
+      return { code: 'owner', reason: '当前是用户回合或共同决定等待用户；批量不会代选。' };
+    }
+    if (this.#textProposal?.tripId === trip.id && this.#textProposal.stamp === trip.stamp) {
+      return { code: 'confirm', reason: '当前有待确认提议，请先由用户明确提交。' };
+    }
+    if (!status.autoplay) return { code: 'authorization', reason: 'autoplay 未开启；请由用户在面板明确授权。' };
+    const stop = budgetStop(trip.budget, this.#autoLimits(), trip);
+    if (stop) return { code: stop, reason: status.autonomy.reason || '这一段的自主额度已用完。' };
+    if (!token || !status.autonomy.enabled) return { code: 'authorization', reason: '自主租约已暂停、失效或不属于当前窗口，请重新明确授权。' };
+    if (trip.mode === 'free' && trip.free.turnsLeft === 0) return { code: 'segment', reason: '自由模式本段回合已用完；需要用户明确续段或结束。' };
+    if (!['move', 'choose', 'say'].includes(trip.step)) return { code: 'blocked', reason: '当前步骤需要用户处理。' };
+    return null;
+  }
+
+  async #storyAutoBatch(payload, textChannel = true) {
+    const requested = payload.batch === undefined ? 1 : payload.batch;
+    if (!Number.isSafeInteger(requested) || requested < 1 || requested > STORY_AUTO_BATCH_MAX) return storyFailure('batch 必须是 1–10 的整数。');
+    if (['say', 'actions', 'proposalId', 'optionId', 'confirm', 'ticket'].some((key) => Object.hasOwn(payload, key))) {
+      return storyFailure('批量 auto 不接受台词、选项、外部票据或 confirm；每一步由已有授权生成并核验。');
+    }
+    const deadline = Date.now() + STORY_AUTO_BATCH_MS;
+    const summaries = [];
+    let stamp = payload.stamp;
+    let stopped;
+    let status;
+    try {
+      while (summaries.length < requested) {
+        status = await this.#serial(() => {
+          this.#ensureStarted();
+          if (textChannel && this.cfg?.funStoryTextOn !== true) return storyFailure('文字通道游玩没有开启。');
+          return this.#storyStatus(payload.token);
+        });
+        if (!status.ok) { stopped = { code: 'unavailable', reason: status.error }; break; }
+        if (status.trip?.id !== payload.tripId) { stopped = { code: 'changed', reason: '行程已变化，请读取最新 tripId/stamp。' }; break; }
+        stopped = this.#storyBatchStop(status, payload.token, stamp);
+        if (stopped) break;
+        if (Date.now() >= deadline) { stopped = { code: 'timeout', reason: '已到达本次批量自演 90 秒时限。' }; break; }
+        const trip = status.trip;
+        const identity = { tripId: trip.id, stamp: trip.stamp, token: payload.token };
+        const autoGuard = () => {
+          if (!this.#started) return false;
+          const current = this.#storyStatus(payload.token);
+          return current.ok && current.trip?.id === trip.id && current.trip.stamp === trip.stamp
+            && current.autoplay && current.autonomy.enabled && current.trip.actor !== 'owner'
+            && storyBudget(current.trip.budget).steps < this.#autoLimits().steps;
+        };
+        let result;
+        if (trip.mode === 'free') {
+          const line = await this.#invokeStory('improvise', identity, { deadline });
+          if (!line.ok) { stopped = { code: 'failed', reason: line.error }; break; }
+          if (Date.now() >= deadline || !autoGuard()) {
+            stopped = { code: Date.now() >= deadline ? 'timeout' : 'authorization', reason: '生成台词后已超时或授权已变化，未提交台词。' }; break;
+          }
+          result = await this.#invokeStory('say', { ...identity, auto: true, ticket: line.ticket }, { deadline, autoGuard });
+        } else {
+          let ticket;
+          if (trip.step === 'choose') {
+            const decision = await this.#invokeStory('decide', identity, { deadline });
+            if (!decision.ok) { stopped = { code: 'failed', reason: decision.error }; break; }
+            ticket = decision.ticket;
+          }
+          if (Date.now() >= deadline || !autoGuard()) {
+            stopped = { code: Date.now() >= deadline ? 'timeout' : 'authorization', reason: '提交前已超时或自主授权已变化。' }; break;
+          }
+          result = await this.#invokeStory('auto', { ...identity, ...(ticket ? { ticket } : {}) });
+        }
+        if (!result.ok) { stopped = { code: 'failed', reason: result.error }; break; }
+        const receipt = result.receipt ?? (result.lastSay ? { action: 'say', actor: 'fish', runId: trip.id,
+          stepId: trip.stamp, stamp: result.lastSay.stamp, turn: result.lastSay.turn, recorded: result.lastSay.recorded } : null);
+        const raw = result.lastSay?.report ?? (trip.step === 'choose'
+          ? result.trip?.choices?.at(-1)?.result : result.trip?.events?.at(-1));
+        summaries.push({ step: summaries.length + 1, action: trip.step,
+          report: plainStoryReport(raw || `${trip.nextArea || trip.area}已推进。`).split(/[。！？\n]/u)[0].slice(0, 100),
+          stamp: result.trip?.stamp ?? receipt?.stamp, ...(trip.pending ? { choiceId: trip.pending.id } : {}),
+          ...(receipt?.optionId ? { optionId: receipt.optionId } : {}), receipt: receipt ?? null });
+        stamp = result.trip?.stamp;
+        this.#bumpCache();
+      }
+      status = await this.#serial(() => this.#storyStatus(payload.token));
+      stopped ??= this.#storyBatchStop(status, payload.token, stamp) ?? { code: 'requested', reason: '已完成本次请求步数，继续需再次提交。' };
+    } catch (error) {
+      stopped = { code: 'failed', reason: msg(error) };
+      status = this.#started ? this.#storyStatus(payload.token) : storyFailure('World 已停止。');
+    }
+    if (['failed', 'timeout', 'authorization'].includes(stopped.code)) {
+      this.#autonomy.pause(payload.tripId, payload.token);
+      if (this.#started) status = this.#storyStatus(payload.token);
+    }
+    const batch = { requested, completed: summaries.length, remaining: requested - summaries.length,
+      stop: stopped.code, reason: stopped.reason, summaries };
+    return { ...status, ok: !['failed', 'timeout', 'changed', 'unavailable', 'authorization'].includes(stopped.code), batch,
+      ...(['failed', 'timeout', 'changed', 'unavailable', 'authorization'].includes(stopped.code) ? { error: stopped.reason } : {}) };
+  }
+
+  async #invokeStory(method, payload, options = {}) {
+    if (method === 'auto' && payload.batch !== undefined) return this.#storyAutoBatch(payload, false);
     const author = { authorList: 'list', authorTemplate: 'template', authorValidate: 'validate', authorPreview: 'preview', authorPlaytest: 'playtest', authorExport: 'export', authorImport: 'import', authorRebind: 'rebind', authorEnable: 'enable', authorDisable: 'disable', authorRemove: 'remove' }[method];
     if (author) {
       const act = () => this.#storyLibrary.act({ ...payload, action: author });
@@ -2910,7 +3187,7 @@ export class FunWorld {
         const outing = next.session ?? next.draft;
         const run = outing?.storyRun;
         if (!run || run.packId !== trip.packId) return storyFailure('故事已经不在进行中了。');
-        const free = normalizeFreeState(run.free, row.pack.setting);
+        const free = normalizeFreeState(run.free, row.pack.setting, run.party);
         const reserved = this.#autonomy.reserveLine(trip, payload.token, this.#now(), this.#autoLimits());
         if (!reserved.ok) return reserved;
         run.budget = reserved.budget;
@@ -2922,7 +3199,8 @@ export class FunWorld {
         return { ok: true, reserved, cognition, setting: row.pack.setting, free, party: run.party, trip };
       });
       if (!prepared.ok) return prepared;
-      const line = await requestFreeLine(prepared.cognition, freeLinePayload(prepared.setting, prepared.free, { turn: prepared.free.turn, party: prepared.party }));
+      const line = await requestFreeLine(prepared.cognition, freeLinePayload(prepared.setting, prepared.free, { turn: prepared.free.turn, party: prepared.party }), '',
+        options.deadline ? Math.max(1, Math.min(120_000, options.deadline - Date.now())) : undefined);
       return this.#serial(() => {
         const status = this.#started ? this.#storyStatus(payload.token) : null;
         const current = status?.ok && status.trip?.stamp === prepared.trip.stamp ? status.trip : null;
@@ -2932,19 +3210,24 @@ export class FunWorld {
       });
     }
     if (method === 'say') {
-      return this.#serial(async () => {
+      const status = await this.#serial(() => {
         this.#ensureStarted();
-        const status = this.#storyStatus();
-        if (!status.ok) return status;
-        const trip = status.trip;
-        if (!trip || trip.mode !== 'free') return storyFailure('只有自由模式用 say；选项式故事请在面板上点选项。');
-        if (payload?.tripId !== trip.id) return storyFailure('行程已变更，请刷新后再试。');
-        const result = await this.#storyTextFree(payload, trip);
-        if (result.failed) {
-          try { return storyFailure(JSON.parse(result.text).error || result.text); } catch { return storyFailure(result.text); }
-        }
-        return { ...this.#storyStatus(), lastSay: JSON.parse(result.text) };
+        const current = this.#storyStatus(payload?.auto === true ? payload?.token : undefined);
+        if (!current.ok) return current;
+        if (!current.trip || current.trip.mode !== 'free') return storyFailure('只有自由模式用 say；选项式故事请在面板上点选项。');
+        if (payload?.tripId !== current.trip.id) return storyFailure('行程已变更，请刷新后再试。');
+        return { trip: current.trip, epoch: this.#storyEpoch };
       });
+      if (status?.ok === false) return status;
+      const result = await this.#storyTextFree(payload, status.trip, options);
+      if (payload?.auto === true) this.#autonomy.completeLine(payload.tripId, payload.token, this.#now());
+      if (result.failed) {
+        try { return storyFailure(JSON.parse(result.text).error || result.text); } catch { return storyFailure(result.text); }
+      }
+      const completed = await this.#serial(() => this.#storyEpoch === status.epoch
+        ? this.#storyStatus(payload?.auto === true ? payload?.token : undefined)
+        : storyFailure('故事状态已经变化，请重新读取当前进度。'));
+      return completed.ok ? { ...completed, lastSay: JSON.parse(result.text) } : completed;
     }
     if (method === 'rewind') return this.#serial(() => this.#rewindFreeTurn());
     if (method === 'deleteMemory') return this.#deleteMemory(payload);
@@ -2985,7 +3268,8 @@ export class FunWorld {
       return { ...reserved, cognition, trip: this.#modelStoryTrip(trip, 'fish') };
     });
     if (!prepared.ok) return storyFailure(prepared.error);
-    const decision = await requestStoryDecision(prepared.cognition, prepared.trip);
+    const decision = await requestStoryDecision(prepared.cognition, prepared.trip,
+      options.deadline ? Math.max(1, Math.min(120_000, options.deadline - Date.now())) : undefined);
     return this.#serial(() => {
       const trip = this.#started ? this.#storyStatus(payload.token).trip : null;
       const current = trip?.stamp === prepared.trip.stamp ? trip : null;
@@ -3052,6 +3336,7 @@ export class FunWorld {
         case 'restoreImport': await library.restoreImport(payload.recoveryId); break;
         default: return storyFailure('不支持的地点操作。');
       }
+      if (['commitImport', 'setHome', 'update', 'remove', 'setDefaultStyle', 'setCover', 'clearCover', 'restoreImport'].includes(method)) this.#bumpCache();
       return snapshot();
     });
   }
@@ -3113,8 +3398,7 @@ export class FunWorld {
     } catch {
       libraryWarning = '地点册暂不可读，房间照常显示。';
     }
-    const session = this.#state?.session ?? null;
-    const { draft } = this.#outings(this.#now());
+    const { session, draft } = this.#outings(this.#now());
     const outing = session ?? draft;
     let trip = { mode: 'home', placeName: '', visited: 0, total: 0 };
     if (outing) {
@@ -3211,7 +3495,7 @@ export class FunWorld {
   async #homeActivityTool(args) {
     const expectedRevision = args?.expectedRevision;
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
-      return { failed: true, text: '[fun_home_activity 失败] expectedRevision 必须是 fun_home_state 返回的非负整数。' };
+      return { failed: true, text: '[fun_home_room 失败] expectedRevision 必须是 fun_home_state 返回的非负整数。' };
     }
     try {
       await this.#home.setActivity(args?.activity, { note: args?.note, revision: expectedRevision });
@@ -3222,12 +3506,12 @@ export class FunWorld {
       };
     } catch (error) {
       if (error?.code === 'STALE_ROOM') {
-        return { failed: true, text: '[fun_home_activity 失败] 房间刚被改过（revision 已不是最新的）。先用 fun_home_state 再看一次；没有自动重试。' };
+        return { failed: true, text: '[fun_home_room 失败] 房间刚被改过（revision 已不是最新的）。先用 fun_home_state 再看一次；没有自动重试。' };
       }
       if (error?.code === 'INVALID_ACTIVITY') {
-        return { failed: true, text: '[fun_home_activity 失败] 不认识这个活动；只有十个固定 id，先看 fun_home_state。' };
+        return { failed: true, text: '[fun_home_room 失败] 不认识这个活动；只有十个固定 id，先看 fun_home_state。' };
       }
-      return { failed: true, text: `[fun_home_activity 失败] ${msg(error)}` };
+      return { failed: true, text: `[fun_home_room 失败] ${msg(error)}` };
     }
   }
 
@@ -3287,7 +3571,7 @@ export class FunWorld {
           break;
         }
         case 'snapshotRemove': await this.#home.removeSnapshot(payload.id); break;
-        case 'importRoom': await this.#home.importRoom(payload.data ?? payload); break;
+        case 'importRoom': await this.#home.importRoom(payload.data ?? payload, { replace: payload.replace === true }); break;
         case 'resetRoom': await this.#home.resetRoom(payload.revision); break;
         default: return { ok: false, error: `home 没有 ${method} 这个方法` };
       }
@@ -3300,6 +3584,42 @@ export class FunWorld {
       this.#ensureStarted();
       const payload = args?.[0] ?? {};
       if (panel === 'home') return await this.#invokeHome(method, payload);
+      if (panel === 'outing' && method === 'outingPlan') return this.#outingPlan();
+      if (panel === 'outing' && method === 'outingGo') {
+        let event;
+        const response = await this.#serial(async () => {
+          const plan = this.#outingPlan();
+          if (!plan.available) return { ok: false, error: plan.reason };
+          if (['area', 'note', 'buy', 'photo', 'consume'].some((key) => Object.hasOwn(payload, key))) {
+            return { ok: false, error: '面板出游不接受 area/note/buy/photo/consume；请从聊天或原有入口记录真实收获。' };
+          }
+          const venue = findVenue(this.#places(), payload.place);
+          if (!venue || venue.id !== (plan.session?.placeId ?? venue.id)
+            || (payload.tripId !== undefined && payload.tripId !== plan.session?.id)) {
+            return { ok: false, error: '地点或当前行程已变化，请刷新后再试；换地方前请先回家。' };
+          }
+          if (!plan.places.some((place) => place.id === venue.id && place.state !== 'closed')) {
+            return { ok: false, error: '这处此刻没有开放，请换一处或稍后再来。' };
+          }
+          const result = await this.#goOuting({ place: venue.id, steps: payload.steps, company: payload.company }, { continueSession: Boolean(plan.session) });
+          if (!result.failed) {
+            const progress = result.batch
+              ? `批量逛了 ${result.batch.completed} 处：${result.batch.visits.map(({ area, event }) => `${area}${event ? `（${event}）` : ''}`).join('、') || '尚未推进'}。停下原因：${result.batch.reason}`
+              : '只进门，还没开始逛。';
+            event = {
+              type: 'fun_outing_panel', source: this.id, senderKey: 'fun-outing', origin: 'internal',
+              ts: new Date(this.#now()).toISOString(),
+              text: `主人在「自己去逛」面板让你${plan.session ? '继续逛' : '去逛'}了《${venue.name}》。${progress}\n可用 fun_wander 继续，或 fun_home 回家，并按回执记账。`,
+              meta: { placeId: venue.id, placeName: venue.name, tripId: result.tripId ?? plan.session?.id ?? this.#state.session?.id ?? null,
+                steps: payload.steps ?? 1, continuing: Boolean(plan.session) },
+            };
+          }
+          return { ...result, ok: !result.failed, ...(result.failed ? { error: result.text } : {}),
+            continuing: Boolean(plan.session) };
+        });
+        if (event) await this.#pushPanelEvent(event);
+        return response;
+      }
       if (panel === 'outing' && ['locationList', 'locationGet', 'locationCover', 'locationPreviewImport', 'locationCommitImport', 'locationCreate', 'locationUpdate', 'locationRemove', 'locationReset', 'locationResetAll', 'locationSetHome', 'locationSetDefaultStyle', 'locationSetCover', 'locationClearCover', 'locationRestoreImport'].includes(method)) {
         const locationMethod = method.slice('location'.length);
         return await this.#invokeLocations(locationMethod[0].toLowerCase() + locationMethod.slice(1), payload);
@@ -3319,7 +3639,6 @@ export class FunWorld {
           const reads = ['list', 'template', 'validate', 'preview', 'playtest', 'export'];
           const payload = { ...(args?.[0] ?? {}), action: method };
           if (reads.includes(method)) return await this.#storyLibrary.act(payload);
-          this.#bumpCache();
           return await this.#serial(() => this.#storyLibrary.act(payload));
         }
         if (method === 'locationCover') return await this.#invokeLocations('cover', payload);
@@ -3330,12 +3649,7 @@ export class FunWorld {
         const source = args?.at(-1)?.__panelSource;
         if (method === 'list') return source === 'shelf' ? this.#shelfData() : this.#bookData();
         if (method === 'trip') return this.#tripLookup({ id: payload.id }, true);
-        if (method === 'favorite') return await this.#favorite(payload.id, payload.keep !== false);
-        if (method === 'keep') {
-          const result = favoriteTrip(this.#state, payload.id, payload.keep !== false);
-          if (result.ok) await this.#save();
-          return result;
-        }
+        if (method === 'favorite' || method === 'keep') return await this.#favorite(payload.id, payload.keep !== false);
         throw new Error('journal does not support method ' + method);
       }
       if (panel === 'stories') {
@@ -3344,7 +3658,6 @@ export class FunWorld {
         const payload = { ...(args?.[0] ?? {}), action: method };
         if (reads.includes(method)) return await this.#storyLibrary.act(payload);
         if (writes.includes(method)) {
-          this.#bumpCache();
           return await this.#serial(() => this.#storyLibrary.act(payload));
         }
         throw new Error('不支持的剧情包操作');
@@ -3506,6 +3819,11 @@ export class FunWorld {
    * 只读：不动状态、不写盘。`now` 由服务端给，别让面板自己算——
    * 客户端的钟可能和她的时区不一致。
    */
+  #outingPlan() {
+    const data = this.#placesData();
+    return { ...data, ...data.outing };
+  }
+
   #placesData() {
     const now = this.#now();
     const nowMin = minutesIn(this.timezone, now);
@@ -3567,6 +3885,13 @@ export class FunWorld {
 
     return {
       ok: true,
+      outing: {
+        stepsMax: 8,
+        storyActive: Boolean(session?.storyRun || draft?.storyRun || session?.pendingChoice || draft?.pendingChoice),
+        available: !this.#stateError && !draft && !session?.storyRun && !session?.pendingChoice,
+        reason: this.#stateError || (session?.storyRun || draft?.storyRun || session?.pendingChoice || draft?.pendingChoice
+          ? '故事或待选项正在进行，请去故事手账继续。' : draft ? '请先继续未完行程，或按已有记录回家。' : ''),
+      },
       nowHm: hmIn(tz, now),
       day: dayIn(tz, now),
       ttlMin: this.#ttlMin(),
@@ -3691,7 +4016,7 @@ export class FunWorld {
     const now = this.#now();
     const st = this.#state ?? newState(dayIn(this.timezone, now));
     const trips = this.#savedTrips();
-    const allMemories = [...trips, ...(st.keepsakeTrips ?? [])];
+    const allMemories = trips;
     const rack = collectSouvenirs(allMemories, this.timezone, st.collection);
     const detailMemories = new Map(allMemories.map((t) => [t.id, t]));
     for (const item of rack.items) {

@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { DEFAULTS } from '../src/config.js';
@@ -20,7 +20,7 @@ async function boot(overrides = {}) {
   const dir = overrides.dir ?? await tempDir('fun-');
   let now = overrides.now ?? at('2026-11-15T14:00:00+08:00');
   const persisted = [];
-  const host = { log: { info() {}, warn() {}, error() {} } };
+  const host = { log: { info() {}, warn() {}, error() {} }, ...overrides.host };
   const world = makeWorld({
     cfg: { ...DEFAULTS, enabled: true, ...overrides.cfg },
     dataDir: dir,
@@ -36,6 +36,177 @@ async function boot(overrides = {}) {
     tool: (name) => world.tools().find((t) => t.name === name).handler,
   };
 }
+
+test('outingGo 进门和续逛保存失败均回滚内存与磁盘', async () => {
+  const events = [];
+  const b = await boot({ host: { pushEvent: (event) => { events.push(event); } } });
+  const invoke = (args) => b.world.webUi().invoke('outing', 'outingGo', [args]);
+  const before = await readFile(b.world.stateFile(), 'utf8').catch(() => null);
+  const obstruction = `${b.world.stateFile()}.tmp`;
+  await mkdir(join(b.dir, 'fun'), { recursive: true });
+  await mkdir(obstruction);
+  assert.equal((await invoke({ place: 'amusement', steps: 3 })).ok, false);
+  assert.equal(await readFile(b.world.stateFile(), 'utf8').catch(() => null), before);
+  assert.equal((await b.world.webUi().invoke('outing', 'outingPlan', [])).session, null);
+  assert.equal(events.length, 0);
+  await rm(obstruction, { recursive: true });
+  assert.equal((await invoke({ place: 'amusement', steps: 1 })).ok, true);
+  const entered = await readFile(b.world.stateFile(), 'utf8');
+  const session = (await b.world.webUi().invoke('outing', 'outingPlan', [])).session;
+  await mkdir(obstruction);
+  assert.equal((await invoke({ place: 'amusement', tripId: session.id, steps: 3 })).ok, false);
+  assert.equal(await readFile(b.world.stateFile(), 'utf8'), entered);
+  const after = (await b.world.webUi().invoke('outing', 'outingPlan', [])).session;
+  assert.equal(after.id, session.id);
+  assert.deepEqual(after.visited, session.visited);
+  assert.equal(events.length, 1);
+});
+
+test('outingGo 保存后唤醒主会话，进门和续逛事件携带进度且不占用串行锁', { timeout: 5000 }, async () => {
+  const events = [];
+  const warnings = [];
+  const b = await boot({ host: { log: { warn: (...args) => warnings.push(args) }, pushEvent: async (event, options) => {
+    const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+    assert.equal(event.meta.tripId, saved.session.id);
+    events.push({ event, options });
+    const room = await b.world.webUi().invoke('home', 'state', []);
+    const changed = await b.world.webUi().invoke('home', 'setNote', [{ note: '已收到出游通知', revision: room.revision }]);
+    assert.notEqual(changed.ok, false, changed.error);
+    return { ok: true };
+  } } });
+  const invoke = (args) => b.world.webUi().invoke('outing', 'outingGo', [args]);
+  const entered = await invoke({ place: 'amusement' });
+  assert.equal(entered.ok, true);
+  assert.deepEqual(warnings, []);
+  assert.equal(events.length, 1);
+  const first = events[0].event;
+  assert.deepEqual(events[0].options, { deliver: true, trigger: 'flush' });
+  assert.equal(first.type, 'fun_outing_panel');
+  assert.equal(first.source, b.world.id);
+  assert.equal(first.senderKey, 'fun-outing');
+  assert.equal(first.origin, 'internal');
+  assert.equal(first.ts, new Date(at('2026-11-15T14:00:00+08:00')).toISOString());
+  assert.equal(first.meta.placeId, 'amusement');
+  assert.equal(first.meta.placeName, VENUES.find(({ id }) => id === 'amusement').name);
+  assert.equal(first.meta.steps, 1);
+  assert.equal(first.meta.continuing, false);
+  assert.match(first.text, /只进门/);
+  assert.match(first.text, /fun_wander.*fun_home.*回执记账/s);
+  const continued = await invoke({ place: 'amusement', tripId: first.meta.tripId, steps: 3 });
+  assert.equal(continued.ok, true);
+  assert.deepEqual(warnings, []);
+  assert.equal(events.length, 2);
+  assert.deepEqual(events[1].options, { deliver: true, trigger: 'flush' });
+  assert.equal(events[1].event.meta.continuing, true);
+  assert.equal(events[1].event.meta.steps, 3);
+  assert.equal(events[1].event.meta.tripId, first.meta.tripId);
+  assert.ok(events[1].event.text.includes(`批量逛了 ${continued.batch.completed} 处`));
+  for (const visit of continued.batch.visits) {
+    assert.ok(events[1].event.text.includes(visit.area));
+    if (visit.event) assert.ok(events[1].event.text.includes(visit.event));
+  }
+});
+
+test('outingGo 缺少、拒绝或抛错的 pushEvent 不破坏已保存的出游状态', async () => {
+  for (const pushEvent of [undefined, () => false, () => ({ ok: false }), () => { throw new Error('host failed'); }, async () => { throw new Error('host rejected'); }]) {
+    const warnings = [];
+    const b = await boot({ host: { pushEvent, log: { warn: (...args) => warnings.push(args) } } });
+    const result = await b.world.webUi().invoke('outing', 'outingGo', [{ place: 'amusement', steps: 3 }]);
+    assert.equal(result.ok, true, result.error);
+    const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+    const plan = await b.world.webUi().invoke('outing', 'outingPlan', []);
+    assert.equal(saved.session.id, result.tripId);
+    assert.equal(plan.session.id, result.tripId);
+    assert.equal(saved.session.visited.length, result.batch.completed);
+    assert.deepEqual(plan.session.visited.map(({ area, note }) => ({ area, note })), saved.session.visited.map(({ area, note }) => ({ area, note })));
+    assert.equal(warnings.length, 1);
+  }
+});
+
+test('出游回执：关闭或省略开关逐字节兼容，开启保留契约且达到长度目标', async () => {
+  const fixtures = JSON.parse(await readFile(new URL('./fixtures/outing-receipts.json', import.meta.url), 'utf8'));
+  for (const fixture of fixtures) {
+    const venue = VENUES.find(({ id }) => id === fixture.place);
+    const lengths = [];
+    for (const funTerseReceipts of [undefined, false, true]) {
+      const b = await boot({ cfg: funTerseReceipts === undefined ? {} : { funTerseReceipts } });
+      const receipts = [];
+      for (const [index, [name, args]] of fixture.calls.entries()) {
+        const result = await b.tool(name)(args);
+        assert.equal(result.failed, undefined, result.text);
+        receipts.push(result.text);
+        if (!funTerseReceipts) assert.equal(result.text, fixture.receipts[index], `${fixture.place}/${name}`);
+        else assert.ok(result.text.length <= [120, 120, 150][index], `${fixture.place}/${name}: ${result.text.length}\n${result.text}`);
+      }
+      if (funTerseReceipts) {
+        for (const name of [...venue.areas, ...(venue.souvenirs ?? []), ...(venue.photoSpots ?? []), ...(venue.food?.items ?? [])]) {
+          assert.ok(receipts[0].includes(name), `${fixture.place}: ${name}`);
+        }
+        assert.match(receipts[0], /能逛的：/);
+        const args = fixture.calls[1][1];
+        for (const name of [args.buy, args.photo, args.consume].filter(Boolean)) {
+          assert.ok(receipts[1].includes(name), name);
+          assert.ok(receipts[2].includes(name), name);
+        }
+        lengths.push(receipts.map((receipt) => receipt.length));
+      }
+    }
+    console.log(`回执长度 ${fixture.place} 关=${fixture.receipts.map((receipt) => receipt.length).join('/')} 开=${lengths[0].join('/')}`);
+  }
+});
+
+test('fun_go steps:3 在同地点复用游逛，长短版均汇总三处和完整契约', async () => {
+  for (const funTerseReceipts of [false, true]) {
+    const b = await boot({ cfg: { funTerseReceipts } });
+    const result = await b.tool('fun_go')({ place: 'amusement', steps: 3 });
+    assert.equal(result.failed, undefined, result.text);
+    assert.equal(result.batch.completed, 3);
+    assert.equal(result.batch.remaining, 0);
+    assert.equal(result.batch.stop, 'requested');
+    assert.deepEqual(result.batch.visits.map(({ area }) => area), VENUES.find(({ id }) => id === 'amusement').areas.slice(0, 3));
+    assert.match(result.text, /批量逛：3\/3，剩 0 步/);
+    assert.match(result.text, /累计收获：/);
+    assert.match(result.text, /下一处：鬼屋/);
+    assert.match(result.text, /能逛的：.*小吃车/);
+    assert.match(result.text, /纪念品：.*纪念币/);
+    assert.ok(result.text.includes(result.tripId));
+    const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+    assert.equal(saved.session.visited.length, 3);
+    assert.equal(saved.session.placeId, 'amusement');
+    assert.deepEqual(saved.session.souvenirs, []);
+    assert.deepEqual(saved.session.photos, []);
+    assert.deepEqual(saved.session.ate, []);
+  }
+});
+
+test('fun_go 批量拒绝越界与写操作参数，逛完停止，已有收获如实汇总', async () => {
+  const b = await boot();
+  for (const steps of [0, 9, 1.5, '3', null]) {
+    assert.equal((await b.tool('fun_go')({ place: 'cafe', steps })).failed, true);
+  }
+  for (const key of ['area', 'note', 'buy', 'photo', 'consume']) {
+    const denied = await b.tool('fun_go')({ place: 'cafe', steps: 3, [key]: '拿铁' });
+    assert.equal(denied.failed, true);
+    assert.match(denied.text, /本次未执行/);
+  }
+  await assert.rejects(readFile(b.world.stateFile()), { code: 'ENOENT' });
+  await b.tool('fun_go')({ place: 'cafe' });
+  await b.tool('fun_wander')({ area: '靠窗的位子', buy: '一包挂耳', photo: '吧台前', consume: '拿铁' });
+  const other = await b.tool('fun_go')({ place: 'amusement', steps: 3 });
+  assert.equal(other.batch, undefined);
+  const result = await b.tool('fun_go')({ place: 'cafe', steps: 8 });
+  assert.equal(result.batch.completed, 4);
+  assert.equal(result.batch.remaining, 4);
+  assert.equal(result.batch.stop, 'exhausted');
+  assert.equal(result.batch.nextArea, null);
+  assert.deepEqual(result.batch.gains.buy, ['一包挂耳']);
+  assert.deepEqual(result.batch.gains.photo, ['吧台前']);
+  assert.equal(result.batch.gains.consume[0].item, '拿铁');
+  assert.match(result.text, /买了一包挂耳.*吧台前.*喝了拿铁/);
+  const again = await b.tool('fun_go')({ place: 'cafe', steps: 3 });
+  assert.equal(again.batch.completed, 0);
+  assert.equal(again.batch.stop, 'exhausted');
+});
 
 test('definition 的 create() 必须纯：不读盘、不建目录、不起定时器', async () => {
   const dir = await tempDir('fun-pure-');
@@ -116,7 +287,7 @@ test('配置段缺键会被补齐（宿主 /api/config 不合并 defaults）', a
   await world.start({ log: { info() {}, warn() {} } });
   assert.equal(persisted.length, 1);
   assert.deepEqual(Object.keys(persisted[0]).sort(),
-    ['funAskReport', 'funAutoCalls', 'funAutoOuting', 'funAutoSteps', 'funHomeAutoGo', 'funSessionTTLMin', 'funShareAfter', 'funStoryAuthorInChat', 'funStoryAutoImages', 'funStoryDM', 'funStoryDmModel', 'funStoryDmUrl', 'funStoryFree', 'funStoryFreeTurns', 'funStoryImageSource', 'funStoryImages', 'funStoryNodeLimit', 'funStoryTextOn', 'funTasteFromFeast']);
+    ['funAskReport', 'funAutoCalls', 'funAutoOuting', 'funAutoSteps', 'funHomeAutoGo', 'funSessionTTLMin', 'funShareAfter', 'funStoryAuthorInChat', 'funStoryAutoImages', 'funStoryDM', 'funStoryDmModel', 'funStoryDmUrl', 'funStoryFree', 'funStoryFreeTurns', 'funStoryImageSource', 'funStoryImages', 'funStoryNodeLimit', 'funStoryTextOn', 'funTasteFromFeast', 'funTerseReceipts']);
   assert.equal(persisted[0].funAskReport, true);
   assert.equal(persisted[0].funShareAfter, true);
   assert.equal(persisted[0].funSessionTTLMin, 90);
@@ -140,7 +311,7 @@ test('缺键补齐：盘上已有的值一个都不覆盖', async () => {
   const persisted = [];
   const world = makeWorld({
     cfg: {
-      enabled: true, funOn: false, funSessionTTLMin: 30,
+      enabled: true, funOn: false, funSessionTTLMin: 30, funTerseReceipts: false,
       funAskReport: false, funShareAfter: false, funTasteFromFeast: false, funHomeAutoGo: false, funAutoOuting: false, funStoryImages: false, funStoryDM: true,
       funStoryTextOn: true, funStoryFree: false, funStoryFreeTurns: 40, funAutoSteps: 20, funAutoCalls: 6,
       funStoryAutoImages: true, funStoryAuthorInChat: false,
@@ -151,7 +322,7 @@ test('缺键补齐：盘上已有的值一个都不覆盖', async () => {
     persist: (patch) => { persisted.push(patch); },
   });
   await world.start({ log: { info() {}, warn() {} } });
-  assert.deepEqual(persisted, [], '十九项都在，不该补任何东西');
+  assert.deepEqual(persisted, [], '配置项都在，不该补任何东西');
 });
 
 test('fun_places：按开放时段排，正文带开没开和人多少', async () => {

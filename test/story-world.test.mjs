@@ -10,8 +10,8 @@ const at=(text)=>Date.parse(text);
 async function boot(opts={}) {
  const dir=opts.dir ?? await tempDir('fun-story-');
  let now=opts.now ?? at('2026-11-19T14:00:00+08:00');
- const world=trackWorld(new FunWorld({cfg:{enabled:true,funStoryTextOn:true},dataDir:dir,timezone:'Asia/Shanghai',now:()=>now,random:()=>0}));
- await world.start({log:{info(){},warn(){}}});
+ const world=trackWorld(new FunWorld({cfg:{enabled:true,funStoryTextOn:true,...opts.cfg},dataDir:dir,timezone:'Asia/Shanghai',now:()=>now,random:()=>0}));
+ await world.start({log:{info(){},warn(){}},...(opts.cognition?{cognition:opts.cognition}:{}),...opts.host});
  return {dir,world,tool:(name,args={})=>world.tools().find((x)=>x.name===name).handler(args),panel:(method,args={})=>world.webUi().invoke('stories',method,[args]),invoke:(panel,method,args=[])=>world.webUi().invoke(panel,method,args)};
 }
 async function custom(b) {
@@ -40,6 +40,146 @@ function pack(venue,id='user-window') {
   {id:'end-b',area:'门口',event:'从窗边走到门口，回头看了一眼书屋'},
  ]};
 }
+
+test('自动配图每个故事进度只唤醒一次，并直接要求 imggen_draw 配图', {timeout:5000}, async()=>{
+ const events=[];
+ let release;
+ const pending=new Promise((resolve)=>{release=resolve;});
+ const b=await boot({cfg:{funStoryImages:true,funStoryAutoImages:true,funStoryImageSource:''},host:{pushEvent:(event,options)=>{events.push({event,options});return pending;}}});
+ try {
+  const venue=await custom(b);
+  assert.equal((await b.panel('import',{json:JSON.stringify(pack(venue))})).ok,true);
+  const started=await startStory(b,'user-window');
+  const first=await b.invoke('story','status');
+  for(let refresh=0;refresh<3;refresh++) assert.equal((await b.invoke('story','status')).trip.stamp,first.trip.stamp);
+  await new Promise((resolve)=>setImmediate(resolve));
+  assert.equal(events.length,1);
+  const {event,options}=events[0];
+  assert.deepEqual(options,{deliver:true,trigger:'flush'});
+  assert.equal(event.type,'fun_story_image');
+  assert.equal(event.source,b.world.id);
+  assert.equal(event.senderKey,'fun-story-image');
+  assert.equal(event.origin,'internal');
+  assert.equal(event.ts,new Date(at('2026-11-19T14:00:00+08:00')).toISOString());
+  assert.deepEqual(event.meta,{tripId:started.tripId,stamp:first.trip.stamp,by:'auto',scene:'',outfits:''});
+  assert.match(event.text,/请调用 imggen_draw/);
+  assert.match(event.text,/"scene":.*"outfits":.*"prompt":/);
+  assert.ok(event.text.includes(venue.name));
+  const prompt=b.world.envPromptVars().fun_places_block;
+  assert.match(prompt,/请调用 imggen_draw/);
+  assert.match(prompt,/45 分钟/);
+  assert.doesNotMatch(prompt,/不是主人点的|想画就画|不想画/);
+  const moved=await sayStory(b,started.tripId,started.stamp,'走到窗边');
+  assert.notEqual(moved.stamp,first.trip.stamp);
+  await b.invoke('story','status');
+  await b.invoke('story','status');
+  await new Promise((resolve)=>setImmediate(resolve));
+  assert.equal(events.length,2);
+  assert.equal(events[1].event.meta.stamp,moved.stamp);
+  assert.match(events[1].event.text,/窗边/);
+ } finally {release({ok:true});}
+});
+
+test('手动委派配图推送完整参数，宿主可重入串行写操作', {timeout:5000}, async()=>{
+ const events=[];
+ const deliveries=[];
+ const b=await boot({cfg:{funStoryImages:true,funStoryAutoImages:false,funStoryImageSource:''},host:{pushEvent:(event,options)=>{
+  events.push({event,options});
+  const delivery=(async()=>{
+   const room=await b.invoke('home','state');
+   return b.invoke('home','setNote',[{note:'收到配图',revision:room.revision}]);
+  })();
+  deliveries.push(delivery);
+  return delivery;
+ }}});
+ const venue=await custom(b);
+ assert.equal((await b.panel('import',{json:JSON.stringify(pack(venue))})).ok,true);
+ const started=await startStory(b,'user-window');
+ const result=await b.invoke('story','storyImage');
+ assert.equal(result.ok,true,result.error);
+ assert.equal(result.image.status,'delegated');
+ await new Promise((resolve)=>setImmediate(resolve));
+ assert.equal(events.length,1);
+ const {event,options}=events[0];
+ assert.deepEqual(options,{deliver:true,trigger:'flush'});
+ assert.equal(event.type,'fun_story_image');
+ assert.deepEqual(event.meta,{tripId:started.tripId,stamp:started.stamp,by:'owner',scene:result.image.scene,outfits:result.image.outfits});
+ assert.ok(event.text.includes(JSON.stringify({scene:result.image.scene,outfits:result.image.outfits,prompt:result.image.prompt})));
+ assert.match(event.text,/请调用 imggen_draw/);
+ for(const delivery of await Promise.all(deliveries)) assert.notEqual(delivery.ok,false,delivery.error);
+});
+
+test('故事委派唤醒失败不影响面板，自动配图仍按戳去重', async()=>{
+ for(const pushEvent of [undefined,()=>false,()=>({ok:false}),()=>{throw new Error('sync failure');},async()=>{throw new Error('async failure');}]){
+  const warnings=[];
+  const b=await boot({cfg:{funStoryImages:true,funStoryAutoImages:true,funStoryImageSource:''},host:{pushEvent,log:{warn:(...args)=>warnings.push(args)}}});
+  const venue=await custom(b);
+  assert.equal((await b.panel('import',{json:JSON.stringify(pack(venue))})).ok,true);
+  const started=await startStory(b,'user-window');
+  assert.equal((await b.invoke('story','status')).trip.id,started.tripId);
+  assert.equal((await b.invoke('story','status')).trip.id,started.tripId);
+  await new Promise((resolve)=>setImmediate(resolve));
+  assert.equal(warnings.length,1);
+  const result=await b.invoke('story','storyImage');
+  assert.equal(result.ok,true);
+  assert.equal(result.image.status,'delegated');
+  await new Promise((resolve)=>setImmediate(resolve));
+  assert.equal(warnings.length,2);
+  assert.equal((await b.invoke('story','status')).trip.stamp,started.stamp);
+ }
+});
+
+test('fun_go 批量不越过故事提交与待选项，保留行程 ID、戳和选项 ID', async () => {
+ const b=await boot(); const venue=await custom(b);
+ assert.equal((await b.panel('import',{json:JSON.stringify(pack(venue))})).ok,true);
+ const started=await startStory(b,'user-window');
+ const before=await b.tool('fun_go',{place:venue.id,steps:3});
+ assert.equal(before.batch.completed,0);
+ assert.equal(before.batch.remaining,3);
+ assert.equal(before.batch.stop,'story');
+ assert.equal(before.tripId,started.tripId);
+ assert.equal(before.stamp,started.stamp);
+ const moved=await sayStory(b,started.tripId,started.stamp,'走到窗边');
+ const waiting=await b.tool('fun_go',{place:venue.id,steps:3});
+ assert.equal(waiting.batch.completed,0);
+ assert.equal(waiting.batch.remaining,3);
+ assert.equal(waiting.batch.stop,'choice');
+ assert.equal(waiting.stamp,moved.stamp);
+ assert.match(waiting.text,/stay|walk/);
+ const state=JSON.parse(await readFile(b.world.stateFile(),'utf8'));
+ assert.equal(state.session.choices.length,0);
+ assert.equal(state.session.pendingChoice.id,moved.pending.id);
+ assert.equal(state.session.visited.length,1);
+});
+
+test('自演批量到用户回合立即停下，不移动或替投用户的下一步',async()=>{
+ let calls=0;
+ const b=await boot({cognition:{request:async()=>{calls++;return{text:JSON.stringify({optionId:'share-book',reason:'想一起看书。'})};}}});
+ const story=JSON.parse(storyFixtureJson(BUILTIN_STORY_PACKS.find(({id})=>id==='duo-cafe-date')));
+ story.id='user-batch-duo';story.start='fish-turn';
+ story.nodes=story.nodes.filter(({id})=>['fish-turn','owner-turn','date-ending-reading'].includes(id));
+ for(const node of story.nodes){
+  if(node.id==='fish-turn') for(const choice of node.choices) choice.next='owner-turn';
+  if(node.id==='owner-turn') for(const choice of node.choices) choice.next='date-ending-reading';
+ }
+ const imported=await b.panel('import',{json:JSON.stringify(story)});assert.equal(imported.ok,true,imported.error);
+ const started=await startStory(b,story.id);
+ const mode=await b.invoke('story','mode',[{tripId:started.tripId,stamp:started.stamp,enabled:true}]);assert.equal(mode.ok,true,mode.error);
+ const result=await b.tool('fun_story_act',{tripId:started.tripId,stamp:started.stamp,intent:'auto',token:mode.autonomy.token,batch:10});
+ assert.equal(result.failed,undefined,result.text);
+ const payload=JSON.parse(result.text);
+ assert.equal(payload.batch.completed,2);
+ assert.equal(payload.batch.remaining,8);
+ assert.equal(payload.batch.stop,'owner');
+ assert.equal(payload.actor,'owner');
+ assert.equal(payload.step,'move');
+ assert.equal(calls,1);
+ const state=JSON.parse(await readFile(b.world.stateFile(),'utf8'));
+ assert.equal(state.session.visited.length,1);
+ assert.equal(state.session.choices.length,1);
+ assert.equal(state.session.storyRun.budget.steps,2);
+ assert.equal(state.storyReceipts.filter(({actor})=>actor==='fish').length,2);
+});
 
 test('草稿隔离试玩逐步返回当前节点，但不保存故事、行程或解锁状态', async () => {
  const b=await boot(); const venue=await custom(b); const value=pack(venue);

@@ -8,6 +8,105 @@ import { validateImageBytes, MAX_IMAGE_BYTES } from './resources.js';
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const copy = (value) => structuredClone(value);
+
+for (const mode of ['choice', 'free']) test(`${mode} 批量控件：只在授权后可用、透传 batch、保留停止回执`, async () => {
+  const initial = snapshot();
+  initial.trip.actor = null;
+  initial.trip.step = mode === 'free' ? 'say' : 'move';
+  initial.trip.pending = null;
+  if (mode === 'free') {
+    initial.trip.mode = 'free';
+    initial.trip.free = { turn: 0, maxTurns: 20, turnsLeft: 20, log: [], facts: {}, flags: {}, counters: {}, goals: [], ended: null };
+  }
+  const pending = deferred();
+  const timers = [];
+  const h = harness((method, payload, current) => {
+    if (method === 'improvise') return { ok: true, say: '走走', ticket: 'ticket-line' };
+    if (method === 'auto' && payload.batch !== undefined) return pending.promise;
+    if (method === 'auto' || method === 'say') { current.trip.stamp = 'stamp-2'; return copy(current); }
+  }, initial);
+  h.ctx.timeout = (fn) => { const timer = { fn, dispose() { this.cancelled = true; } }; timers.push(timer); return timer; };
+  globalThis.document = h.env.document; globalThis.window = h.env.window;
+  const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+  root.querySelector('[data-focus="nav-play"]').click();
+  const control = (key) => root.querySelector(`[data-focus="${key}"]`);
+  assert.ok(control('auto-batch'));
+  assert.equal(control('auto-batch-steps').value, '1');
+  assert.equal(control('auto-batch-steps').getAttribute('max'), '10');
+  assert.equal(control('auto-batch').disabled, true);
+  if (mode === 'free') {
+    const bar = root.querySelector('.sw-free-mode');
+    assert.equal(bar.querySelectorAll('button').length, 1);
+    assert.ok(bar.contains(control('trip-mode')));
+    assert.equal(bar.querySelector('input'), null);
+    assert.equal(root.querySelector('.sw-play-main').contains(control('auto-batch')), false);
+    const details = root.querySelector('[data-details="free-batch"]');
+    assert.ok(root.querySelector('.sw-aside').contains(details));
+    assert.equal(details.querySelector('summary').textContent, '批量自演与预算');
+    assert.equal(details.open, false);
+    details.open = true;
+    details.dispatchEvent(new Event('toggle'));
+  }
+  control('trip-mode').click(); await flush(); await flush();
+  assert.equal(control('auto-batch').disabled, false);
+  if (mode === 'free') assert.equal(root.querySelector('[data-details="free-batch"]').open, true);
+  control('auto-batch-steps').dispatchEvent(new Event('focus')); await flush();
+  assert.ok(timers[0].cancelled, '填写步数时停止逐步循环，避免下一个自动动作打断输入');
+  control('auto-batch-steps').value = '11'; control('auto-batch-steps').dispatchEvent(new Event('input'));
+  assert.equal(control('auto-batch').disabled, true);
+  control('auto-batch-steps').value = '4'; control('auto-batch-steps').dispatchEvent(new Event('input'));
+  control('auto-batch').click(); await flush();
+  assert.equal(control('auto-batch').disabled, true);
+  const call = h.calls.find(({ method, payload }) => method === 'auto' && payload.batch !== undefined);
+  assert.deepEqual(call.payload, { tripId: 'trip-1', stamp: 'stamp-2', token: 'token-on', batch: 4 });
+  assert.ok(call.options.timeoutMs > 90000);
+  assert.ok(timers[0].cancelled);
+  const result = copy(h.current);
+  result.trip.stamp = 'stamp-3'; result.trip.actor = 'owner';
+  result.batch = { requested: 4, completed: 2, remaining: 2, stop: 'owner', reason: '轮到你了', summaries: [{ step: 1, report: '走到桥边' }] };
+  pending.resolve(result); await flush(); await flush();
+  assert.match(root.textContent, /已完成 2 步，剩下 2 步.*轮到你了/);
+  assert.match(root.textContent, /走到桥边/);
+  if (mode === 'free') {
+    const details = root.querySelector('[data-details="free-batch"]');
+    assert.equal(details.open, true);
+    assert.match(details.textContent, /已完成 2 步，剩下 2 步.*轮到你了/);
+    details.open = false;
+    details.dispatchEvent(new Event('toggle'));
+    await mounted.refresh(); await flush();
+    assert.equal(root.querySelector('[data-details="free-batch"]').open, false);
+  }
+  assert.equal(control('trip-mode').getAttribute('aria-checked'), 'true');
+  assert.equal(control('auto-batch').disabled, true);
+  assert.equal(h.calls.filter(({ method, payload }) => method === 'auto' && payload.batch !== undefined).length, 1);
+  mounted.dispose();
+});
+
+test('批量失败保留部分完成回执，关闭开关会暂停且不重试', async () => {
+  const initial = snapshot(); initial.trip.step = 'move'; initial.trip.pending = null;
+  const pending = deferred();
+  const h = harness((method, payload, current) => {
+    if (method === 'auto' && payload.batch !== undefined) return pending.promise;
+    if (method === 'auto') { current.trip.stamp = 'stamp-2'; return copy(current); }
+  }, initial);
+  h.env.pacingMs = 650;
+  h.ctx.timeout = () => ({ dispose() {} });
+  const controller = createStoryController(h.ctx, () => {}, h.env); await flush();
+  await controller.setMode(true); await flush();
+  assert.ok(controller.canBatch());
+  const batch = controller.runBatch(3); await flush();
+  const off = controller.setMode(false); await flush();
+  assert.ok(h.calls.some(({ method }) => method === 'pause'));
+  const result = copy(h.current); result.ok = false;
+  result.error = '授权已暂停';
+  result.batch = { completed: 1, remaining: 2, stop: 'authorization', reason: '授权已暂停', summaries: [] };
+  pending.resolve(result); await batch; await off;
+  assert.equal(controller.state.batch.completed, 1);
+  assert.equal(controller.state.autoplay, false);
+  assert.equal(h.calls.filter(({ method, payload }) => method === 'auto' && payload.batch).length, 1);
+  controller.dispose();
+});
+
 function snapshot() {
   return {
     ok: true, startStamp: 'start-0',
@@ -81,6 +180,8 @@ test('manual first mount reads status, renders real choices, stores no progress'
   h.ctx.memo = { get: (_key, fallback) => fallback, set: (...args) => stored.push(args) };
   const mounted = mountPanel(root, h.ctx); await flush();
   assert.match(root.textContent, /故事手账/);
+  assert.equal(root.querySelector('[data-focus="nav-home"]').textContent, '故事首页');
+  assert.equal(root.querySelector('[data-focus="nav-memories"]').textContent, '故事足迹');
   assert.equal(h.calls[0].method, 'status'); assert.equal(h.calls.length, 1);
   root.querySelector('[data-focus="nav-play"]').click();
   assert.match(root.textContent, /接下来，想去哪里/);

@@ -5,12 +5,12 @@ import { PassThrough, Writable } from 'node:stream';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { StorySecrets, createDpapiCrypto, storyDmErrorMessage } from '../src/story-secrets.js';
+import { StorySecrets, createDpapiCrypto, storyDmErrorMessage, validateStoryDmSettings } from '../src/story-secrets.js';
 
 const API = 'https://private-api.invalid/v1';
 const KEY = 'r1-only-super-secret-key';
 const LEAK = `${API} ${KEY} private request body`;
-const root = resolve(import.meta.dirname, '..', '..');
+const root = resolve(import.meta.dirname, '..');
 const fixtures = [];
 test.after(async () => {
   for (const dir of fixtures) {
@@ -173,6 +173,77 @@ test('host cognition is unchanged when unset, omitted values preserve, paired bl
   assert.equal(store.status.saved, false);
   assert.equal(await store.cognition(host), host);
   assert.deepEqual(await readdir(join(dataDir, 'fun')), []);
+});
+
+// Pure validation matrix: no key, file, DNS lookup, or request is needed.
+for (const [name, apiUrl] of [
+  ['localhost HTTP', 'http://localhost:8188/v1'],
+  ['IPv4 loopback HTTP', 'http://127.0.0.1:8188/v1'],
+  ['IPv6 loopback HTTP', 'http://[::1]:8188/v1'],
+  ['mixed-case localhost HTTP', 'HTTP://LOCALHOST:8188/v1'],
+  ['expanded IPv6 loopback HTTP', 'http://[0:0:0:0:0:0:0:1]:8188/v1'],
+  ['canonical IPv4 loopback HTTP', 'http://127.1:8188/v1'],
+  ['remote HTTPS', 'https://example.com/v1'],
+  ['mixed-case remote HTTPS', 'HTTPS://EXAMPLE.COM/v1'],
+]) {
+  test(`DM URL policy allows ${name}`, () => {
+    assert.deepEqual(validateStoryDmSettings({ apiUrl }), { ok: true, apiUrl, model: '' });
+  });
+}
+
+for (const [name, apiUrl] of [
+  ['remote hostname', 'http://example.com/v1'],
+  ['remote IPv4', 'http://192.0.2.1/v1'],
+  ['private IPv4', 'http://192.168.1.2:8188/v1'],
+  ['other 127/8 address', 'http://127.0.0.2/v1'],
+  ['unspecified IPv4', 'http://0.0.0.0/v1'],
+  ['remote IPv6', 'http://[2001:db8::1]/v1'],
+  ['unspecified IPv6', 'http://[::]/v1'],
+  ['IPv4-mapped IPv6', 'http://[::ffff:127.0.0.1]/v1'],
+  ['localhost suffix', 'http://localhost.evil.invalid/v1'],
+  ['IPv4 suffix', 'http://127.0.0.1.evil.invalid/v1'],
+  ['trailing-dot localhost', 'http://localhost./v1'],
+]) {
+  test(`DM URL policy rejects HTTP for ${name}`, () => {
+    const result = validateStoryDmSettings({ apiUrl });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /远端.*HTTPS/);
+    assert.match(result.error, /localhost.*127\.0\.0\.1.*::1/);
+    assert.equal(result.error.includes(apiUrl), false, 'the error must not echo endpoint input');
+  });
+}
+
+for (const apiUrl of [
+  'http://localhost:8188/v1', 'http://127.0.0.1:8188/v1',
+  'http://[::1]:8188/v1', 'https://example.com/v1',
+]) {
+  for (const [name, invalid] of [
+    ['username', apiUrl.replace('://', '://user@')],
+    ['credential value', apiUrl.replace('://', '://:secret@')],
+    ['query', `${apiUrl}?token=secret`],
+    ['fragment', `${apiUrl}#secret`],
+  ]) {
+    test(`DM URL policy rejects ${name} on ${apiUrl}`, () => {
+      const result = validateStoryDmSettings({ apiUrl: invalid });
+      assert.equal(result.ok, false);
+      assert.match(result.error, /接口地址格式无效/);
+      assert.equal(result.error.includes('secret'), false);
+    });
+  }
+}
+
+test('configured remote HTTP is rejected before an adapter can fetch', async () => {
+  const dataDir = await fixture();
+  const store = new StorySecrets({ dataDir, crypto: encryption(), url: () => 'http://example.com/v1',
+    fetch: () => assert.fail('insecure endpoint must not reach fetch') });
+  assert.equal((await store.save({ apiKey: KEY })).ok, true);
+  const provider = await store.cognition();
+  await assert.rejects(provider.request({ brief: 'scene' }), (error) => {
+    assert.equal(error.code, 'INSECURE_HTTP');
+    assert.match(storyDmErrorMessage(error), /远端.*HTTPS/);
+    noLeak(error.message);
+    return true;
+  });
 });
 
 test('invalid URL/key fields never reach encryption, disk, or fetch', async () => {

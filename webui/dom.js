@@ -58,7 +58,8 @@ export function elIn(doc, tag, attrs = {}, ...children) {
 
 /** 读取失败时的错误卡；`retained` 表示只是刷新失败、旧内容还在。 */
 export function errorCard(err, retry, retained = false) {
-  return el('div', { class: 'fun-err', role: 'alert' },
+  return el('div', { class: 'fun-err fun-error-card', role: 'alert', 'data-retained': retained ? 'true' : null },
+    el('span', { class: 'fun-error-icon', 'aria-hidden': 'true', text: '⚠' }),
     el('span', { text: retained ? `刷新失败，保留上次内容：${err?.message ?? String(err)}` : `面板加载失败：${err?.message ?? String(err)}` }),
     retry ? el('button', { type: 'button', onclick: () => { void retry(); } }, '重试') : null);
 }

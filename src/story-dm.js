@@ -3,7 +3,7 @@ import { storyDmErrorMessage } from './story-secrets.js';
 
 export const DM_CALL_LIMIT = 6;
 export const DM_ATTEMPT_LIMIT = 2;
-export const DM_TIMEOUT_MS = 20_000;
+export const DM_TIMEOUT_MS = 120_000;
 const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const fail = (error) => ({ ok: false, error });
 

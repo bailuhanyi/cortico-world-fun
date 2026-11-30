@@ -81,6 +81,7 @@ export function mountPanel(root, ctx) {
   let freeNoticeAcknowledged = false;
   let memoryFilter = 'all';
   let autoPreset = true;
+  let batchSteps = 1;
   // 出游页的两种读法：默认对话式（钉住头尾、中间滚），顶栏可切到「沉浸」的一屏一幕。
   let immersive = false;
   let drawerOpen = false;
@@ -386,6 +387,27 @@ export function mountPanel(root, ctx) {
     }, { quiet: opts.quiet ?? true, small: opts.small, disabled: !manually, key: 'close-early' });
   }
 
+  function batchControls(state) {
+    const disabled = !controller?.canBatch();
+    const input = node('input', { type: 'number', min: '1', max: '10', step: '1', value: batchSteps,
+      class: 'sw-free-input', 'aria-label': '这次走几步', 'data-focus': 'auto-batch-steps', disabled,
+      onfocus: () => controller.prepareBatch() });
+    const submit = button(`批量自演 ${batchSteps} 步`, () => controller.runBatch(batchSteps),
+      { small: true, key: 'auto-batch', ariaLabel: '批量自演所选步数', disabled });
+    input.addEventListener('input', () => {
+      batchSteps = Number(input.value);
+      submit.disabled = disabled || !Number.isSafeInteger(batchSteps) || batchSteps < 1 || batchSteps > 10;
+      submit.textContent = `批量自演 ${input.value || 'N'} 步`;
+    });
+    const receipt = state.batch;
+    return node('div', { class: 'sw-stack' },
+      actionRow(node('label', {}, '这次走 ', input, ' 步'), submit),
+      note('仅在鱼自己玩已开启、鱼回合且当前动作完成后可用；一次最多 10 步 / 90 秒，提交后停下供你查看。'),
+      receipt ? node('div', { class: 'sw-notice', role: 'status', 'aria-live': 'polite' },
+        note(`已完成 ${receipt.completed} 步，剩下 ${receipt.remaining} 步；停下原因：${receipt.reason || receipt.stop}`),
+        list(receipt.summaries).map((summary) => note(`${summary.step}. ${text(summary.report)}`))) : null);
+  }
+
   function autoplaySwitch(state, mode = 'choice') {
     const checked = state.autoplay === true;
     const busy = state.busy === '正在开启自主游玩' || state.busy === '正在关闭自主游玩';
@@ -409,13 +431,6 @@ export function mountPanel(root, ctx) {
               : '关着：每一回合等你说';
     const bar = node('div', { class: 'sw-free-mode' },
       node('div', { class: 'sw-mode' }, node('div', {}, node('strong', {}, '鱼自己玩（自由）'), node('small', {}, subtitle)), autoplaySwitch(state, 'free')));
-    if (checked && Number.isInteger(autonomy.remainingCalls)) {
-      bar.append(note(`本段还能说 ${text(autonomy.remainingCalls, 0)} 句 · 本趟还剩 ${text(autonomy.remaining, 0)} 步（一句 = 1 步 + 1 次决定）`));
-    } else if (!checked) {
-      bar.append(note('打开后她会自己说下一句，主持照常演这一回合；你随时打一句都算接管。它和选项式的「鱼自己玩（选项）」是同一个偏好。'));
-    } else if (autonomy.reason) {
-      bar.append(note(autonomy.reason));
-    }
     return bar;
   }
 
@@ -481,7 +496,7 @@ export function mountPanel(root, ctx) {
     const events = list(current.events);
     return node('div', { class: 'sw-imm-bar' },
       button(`回看 ${events.length}`, () => { drawerOpen = !drawerOpen; render(); }, { small: true, key: 'imm-history', pressed: drawerOpen }),
-      node('div', { class: 'sw-imm-bar-mode' }, node('small', {}, '鱼自己玩（选项）'), autoplaySwitch(state)),
+      node('div', { class: 'sw-imm-bar-mode' }, node('small', {}, '鱼自己玩（选项）'), autoplaySwitch(state), batchControls(state)),
       node('div', { class: 'sw-imm-bar-actions' }, ...primary, current.step === 'close' ? null : closeEarlyButton(state, { small: true })));
   }
 
@@ -539,6 +554,9 @@ export function mountPanel(root, ctx) {
     const right = node('aside', { class: 'sw-stack sw-aside', 'aria-label': '自由模式说明' });
     if (list(current.party).length) right.append(node('section', { class: 'sw-card sw-card-pad' },
       node('strong', {}, '本局小队'), node('ul', {}, current.party.map(({ who, tag }) => node('li', {}, tag ? who + ' · ' + tag : who)))));
+    const batchDetails = trackedDetails('free-batch', node('summary', {}, '批量自演与预算'), batchControls(state));
+    batchDetails.classList.add('sw-card', 'sw-card-pad');
+    right.append(batchDetails);
     right.append(node('section', { class: 'sw-card sw-card-pad' },
       node('div', { class: 'sw-side-title' }, icon('book'), '这一段怎么走'),
       note('作者只定下大方向和不能改的事实；每一回合怎么演，交给主持。你随时可以停。'),
@@ -627,6 +645,7 @@ export function mountPanel(root, ctx) {
             : '下一步，等你来选择';
     modeCard.append(node('div', { class: 'sw-mode' }, node('div', {}, node('strong', {}, '鱼自己玩（选项）'), node('small', {}, modeSubtitle)),
       autoplaySwitch(state)));
+    modeCard.append(batchControls(state));
     modeCard.append(note(checked
       ? '这是一次持久偏好：轮到你时会暂停，你选完鱼会接着走；切走页面只暂停当下。关掉开关即可接管。'
       : '打开后鱼会自己往下走；轮到你时暂停，随时可以接管。'));
@@ -1169,7 +1188,7 @@ export function mountPanel(root, ctx) {
         button(immersive ? '沉浸中' : '沉浸', () => { immersive = !immersive; drawerOpen = false; render(); },
           { quiet: !immersive, primary: immersive, small: true, icon: immersive ? 'book' : 'image', key: 'immersive', pressed: immersive, ariaLabel: immersive ? '退出沉浸模式，回到对话式' : '切换沉浸模式：一屏一幕' }),
         button('刷新', () => controller?.refresh(), { quiet: true, small: true, icon: 'refresh', disabled: !state || state.loading || Boolean(state.busy) || state.recovering, key: 'refresh' })));
-    const tabDefs = [['home', '鱼的家', 'home'], ['stories', '作品库', 'leaf'], ['play', '出游', 'pin'], ['memories', '行程回忆', 'book'], ['settings', t.settingsTab, 'image'], ['author', t.storyWrite, 'book']];
+    const tabDefs = [['home', '故事首页', 'home'], ['stories', '作品库', 'leaf'], ['play', '出游', 'pin'], ['memories', '故事足迹', 'book'], ['settings', t.settingsTab, 'image'], ['author', t.storyWrite, 'book']];
     nav.replaceChildren(...tabDefs.map(([id, title, glyph]) =>
       node('button', { type: 'button', class: 'sw-tab', 'aria-current': view === id ? 'page' : undefined, 'aria-controls': 'story-panel-content', 'data-focus': `nav-${id}`, onclick: () => navigate(id) }, icon(glyph), title,
         id === 'memories' && list(snapshot?.memories).length ? node('span', { class: 'sw-count' }, list(snapshot.memories).length) : null)));

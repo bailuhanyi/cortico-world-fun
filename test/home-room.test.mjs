@@ -36,6 +36,35 @@ test('空房间：读出来是发呆，而且只读不建目录', async (t) => {
   assert.match(builtin.dataUrl, /^data:image\/webp;base64,/);
 });
 
+test('非空房导入必须明确 replace，确认后覆盖备注、画架与位置且递增版本', async (context) => {
+  const { room, file, dir } = await home(context);
+  const imagePath = join(dir, 'painting.png');
+  await writeFile(imagePath, Buffer.from(PNG, 'base64'));
+  await room.setNote('备份里的备注', 0);
+  const backup = await room.exportRoom();
+  let state = await room.setNote('当前备注', 1);
+  state = await room.attachPainting(imagePath, state.revision);
+  state = await room.savePlacements({ reading: { x: 0.4, y: 0.8, scale: 0.3 } }, state.revision);
+  const before = await readFile(file, 'utf8');
+  await assert.rejects(room.importRoom(backup), (error) => error.code === 'INVALID_ROOM');
+  assert.equal(await readFile(file, 'utf8'), before);
+  const imported = await room.importRoom(backup, { replace: true });
+  assert.equal(imported.revision, state.revision + 1);
+  assert.equal(imported.room.note, '备份里的备注');
+  assert.equal(imported.art.painting, '');
+  assert.deepEqual(imported.placements, {});
+});
+
+test('房间损坏时 replace 也不能导入，原始档案保持不变', async (context) => {
+  const { room, file } = await home(context);
+  await room.setNote('有效备份', 0);
+  const backup = await room.exportRoom();
+  const broken = '{broken-room';
+  await writeFile(file, broken, 'utf8');
+  await assert.rejects(room.importRoom(backup, { replace: true }), (error) => error.code === 'DAMAGED_ROOM');
+  assert.equal(await readFile(file, 'utf8'), broken);
+});
+
 test('切活动写盘：revision 加一、备注一起存、再读回来一致', async (t) => {
   const { room, file } = await home(t);
   const next = await room.setActivity('reading', { note: ' 在沙发上翻一本旧书 ', revision: 0 });

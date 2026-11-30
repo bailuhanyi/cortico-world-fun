@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import fsPromises, { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -58,6 +59,58 @@ async function setup(t, initial = [venue]) {
   const library = () => new PlaceLibrary({ userDataDir: root, venues: store.read,
     saveVenue: (raw) => store.saveVenue(raw), removeVenue: (id) => store.removeVenue(id) });
   return { root, library, lib: library(), store, dir: join(root, 'fun', 'place-library') };
+}
+
+async function setupRestore(t) {
+  const local = { ...venue, areas: [], playable: false, scene: 'Local scene', crowd: 'normal',
+    recommendedOutfit: '', souvenirs: [], photoSpots: [], randomEvents: [], food: null };
+  const rig = await setup(t, [local, { ...local, id: 'bluff', name: 'Bluff', desc: 'Local bluff', aliases: ['Hill'] }]);
+  const { lib, store } = rig;
+  await lib.setDefaultStyle('Local default');
+  await lib.update('creek', { style: 'Local sketch' });
+  await lib.setHome('creek');
+  const before = await lib.snapshot();
+  const beforeVenues = store.read();
+  const pack = bundle([
+    { id: 'source-creek', name: 'Imported creek', desc: 'Imported creek text', style: 'Imported ink' },
+    { id: 'new-home', name: 'Imported home', style: 'Imported home ink' },
+    { id: 'source-bluff', name: 'Imported bluff', desc: 'Imported bluff text', style: 'Imported pencil' },
+  ], 'new-home');
+  const mappings = [mapping('source-creek', 'bind', 'creek', 'overwrite'), mapping('new-home', 'new'),
+    mapping('source-bluff', 'bind', 'bluff', 'overwrite')];
+  const preview = await lib.previewImport(pack, { sourceId: 'restore failures', mappings, useImportedHome: true });
+  const result = await lib.commitImport({ previewId: preview.previewId, mappings, useImportedHome: true }, { requireReview: true });
+  const imported = await lib.snapshot();
+  const importedVenues = store.read();
+  const manifest = await readFile(lib.file);
+  assert.equal(imported.recoveryId, result.recoveryId);
+  assert.equal(imported.places.find((row) => row.id === 'creek').desc, 'Imported creek text');
+  assert.equal(imported.places.find((row) => row.id === 'bluff').desc, 'Imported bluff text');
+  return { ...rig, before, beforeVenues, result, imported, importedVenues, manifest, addedId: result.homeId };
+}
+
+async function assertFailedRestore(rig) {
+  assert.deepEqual(await readFile(rig.lib.file), rig.manifest, 'failed restore must preserve the exact manifest bytes');
+  const current = await rig.library().snapshot();
+  assert.equal(current.revision, rig.imported.revision, 'failed restore must not consume a revision');
+  assert.equal(current.recoveryId, rig.result.recoveryId, 'failed restore must keep the same recovery point');
+  assert.deepEqual(current, rig.imported);
+  assert.deepEqual(rig.store.read(), rig.importedVenues, 'compensation must restore the pre-attempt venue snapshot');
+}
+
+async function assertRestoreRetry(rig) {
+  const restored = await rig.library().restoreImport(rig.result.recoveryId);
+  assert.deepEqual(restored.places, rig.before.places);
+  assert.equal(restored.homeId, rig.before.homeId);
+  assert.equal(restored.defaultStyle, rig.before.defaultStyle);
+  assert.equal(restored.revision, rig.imported.revision + 1);
+  assert.equal(restored.recoveryId, null);
+  assert.deepEqual(rig.store.read(), rig.beforeVenues);
+  assert.deepEqual(await rig.library().snapshot(), restored);
+  const manifest = JSON.parse(await readFile(rig.lib.file, 'utf8'));
+  assert.equal(manifest.revision, restored.revision);
+  assert.equal(manifest.recovery, null);
+  await assert.rejects(rig.lib.restoreImport(rig.result.recoveryId), error('RECOVERY_CONFLICT'));
 }
 
 test('projects live playable authority, writes venues through the host, and leaves existing files alone', async (t) => {
@@ -154,6 +207,143 @@ test('reads the actual little-world export format, previews results, and restore
   assert.equal(restored.homeId, previous.id);
   assert.ok(!store.read().some((row) => row.id === result.homeId), '恢复点要把导入新建的地点也退回去');
   await assert.rejects(lib.restoreImport(result.recoveryId), error('RECOVERY_CONFLICT'));
+});
+
+for (const failure of ['throw', 'ok:false']) {
+  test(`restore compensates a saveVenue ${failure} after the venue was changed and allows retry`, async (t) => {
+    const rig = await setupRestore(t);
+    const saveVenue = rig.store.saveVenue;
+    const fault = new Error('injected saveVenue failure');
+    let failed = false;
+    let atFailure;
+    rig.store.saveVenue = (raw) => {
+      const saved = saveVenue(raw);
+      if (!failed && raw.id === 'creek') {
+        failed = true;
+        atFailure = rig.store.read();
+        if (failure === 'throw') throw fault;
+        return { ok: false, error: fault.message };
+      }
+      return saved;
+    };
+
+    await assert.rejects(rig.lib.restoreImport(rig.result.recoveryId),
+      failure === 'throw' ? (err) => err === fault : error('INVALID_INPUT'));
+    assert.equal(failed, true);
+    assert.deepEqual(atFailure.find((row) => row.id === 'creek'), rig.beforeVenues[0],
+      'the failing host write changed the venue before reporting failure');
+    await assertFailedRestore(rig);
+    rig.store.saveVenue = saveVenue;
+    await assertRestoreRetry(rig);
+  });
+}
+
+test('restore compensates removeVenue ok:false after removal and allows retry', async (t) => {
+  const rig = await setupRestore(t);
+  const removeVenue = rig.store.removeVenue;
+  let failed = false;
+  let atFailure;
+  rig.store.removeVenue = (id) => {
+    const removed = removeVenue(id);
+    if (!failed && id === rig.addedId) {
+      failed = true;
+      atFailure = rig.store.read();
+      return { ok: false, error: 'injected removeVenue failure' };
+    }
+    return removed;
+  };
+
+  await assert.rejects(rig.lib.restoreImport(rig.result.recoveryId), error('INVALID_INPUT'));
+  assert.equal(failed, true);
+  assert.ok(!atFailure.some((row) => row.id === rig.addedId), 'the failing host removal already removed the imported venue');
+  assert.deepEqual(atFailure.find((row) => row.id === 'creek'), rig.beforeVenues[0]);
+  await assertFailedRestore(rig);
+  rig.store.removeVenue = removeVenue;
+  await assertRestoreRetry(rig);
+});
+
+test('restore rolls back earlier venue restores and removals when a later venue fails', async (t) => {
+  const rig = await setupRestore(t);
+  const saveVenue = rig.store.saveVenue;
+  const removeVenue = rig.store.removeVenue;
+  const calls = [];
+  let failed = false;
+  let atFailure;
+  const fault = new Error('injected later venue failure');
+  rig.store.saveVenue = (raw) => {
+    calls.push(['save', raw.id]);
+    if (!failed && raw.id === 'bluff') {
+      failed = true;
+      atFailure = rig.store.read();
+      throw fault;
+    }
+    return saveVenue(raw);
+  };
+  rig.store.removeVenue = (id) => {
+    calls.push(['remove', id]);
+    return removeVenue(id);
+  };
+
+  await assert.rejects(rig.lib.restoreImport(rig.result.recoveryId), (err) => err === fault);
+  assert.equal(failed, true);
+  assert.deepEqual(atFailure, [rig.beforeVenues[0], rig.importedVenues[1]],
+    'one original venue was restored and the imported venue was removed before the later failure');
+  assert.deepEqual(calls, [['save', 'creek'], ['remove', rig.addedId], ['save', 'bluff'],
+    ['save', 'bluff'], ['save', rig.addedId], ['save', 'creek']], 'compensation must cover every attempted venue in reverse order');
+  await assertFailedRestore(rig);
+  rig.store.saveVenue = saveVenue;
+  rig.store.removeVenue = removeVenue;
+  await assertRestoreRetry(rig);
+});
+
+test('restore keeps recovery and manifest intact while a persistent venue failure also blocks compensation', async (t) => {
+  const rig = await setupRestore(t);
+  const saveVenue = rig.store.saveVenue;
+  let calls = 0;
+  rig.store.saveVenue = () => {
+    calls += 1;
+    return { ok: false, error: 'persistent saveVenue failure' };
+  };
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    await assert.rejects(rig.lib.restoreImport(rig.result.recoveryId), (err) => {
+      assert.equal(err.code, 'INVALID_INPUT');
+      assert.equal(err.rollbackErrors?.length, 1);
+      assert.equal(err.rollbackErrors[0].code, 'INVALID_INPUT');
+      return true;
+    });
+    assert.equal(calls, attempt * 2, 'the original write and its compensation both encountered the persistent failure');
+    await assertFailedRestore(rig);
+  }
+  rig.store.saveVenue = saveVenue;
+  await assertRestoreRetry(rig);
+});
+
+test('restore rolls back venues after manifest atomic rename failure and retries the same recovery ID', async (t) => {
+  const rig = await setupRestore(t);
+  const rename = fsPromises.rename;
+  const fault = Object.assign(new Error('injected manifest rename failure'), { code: 'EACCES', syscall: 'rename' });
+  let failed = false;
+  const renameMock = t.mock.method(fsPromises, 'rename', async (from, to) => {
+    if (!failed && to === rig.lib.file) {
+      failed = true;
+      assert.deepEqual(rig.store.read(), rig.beforeVenues, 'all venue undo writes must finish before publishing the manifest');
+      assert.equal(JSON.parse(await readFile(from, 'utf8')).recovery, null, 'the completed temporary manifest reached rename');
+      throw fault;
+    }
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(rig.lib.restoreImport(rig.result.recoveryId), (err) => err === fault);
+    assert.equal(failed, true);
+    await assertFailedRestore(rig);
+    assert.deepEqual(await readdir(rig.dir), ['library.json'], 'a failed atomic rename must remove its temporary manifest');
+  } finally {
+    renameMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  await assertRestoreRetry(rig);
 });
 
 test('requires explicit mapping; reports invalid and missing covers without reading any path', async (t) => {

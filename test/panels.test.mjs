@@ -17,6 +17,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadStandaloneWebUi } from '../tools/load-webui.mjs';
 import { tempDir, trackWorld } from './tmp.mjs';
+import { registerOutingTests } from '../webui/webui.test.mjs';
 
 const loadPanelClient = () => loadStandaloneWebUi(new URL('../dist/webui.js', import.meta.url));
 
@@ -87,6 +88,11 @@ class Node {
 
   append(...nodes) {
     for (const n of nodes) this.appendChild(n);
+  }
+
+  prepend(...nodes) {
+    this.childNodes.unshift(...nodes);
+    for (const node of nodes) node.parentNode = this;
   }
 
   replaceChildren(...nodes) {
@@ -307,6 +313,8 @@ test('故事手账：自由故事可收起成一段，作品区另挂页签里',
   assert.equal(pane.getAttribute('data-mode'), 'packs', '作品库页签接的是已收录故事包');
   assert.match(pane.textContent, /已收录故事包/, '作品库页签里有作品包列表');
   const nav = await waitFor(() => root.querySelector('.sw-tabs'), '故事手账的页签条');
+  assert.equal([...nav.walk()].find((node) => node.getAttribute('data-focus') === 'nav-home').textContent, '故事首页');
+  assert.equal([...nav.walk()].find((node) => node.getAttribute('data-focus') === 'nav-memories').textContent, '故事足迹');
   const authorTab = await waitFor(() => [...nav.walk()].find((n) => n.tagName === 'BUTTON' && n.textContent.trim() === '编写故事'), '编写故事页签');
   authorTab.fire();
   assert.equal(pane.getAttribute('data-mode'), 'author', '编写故事页签只露编写表单');
@@ -1365,6 +1373,28 @@ test('book 面板：空册子给一句话；逛完一趟之后能查回来', asy
   assert.ok(stats.textContent.includes('1'), '趟数应当是 1');
 });
 
+test('book 面板：空闲时不重复突出最近行程，时间相同时只显示一次', async () => {
+  const start = Date.parse('2026-11-15T14:00:00+08:00');
+  const fixture = await mountPanels({ nowMs: start });
+  await fixture.tool('fun_go')({ place: '海洋馆' });
+  await fixture.tool('fun_home')({});
+  fixture.setNow(start + 30 * 60_000);
+  await fixture.tool('fun_go')({ place: '游乐场' });
+  fixture.setNow(start + 50 * 60_000);
+  await fixture.tool('fun_home')({});
+
+  const root = await fixture.mount('book');
+  await waitFor(() => root.querySelectorAll('.fun-trip').length === 2, '画出两趟行程');
+  assert.equal(root.querySelector('.fun-live'), null, '平时不单独突出最近一趟');
+  const trip = (name) => root.querySelectorAll('.fun-trip').find((card) => card.querySelector('.fun-trip-name').textContent === name);
+  assert.equal(trip('海洋馆').querySelector('.fun-trip-when').textContent, '14:00');
+  assert.equal(trip('游乐场').querySelector('.fun-trip-when').textContent, '14:30–14:50 · 20 分钟');
+
+  await fixture.tool('fun_go')({ place: '海洋馆' });
+  await fixture.refresh();
+  await waitFor(() => root.querySelector('.fun-live'), '出游期间的实时高亮');
+});
+
 test('book 面板：行程卡可展开完整事件和回家备注，再收起', async () => {
   const { mount, decl, tool } = await mountPanels({ random: () => 0 });
   await tool('fun_go')({ place: '海洋馆' });
@@ -1910,4 +1940,56 @@ test('同一趟关联多件纪念品时各处链接同步加载，并展示服�
   assert.equal(root.querySelector('.fun-visited-phases').textContent, '去过的时段：清早、夜里');
 });
 
+test('顶级页签：选中项可聚焦、ARIA 双向关联、方向键首尾循环且不重挂内容', async () => {
+  for (const panel of ['merged-outing', 'merged-journal']) {
+    const { mount, root, invocations } = await mountPanels();
+    await mount(panel);
+    const nav = root.querySelector('.fun-panel-tabs');
+    const tabs = nav.querySelectorAll('button');
+    const panes = root.findAll((node) => node.getAttribute('role') === 'tabpanel');
+    assert.equal(tabs.length, 2);
+    assert.deepEqual(tabs.map((tab) => tab.getAttribute('tabindex')), ['0', '-1']);
+    tabs.forEach((tab, index) => {
+      assert.equal(tab.getAttribute('aria-controls'), panes[index].getAttribute('id'));
+      assert.equal(panes[index].getAttribute('aria-labelledby'), tab.getAttribute('id'));
+    });
+    const callsBefore = invocations.length;
+    const key = (tab, value) => tab.fire('keydown', { key: value, preventDefault() {} });
+    key(tabs[0], 'ArrowRight');
+    assert.equal(document.activeElement, tabs[1]);
+    assert.equal(panes[0].hidden, true);
+    assert.equal(panes[1].hidden, false);
+    assert.deepEqual(tabs.map((tab) => tab.getAttribute('tabindex')), ['-1', '0']);
+    key(tabs[1], 'ArrowRight');
+    assert.equal(document.activeElement, tabs[0]);
+    key(tabs[0], 'ArrowLeft');
+    assert.equal(document.activeElement, tabs[1]);
+    key(tabs[1], 'Home');
+    assert.equal(document.activeElement, tabs[0]);
+    key(tabs[0], 'End');
+    assert.equal(document.activeElement, tabs[1]);
+    tabs[0].fire();
+    assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+    assert.equal(invocations.length, callsBefore, '切换不重新挂载或丢弃编辑内容');
+  }
+});
+
+test('首次失败：自己去逛与回忆两分栏保留标题、居中错误卡，重试后可恢复', async () => {
+  for (const [panel, title] of [['places', '今天，想去哪儿？'], ['book', '那些一起出门的日子。'], ['shelf', '带回来的小东西。']]) {
+    let fail = true;
+    const { mount, root } = await mountPanels({ failList: () => fail });
+    await mount(panel);
+    await waitFor(() => root.querySelector('.fun-error-state'), '首次失败错误卡');
+    assert.equal(root.querySelector('.fun-heading').querySelector('h2').textContent, title);
+    const card = root.querySelector('.fun-error-card');
+    assert.equal(card.getAttribute('role'), 'alert');
+    assert.ok(card.querySelector('.fun-error-icon'));
+    fail = false;
+    card.findByText('重试').fire();
+    await waitFor(() => !root.querySelector('.fun-error-state'), '重试恢复');
+    assert.ok(root.querySelector('.fun-heading'));
+  }
+});
+
+registerOutingTests({ test, mountPanels, waitFor });
 report();

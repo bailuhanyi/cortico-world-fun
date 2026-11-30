@@ -1,4 +1,12 @@
-# 从0开始的肥鱼大冒险 0.4.3 发布准备说明
+# 从0开始的肥鱼大冒险发布准备说明
+
+当前工作版本为 0.8.16。发布前运行 `npm run build:webui`、`node tools/make-describe.mjs --check`、`npm test`、`npm run verify`；`describe.json` 由 `node tools/make-describe.mjs` 生成。默认值以 `src/config.js` 为准，`funTerseReceipts` 默认关闭。
+
+房间背景源码与内嵌模块位于 `webui/home/`，通过 `tools/make-home-art.mjs` 校验后只嵌入 `dist/webui.js`；npm 包不带 `webui/`，`assets/home/` 保留服务端使用的 `chibi-*.webp`。`install.ps1` 同样排除 `webui/`、工具、测试和根目录临时 `fun/`。提示词自检使用独立临时目录并清理，不写仓库或用户数据。
+
+房间导入允许明确确认后的覆盖，坏档保持只读；导出只含布局、快照和图片引用，不含图片字节。外接主持远端必须 HTTPS，HTTP 仅限本机回环；API Key 只存本机 DPAPI 密文。受限环境若 DPAPI 用例失败，需单独列明失败与其余测试结果，不能标作全量通过。
+
+以下保留 0.4.3 历史记录；历史验收数量不代表当前测试数量。
 
 > 本文是 0.4.3 的历史记录。当前版本（0.8.14）的发布说明见 [PUBLISHING-0.8.14.md](PUBLISHING-0.8.14.md)。
 

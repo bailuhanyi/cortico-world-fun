@@ -32,7 +32,7 @@ async function boot(t, options = {}) {
   return { dir, world, call: (method, payload = {}) => world.webUi().invoke('story', method, [payload]) };
 }
 
-test('0.8 defaults and host config expose three ordinary settings plus twelve advanced settings', () => {
+test('0.8 defaults and host config expose three ordinary settings plus thirteen advanced settings', () => {
   assert.equal(DEFAULTS.funStoryFree, true);
   assert.equal(DEFAULTS.funStoryFreeTurns, 200);
   assert.equal(DEFAULTS.funAutoOuting, false);
@@ -44,7 +44,13 @@ test('0.8 defaults and host config expose three ordinary settings plus twelve ad
     assert.equal(schema['worlds.fun.' + key], undefined, key + ' must not appear in host configuration');
     assert.ok(Object.hasOwn(DEFAULTS, key), key + ' must remain a persisted default');
   }
-  assert.equal(Object.keys(schema).length, 15);
+  assert.equal(DEFAULTS.funTerseReceipts, false);
+  assert.equal(Object.keys(schema).length, 16);
+  for (const language of ['zh', 'en']) {
+    const terse = configGroup(language).schema.properties['worlds.fun.funTerseReceipts'];
+    assert.equal(terse.type, 'boolean');
+    assert.ok(terse.title && terse.description);
+  }
   const regular = Object.entries(schema).filter(([, value]) => !String(value.title).startsWith('高级 · '));
   assert.deepEqual(regular.map(([key]) => key), ['worlds.fun.funOn', 'worlds.fun.funAutoOuting', 'worlds.fun.funShareAfter']);
   const restartRequired = ['worlds.fun.funStoryTextOn', 'worlds.fun.funStoryAuthorInChat'];

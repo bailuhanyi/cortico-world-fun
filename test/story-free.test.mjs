@@ -157,6 +157,20 @@ test('多人动作限长、合计、归属和党名单人设注入；日志容�
   assert.equal(normalized.log[0].say.length, 1500);
 });
 
+test('自由状态与连续回合读取按 party 归属，未知动作不自建白名单', () => {
+  const party = [{ who: '阿枫', tag: '勇敢' }];
+  const raw = { ...newFreeState({}), log: [{ turn: 1, narration: '有人经过。',
+    actions: [{ who: '阿枫', say: '看看' }, { who: '冒名者', say: '借过' }] }] };
+  const expected = [{ who: '阿枫', say: '看看' }, { who: '路人', say: '借过' }];
+  const normalized = normalizeFreeState(raw, {}, party);
+  assert.deepEqual(normalized.log[0].actions, expected);
+  assert.deepEqual(normalizeFreeState(JSON.parse(JSON.stringify(normalized)), {}, party).log[0].actions, expected);
+  assert.deepEqual(normalizeFreeState(raw).log[0].actions.map(({ who }) => who), ['路人', '路人']);
+  const next = freeTurn({}, raw, { narration: narration() }, { party });
+  assert.equal(next.ok, true);
+  assert.deepEqual(next.free.log[0].actions, expected, '后续回合不把真实成员改成路人，也不接受冒名者');
+});
+
 test('无登记槽位的包走宽松旁白，不应用 delta 或结束请求', () => {
   const setting = { canon: [], facts: [], flags: [], counters: [], ends: [] };
   const output = { ok: true, mode: 'json', narration: narration(), delta: { invent: true }, endRequest: 'missing', summary: '' };
@@ -638,6 +652,133 @@ test('自由模式自演：签票的一句走正常主持通道，回执记在�
   const manual = await b.panel('story', 'say', { tripId: said.trip.id, stamp: said.trip.stamp, say: '我自己来一句。' });
   assert.equal(manual.ok, true, manual.error);
   assert.equal(manual.autoplay, false, '你说了一句就是接管');
+});
+
+test('自由自演 batch:3 逐句签票计次，一条回执汇总三回合', async (t) => {
+  const replies = Array.from({ length: 3 }, () => [{ say: '我接过灯杆，去栈桥边看一看。' }, { narration: narration() }]).flat();
+  const b = await boot(t, { replies });
+  const started = await startFree(b);
+  const mode = await b.panel('story', 'mode', { tripId: started.tripId, stamp: started.stamp, enabled: true });
+  const result = await b.tool('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'auto', token: mode.autonomy.token, batch: 3 });
+  assert.equal(result.failed, undefined, result.text);
+  const payload = JSON.parse(result.text);
+  assert.equal(payload.batch.completed, 3);
+  assert.equal(payload.batch.stop, 'requested');
+  assert.equal(payload.batch.summaries.length, 3);
+  assert.equal(payload.budget.steps, 3);
+  assert.equal(payload.budget.calls, 3);
+  assert.equal(b.requests.length, 6);
+  const state = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  assert.equal(state.session.storyRun.free.turn, 3);
+  assert.equal(state.storyReceipts.filter(({ action, actor }) => action === 'say' && actor === 'fish').length, 3);
+  assert.ok(payload.batch.summaries.every(({ receipt }) => receipt.actor === 'fish' && receipt.stepId && receipt.stamp));
+  assert.equal(state.session.storyRun.freeCalls, 3);
+});
+
+test('自由自演批量在决定额度用完时停下，不自动续段', async (t) => {
+  const b = await boot(t, { cfg: { funAutoCalls: 1 }, replies: [{ say: '我接过灯杆，去栈桥边看一看。' }, { narration: narration() }] });
+  const started = await startFree(b);
+  const mode = await b.panel('story', 'mode', { tripId: started.tripId, stamp: started.stamp, enabled: true });
+  const result = await b.json('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'auto', token: mode.autonomy.token, batch: 10 });
+  assert.equal(result.batch.completed, 1);
+  assert.equal(result.batch.remaining, 9);
+  assert.equal(result.batch.stop, 'calls');
+  assert.deepEqual([result.budget.steps, result.budget.calls, result.budget.segment], [1, 1, 0]);
+  assert.equal(b.requests.length, 2);
+});
+
+test('自由自演 batch 硬上限十步，单回合默认 batch:1 仍须显式授权', async (t) => {
+  const b = await boot(t, { cfg: { funAutoSteps: 200, funAutoCalls: 120 }, replies:
+    Array.from({ length: 12 }, () => [{ say: '我接过灯杆，去栈桥边看一看。' }, { narration: narration() }]).flat() });
+  const pack = freePack();
+  pack.metadata.maxTurns = 20;
+  const imported = await b.panel('stories', 'import', { json: JSON.stringify(pack) });
+  assert.equal(imported.ok, true, imported.error);
+  const status = await b.panel('story', 'status');
+  const card = status.catalog.find(({ id }) => id === pack.id);
+  const started = await b.panel('story', 'start', { packId: card.id, revision: card.revision, startStamp: status.startStamp });
+  const mode = await b.panel('story', 'mode', { tripId: started.trip.id, stamp: started.trip.stamp, enabled: true });
+  const result = await b.panel('story', 'auto', { tripId: started.trip.id, stamp: started.trip.stamp, token: mode.autonomy.token, batch: 10 });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.batch.completed, 10);
+  assert.equal(result.batch.stop, 'requested');
+  assert.equal(result.trip.free.turn, 10);
+  assert.equal(b.requests.length, 20);
+  const single = await b.json('fun_story_act', { tripId: result.trip.id, stamp: result.trip.stamp, token: mode.autonomy.token, intent: 'auto' });
+  assert.equal(single.batch.completed, 1);
+  assert.equal(single.batch.requested, 1);
+  assert.equal(single.budget.steps, 11);
+  assert.equal(b.requests.length, 22);
+});
+
+test('自由自演批量等待主持时可暂停，迟到旁白不提交且保留已花额度', async (t) => {
+  let finishNarration;
+  const narrationEntered = Promise.withResolvers();
+  let requests = 0;
+  const b = await boot(t, { request: async () => {
+    requests++;
+    if (requests === 1) return { text: JSON.stringify({ say: '我接过灯杆，去栈桥边看一看。' }) };
+    return new Promise((resolve) => {
+      finishNarration = resolve;
+      narrationEntered.resolve();
+    });
+  } });
+  const started = await startFree(b);
+  const identity = { tripId: started.tripId, stamp: started.stamp };
+  const mode = await b.panel('story', 'mode', { ...identity, enabled: true });
+  const running = b.panel('story', 'auto', { ...identity, token: mode.autonomy.token, batch: 3 });
+  await Promise.race([
+    narrationEntered.promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('Timed out waiting for narration request')), 5000)),
+  ]);
+  assert.equal(typeof finishNarration, 'function');
+  const during = await b.panel('story', 'status');
+  assert.equal(during.trip.stamp, identity.stamp);
+  await b.panel('story', 'pause', { tripId: identity.tripId, token: mode.autonomy.token });
+  finishNarration({ text: JSON.stringify({ narration: narration() }) });
+  const result = await running;
+  assert.equal(result.ok, false);
+  assert.equal(result.batch.completed, 0);
+  assert.equal(result.batch.remaining, 3);
+  assert.equal(result.trip.free.turn, 0);
+  assert.deepEqual([result.trip.budget.steps, result.trip.budget.calls], [0, 1]);
+  const state = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  assert.equal(state.session.storyRun.freeCalls, 1);
+  assert.equal(state.session.storyRun.free.turn, 0);
+  assert.equal(requests, 2);
+});
+
+test('自由自演批量到本段回合上限停下，不能用 batch 搭配手动提交', async (t) => {
+  const b = await boot(t, { cfg: { funStoryFreeTurns: 5 }, replies:
+    Array.from({ length: 5 }, () => [{ say: '我接过灯杆，去栈桥边看一看。' }, { narration: narration() }]).flat() });
+  const started = await startFree(b);
+  const identity = { tripId: started.tripId, stamp: started.stamp };
+  const denied = await b.tool('fun_story_act', { ...identity, intent: 'say', say: '用户自己说。', batch: 2 });
+  assert.equal(denied.failed, true);
+  const mode = await b.panel('story', 'mode', { ...identity, enabled: true });
+  const result = await b.json('fun_story_act', { ...identity, intent: 'auto', token: mode.autonomy.token, batch: 10 });
+  assert.equal(result.batch.completed, 5);
+  assert.equal(result.batch.remaining, 5);
+  assert.equal(result.batch.stop, 'segment');
+  const state = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  assert.equal(state.session.storyRun.free.segment, 0);
+  assert.equal(state.session.storyRun.budget.segment, 0);
+  assert.equal(b.requests.length, 10);
+});
+
+test('自由自演批量遇结局只汇报并等待 close 确认', async (t) => {
+  const b = await boot(t, { replies: [{ say: '我接过灯杆，去栈桥边看一看。' },
+    { narration: narration(), delta: { counters: { trust: 2 } }, endRequest: 'leave-before-tide' }] });
+  const started = await startFree(b);
+  const identity = { tripId: started.tripId, stamp: started.stamp };
+  const mode = await b.panel('story', 'mode', { ...identity, enabled: true });
+  const result = await b.json('fun_story_act', { ...identity, intent: 'auto', token: mode.autonomy.token, batch: 3 });
+  assert.equal(result.batch.completed, 1);
+  assert.equal(result.batch.stop, 'confirm');
+  assert.equal(result.step, 'close');
+  const state = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  assert.ok(state.session);
+  assert.equal(state.trips.length, 0);
 });
 
 test('主持还在路上时，status 不会被排到锁后面', async (t) => {

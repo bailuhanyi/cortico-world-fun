@@ -12,8 +12,8 @@ const TOOL_SUMMARIES = {
     en: 'Query available places ranked by opening hours and crowd; filter by kind or list all.',
   },
   fun_go: {
-    zh: '只进门开始行程，或用 tripId 继续未完行程。',
-    en: 'Enter a place without exploring it, or resume an unfinished trip with tripId.',
+    zh: '默认只进门；可用 tripId 续逛，steps 2–8 批量逛当前地点。',
+    en: 'Enter a place by default, resume with tripId, or explore the current place with steps 2–8.',
   },
   fun_wander: {
     zh: '逛一个项目，可记录本次购买、拍照或吃喝。',

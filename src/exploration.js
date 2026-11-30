@@ -18,7 +18,7 @@ function tripId(trip) {
   const explicit = text(trip?.id, 120);
   if (explicit) return explicit;
   // Legacy state normalization assigns this same stable shape to trips without IDs.
-  const placeId = text(trip?.placeId, 40);
+  const placeId = text(trip?.placeId, 80);
   if (!placeId) return '';
   const enteredAt = Number.isFinite(Number(trip?.enteredAt)) ? Number(trip.enteredAt) : 0;
   const leftAt = Number.isFinite(Number(trip?.leftAt)) ? Number(trip.leftAt) : 0;
@@ -48,7 +48,7 @@ function emptyEntry(placeId, placeName = '') {
 }
 
 function normalizeEntry(raw) {
-  const placeId = text(raw?.placeId, 40);
+  const placeId = text(raw?.placeId, 80);
   if (!placeId) return null;
   const out = emptyEntry(placeId, raw?.placeName);
   out.visits = count(raw?.visits);
@@ -189,7 +189,7 @@ function retainedTrips(input) {
   const out = [];
   for (const trip of rows) {
     if (!trip || typeof trip !== 'object' || Array.isArray(trip) || trip.storyRun?.canonical === false) continue;
-    const placeId = text(trip.placeId, 40);
+    const placeId = text(trip.placeId, 80);
     const id = tripId(trip);
     if (!placeId || !id || seen.has(id)) continue;
     seen.add(id);
@@ -235,7 +235,7 @@ export function normalizeExploration(raw, trips = [], timezone = 'Asia/Shanghai'
 export function recordExploration(ledger, trip, timezone = 'Asia/Shanghai') {
   const map = normalizedRawLedger(ledger);
   if (!trip || typeof trip !== 'object' || Array.isArray(trip) || trip.storyRun?.canonical === false) return serialize(map);
-  const placeId = text(trip.placeId, 40);
+  const placeId = text(trip.placeId, 80);
   const id = tripId(trip);
   if (!placeId || !id) return serialize(map);
   let entry = map.get(placeId);
@@ -251,7 +251,7 @@ export function recordExploration(ledger, trip, timezone = 'Asia/Shanghai') {
 
 /** Return a copy of one place's lifetime entry, or null if it has no history. */
 export function explorationFor(ledger, placeId) {
-  const key = text(placeId, 40);
+  const key = text(placeId, 80);
   if (!key) return null;
   const row = normalizedRawLedger(ledger).get(key);
   if (!row) return null;

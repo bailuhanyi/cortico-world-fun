@@ -5,7 +5,7 @@ import { DEFAULT_STORY_NODE_LIMIT, isValidStoryNodeLimit } from './story-node-li
 
 const MAX_RAW_BYTES = 32 * 1024;
 const ID_RE = /^[a-z0-9_-]{1,24}$/;
-const PLACE_ID_RE = /^[a-z0-9_-]{1,40}$/;
+const PLACE_ID_RE = /^[a-z0-9_-]{1,80}$/;
 const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const UNSAFE_TEXT_RE = /(?:https?:\/\/|ftp:\/\/|file:\/\/|javascript:|data:|vbscript:|<|>|(?:^|\s)(?:\/|\\\\|\.\.?(?:\/|\\)|[A-Za-z]:[\\/])|(?:^|\s)[\w.-]+(?:[\\/][\w.-]+)+|(?:^|[^\w])(?:eval|Function|fetch|XMLHttpRequest|require|import)\s*\()/i;
 
@@ -171,7 +171,7 @@ export function validateStoryPack(raw, options = {}) {
   const id = validId(value.id, 'id', errors);
   let placeId;
   if (typeof value.placeId !== 'string' || !PLACE_ID_RE.test(value.placeId)) {
-    errors.push('placeId: must match [a-z0-9_-]{1,40}');
+    errors.push('placeId: must match [a-z0-9_-]{1,80}');
   } else placeId = value.placeId;
   const start = validId(value.start, 'start', errors);
   const title = textValue(value.title, 'title', 80, errors);

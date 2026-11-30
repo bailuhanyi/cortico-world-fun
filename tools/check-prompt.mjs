@@ -9,7 +9,9 @@
  *
  * 用法：node tools/check-prompt.mjs
  */
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { DEFAULTS } from '../src/config.js';
@@ -27,7 +29,9 @@ const ok = (cond, what, extra = '') => {
 const template = await readFile(PROMPT, 'utf8');
 const used = [...new Set([...template.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]))];
 
-const world = new FunWorld({ cfg: { ...DEFAULTS, enabled: true }, dataDir: process.cwd(), timezone: TZ });
+const dataDir = await mkdtemp(join(tmpdir(), 'fun-check-prompt-'));
+const world = new FunWorld({ cfg: { ...DEFAULTS, enabled: true }, dataDir, timezone: TZ });
+try {
 await world.start({ log: { info() {}, warn() {} } });
 const provided = Object.keys(world.envPromptVars());
 
@@ -70,7 +74,10 @@ for (const [needle, why] of [
   ok(template.includes(needle), `ENV_PROMPT 里留着红线：${why}`);
 }
 
-await world.stop();
+} finally {
+  try { await world.stop(); }
+  finally { await rm(dataDir, { recursive: true, force: true }); }
+}
 
 console.log('');
 if (failures) {

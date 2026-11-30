@@ -14,6 +14,11 @@ import { join } from 'node:path';
 
 import { DEFAULTS } from '../src/config.js';
 import { FunWorld } from '../src/world.js';
+import { SAMPLE_STORY, SAMPLE_VENUE } from './fixtures/story-presets.mjs';
+import './story-import-cache-race.test.mjs';
+
+const TEST_VENUE = { ...SAMPLE_VENUE, id: 'user-cache-creek' };
+const TEST_STORY = { ...SAMPLE_STORY, id: 'user-cache-letter', placeId: TEST_VENUE.id };
 
 const TZ = 'Asia/Shanghai';
 const MIN = 60 * 1000;
@@ -110,6 +115,45 @@ test('面板写操作同样让缓存失效（不只有工具写）', async () =>
     assert.equal(after.unchanged, undefined, '面板写完不能继续回旧缓存');
     assert.equal(after.ok, true, '重取仍然成功');
     assert.ok(after.places.length > 0);
+  } finally {
+    await b.close();
+  }
+});
+
+test('面板故事 start / move 都让 fun_story_current 缓存失效', async () => {
+  const b = await boot();
+  try {
+    const panel = (id, method, payload = {}) => b.world.webUi().invoke(id, method, [payload]);
+    const venue = await panel('places', 'save', TEST_VENUE);
+    assert.equal(venue.ok, true, venue.error);
+    const imported = await panel('stories', 'import', { json: JSON.stringify(TEST_STORY), replace: true });
+    assert.equal(imported.ok, true, imported.error);
+
+    const status = await panel('story', 'status');
+    assert.equal(status.ok, true, status.error);
+    const card = status.catalog.find((item) => item.id === TEST_STORY.id);
+    assert.ok(card, '安装的故事应出现在面板目录');
+
+    const beforeStart = await b.call('fun_story_current');
+    assert.equal(beforeStart.state, 'none');
+    assert.equal((await b.call('fun_story_current')).unchanged, true, '开始前缓存已建立');
+
+    const started = await panel('story', 'start', {
+      packId: card.id, revision: card.revision, startStamp: status.startStamp,
+    });
+    assert.equal(started.ok, true, started.error);
+    const afterStart = await b.call('fun_story_current');
+    assert.equal(afterStart.unchanged, undefined, '面板 start 后必须重取当前故事');
+    assert.equal(afterStart.trip.id, started.trip.id);
+
+    assert.equal((await b.call('fun_story_current')).unchanged, true, 'start 后重新缓存');
+    const moved = await panel('story', 'move', { tripId: started.trip.id, stamp: started.trip.stamp });
+    assert.equal(moved.ok, true, moved.error);
+    const afterMove = await b.call('fun_story_current');
+    assert.equal(afterMove.unchanged, undefined, '面板 move 后必须重取当前故事');
+    assert.equal(afterMove.trip.id, started.trip.id);
+    assert.equal(afterMove.trip.step, 'choose');
+    assert.ok(afterMove.trip.pending, '当前结果应包含 move 生成的待选');
   } finally {
     await b.close();
   }

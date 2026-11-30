@@ -10,6 +10,7 @@ const MESSAGES = Object.freeze({
   WINDOWS_ONLY: '仅 Windows 支持本机 DPAPI 加密；此平台不能保存或使用自定义主持密钥，请沿用宿主模型。',
   INVALID_PAIR: '接口地址和 API Key 必须成对填写，或同时留空以清除。',
   INVALID_URL: '接口地址格式无效；请填写不含用户名、密码、查询或片段的 HTTP(S) 接口地址。',
+  INSECURE_HTTP: '远端主持接口必须使用 HTTPS；HTTP 仅允许 localhost、127.0.0.1 或 ::1 本机回环地址。',
   INVALID_KEY: 'API Key 格式无效，请重新填写。',
   SECRET_STORAGE: '主持加密设置无法读写，请检查本机存储后重试。',
   SECRET_CRYPTO: '主持加密设置无法在当前 Windows 用户下解密，请清除后重新填写。',
@@ -69,6 +70,8 @@ function assertUrl(apiUrl) {
   let url;
   try { url = new URL(apiUrl); } catch { reject('INVALID_URL'); }
   if (!['https:', 'http:'].includes(url.protocol) || !url.hostname || url.username || url.password || url.search || url.hash) reject('INVALID_URL');
+  // URL canonicalizes host case/IP forms; IPv6 hostname retains its brackets.
+  if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) reject('INSECURE_HTTP');
 }
 
 /** Validate endpoint/model settings without loading or decrypting the local key file. */
@@ -78,7 +81,8 @@ export function validateStoryDmSettings(input = {}) {
   }
   const apiUrl = typeof input.apiUrl === 'string' ? input.apiUrl.trim() : '';
   const model = typeof input.model === 'string' ? input.model.trim() : '';
-  try { if (apiUrl) assertUrl(apiUrl); } catch { return { ok: false, error: MESSAGES.INVALID_URL }; }
+  try { if (apiUrl) assertUrl(apiUrl); }
+  catch (error) { return { ok: false, error: storyDmErrorMessage(error) ?? MESSAGES.INVALID_URL }; }
   if (model.length > 200 || /[\u0000-\u001f\u007f]/u.test(model)) {
     return { ok: false, error: MESSAGES.API_MODEL };
   }
@@ -351,7 +355,7 @@ export class StorySecrets {
         catch { reject('SECRET_CRYPTO'); }
         if (revision !== this.#revision) reject('SECRET_REVOKED');
         if (typeof ciphertext !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/u.test(ciphertext)
-          || ciphertext.length > MAX_FILE_BYTES - 256 || (value.apiKey && ciphertext.includes(value.apiKey))
+          || ciphertext.length > MAX_FILE_BYTES - 256 || (value.apiKey?.length >= 8 && ciphertext.includes(value.apiKey))
           || (value.apiUrl && ciphertext.includes(value.apiUrl))) reject('SECRET_CRYPTO');
         await safeDirectory(this.#dir, true);
         // Reject an existing symlink before replacing the file.
@@ -469,7 +473,7 @@ export class StorySecrets {
         const configured = String(this.#urlFrom?.() ?? '').trim();
         const apiUrl = configured || value.apiUrl;
         if (!apiUrl) reject('NO_URL');
-        try { assertUrl(apiUrl); } catch { reject('INVALID_URL'); }
+        assertUrl(apiUrl);
         const url = endpoint(apiUrl);
         let response;
         try {

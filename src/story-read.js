@@ -61,8 +61,11 @@ export async function readStoryQuery(ctx) {
     }
     return { ok: true, queryAt, places: library.places.map((place) => project(place)) };
   }
-  const catalog = ctx.catalog();
   if (name === 'fun_story_candidates' || name === 'fun_story_detail' || name === 'fun_story_schedule') {
+    // Keep synchronous providers in the same snapshot turn; async providers may
+    // finish after a write, so the caller must guard cache publication by epoch.
+    const snapshot = ctx.catalog();
+    const catalog = Array.isArray(snapshot) ? snapshot : await snapshot;
     const cards = catalog.map((row) => publicCard(ctx, row));
     if (name === 'fun_story_detail') {
       const card = cards.find((item) => item.id === args.id);
@@ -111,7 +114,7 @@ export async function readStoryQuery(ctx) {
     const view = describeMemory(memory);
     const areas = [...new Set((memory.visited ?? []).map((item) => item.area).filter(Boolean))];
     const choices = (memory.choices ?? []).map((item) => item.option).filter(Boolean);
-    const summary = [`${memory.storyRun.endingNodeId ? '完整' : '中途结束'}：${memory.storyRun.title}`, memory.placeName,
+    const summary = memory.storyRun.free ? view.summary : [`${memory.storyRun.endingNodeId ? '完整' : '中途结束'}：${memory.storyRun.title}`, memory.placeName,
       areas.length ? `实际走过：${areas.join('、')}` : '', choices.length ? `实际选择：${choices.join('、')}` : '',
       memory.events?.length ? `实际事件：${memory.events.join('；')}` : ''].filter(Boolean).join('。');
     return { ok: true, queryAt, source: 'fun_story_recap', memory: { ...view, runId: memory.storyRun.runId ?? null,

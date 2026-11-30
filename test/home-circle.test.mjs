@@ -8,6 +8,8 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -107,6 +109,70 @@ test('导出/导入：只含引用不含字节；只允许空房间；缺图失�
   await assert.rejects(broken.importRoom(exported), (error) => error.code === 'INVALID_ROOM');
   await assert.rejects(readFile(join(brokenDir, 'fun', 'home', 'room.json')), { code: 'ENOENT' });
   void sourceDir;
+});
+
+test('覆盖导入需确认，替换同 ID 快照、移除旧快照并使旧 revision 失效', async (t) => {
+  const { room } = await home(t);
+  await room.setActivity('reading', { revision: 0 });
+  const backup = await room.exportRoom();
+  const payload = { room: backup.room.room, art: backup.room.art, placements: {}, keepsakes: [] };
+  const first = await room.saveSnapshot(payload);
+  const second = await room.saveSnapshot(payload);
+  backup.room.room.note = '从备份恢复';
+  backup.snapshots = [{ id: first.id, data: { ...(await room.listSnapshots()).items.find(({ id }) => id === first.id).data,
+    room: { ...payload.room, note: '替换快照' } } }];
+  await assert.rejects(room.importRoom(backup), { code: 'INVALID_ROOM' });
+  const imported = await room.importRoom(backup, { replace: true });
+  assert.equal(imported.room.note, '从备份恢复');
+  assert.equal(imported.revision, 2);
+  await assert.rejects(room.setNote('旧窗口', 1), { code: 'STALE_ROOM' });
+  const snapshots = (await room.listSnapshots()).items;
+  assert.deepEqual(snapshots.map(({ id }) => id), [first.id]);
+  assert.equal(snapshots[0].note, '替换快照');
+  await assert.rejects(readFile(join(room.snapshotsDir(), `${second.id}.json`)), { code: 'ENOENT' });
+});
+
+test('快照全部图片槽与 ID 拒绝路径穿越，覆盖失败保留原档', async (t) => {
+  const { room } = await home(t);
+  await room.setActivity('reading', { revision: 0 });
+  const backup = await room.exportRoom();
+  await room.saveSnapshot({ room: backup.room.room, art: backup.room.art, placements: {}, keepsakes: [] });
+  const original = await room.exportRoom();
+  for (const slot of ['background', 'foreground', 'painting', 'character', 'unknown-character', 'id']) {
+    const invalid = structuredClone(original);
+    if (slot === 'id') invalid.snapshots[0].id = '../outside';
+    else if (slot === 'character') invalid.snapshots[0].data.art.characters.idle = '../../outside.png';
+    else if (slot === 'unknown-character') invalid.snapshots[0].data.art.characters.outside = 'a'.repeat(64) + '.png';
+    else invalid.snapshots[0].data.art[slot] = '../../outside.png';
+    await assert.rejects(room.importRoom(invalid, { replace: true }), { code: 'INVALID_ROOM' });
+    assert.deepEqual(await room.exportRoom(), original);
+  }
+});
+
+test('覆盖提交失败回滚已替换和已删除的快照，不删除原房间', async (t) => {
+  const { room } = await home(t);
+  await room.setActivity('reading', { revision: 0 });
+  const backup = await room.exportRoom();
+  const payload = { room: backup.room.room, art: backup.room.art, placements: {}, keepsakes: [] };
+  const first = await room.saveSnapshot(payload);
+  const second = await room.saveSnapshot(payload);
+  const firstFile = join(room.snapshotsDir(), `${first.id}.json`);
+  const secondFile = join(room.snapshotsDir(), `${second.id}.json`);
+  const beforeFirst = await readFile(firstFile, 'utf8');
+  const beforeSecond = await readFile(secondFile, 'utf8');
+  backup.snapshots = [{ id: first.id, data: { ...JSON.parse(beforeFirst), phase: 'night' } }];
+  const beforeRoom = await readFile(room.roomFile(), 'utf8');
+  const rename = fs.rename;
+  const replacement = t.mock.method(fs, 'rename', async (source, target) => {
+    if (target === room.roomFile()) throw Object.assign(new Error('模拟提交失败'), { code: 'EACCES' });
+    return rename(source, target);
+  });
+  syncBuiltinESMExports();
+  try { await assert.rejects(room.importRoom(backup, { replace: true }), { code: 'EACCES' }); }
+  finally { replacement.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(await readFile(firstFile, 'utf8'), beforeFirst);
+  assert.equal(await readFile(secondFile, 'utf8'), beforeSecond);
+  assert.equal(await readFile(room.roomFile(), 'utf8'), beforeRoom);
 });
 
 test('自己出门：只剩许可，不再自带时段或叫醒；时间跟着「她自己的时间」', async (t) => {

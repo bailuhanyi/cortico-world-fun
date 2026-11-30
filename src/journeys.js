@@ -39,7 +39,7 @@ export function timelineFor(trip, timezone = 'Asia/Shanghai') {
 
 export function normalizeRoute(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const stops = (Array.isArray(raw.stops) ? raw.stops : []).map((x) => ({ placeId: clean(x?.placeId, 40), placeName: clean(x?.placeName, 40) })).filter((x) => x.placeId && x.placeName).slice(0, 2);
+  const stops = (Array.isArray(raw.stops) ? raw.stops : []).map((x) => ({ placeId: clean(x?.placeId, 80), placeName: clean(x?.placeName, 40) })).filter((x) => x.placeId && x.placeName).slice(0, 2);
   if (stops.length !== 2 || stops[0].placeId === stops[1].placeId || !clean(raw.id, 100)) return null;
   const states = ['planned', 'active', 'between', 'completed', 'cancelled'];
   return { id: clean(raw.id, 100), stops, company: clean(raw.company, 40), startedAt: stamp(raw.startedAt), nextIndex: Math.max(0, Math.min(2, Math.floor(Number(raw.nextIndex) || 0))), status: states.includes(raw.status) ? raw.status : 'planned', tripIds: [...new Set((Array.isArray(raw.tripIds) ? raw.tripIds : []).map((x) => clean(x, 100)).filter(Boolean))].slice(0, 2) };

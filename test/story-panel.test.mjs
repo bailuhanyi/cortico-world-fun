@@ -10,12 +10,12 @@ import { requestStoryDecision, StoryAutonomy } from '../src/story-panel.js';
 import { cleanup } from './tmp.mjs';
 
 const base = 'fun-world-story-';
-async function rig(t, cognition) {
+async function rig(t, cognition, cfg = {}) {
   const dir = await mkdtemp(join(process.cwd(), base));
   cleanup(t, dir);
   const clock = { now: Date.parse('2026-11-20T13:00:00+08:00') };
   const create = async () => {
-    const world = new FunWorld({ dataDir: dir, now: () => clock.now, random: () => 0 });
+    const world = new FunWorld({ dataDir: dir, now: () => clock.now, random: () => 0, cfg });
     const panel = (id, method, payload = {}) => world.webUi().invoke(id, method, [payload]);
     await world.start({ cognition });
     const rpc = (method, payload) => panel('story', method, payload);
@@ -42,6 +42,171 @@ async function arrive(rpc) {
   assert.deepEqual(state.trip.pending.options.map(({ id }) => id), ['follow', 'keep']);
   return state;
 }
+
+test('auto batch signs and consumes every decision and stops before close confirmation', async (t) => {
+  let calls = 0;
+  const b = await rig(t, { request: async () => { calls++; return { text: JSON.stringify({ optionId: 'follow', reason: '想沿溪找一找。' }) }; } });
+  const installed = expectOk(await b.rpc.installStory());
+  const started = expectOk(await b.rpc('start', startPayload(installed)));
+  const mode = expectOk(await b.rpc('mode', { ...step(started), enabled: true }));
+  const result = expectOk(await b.rpc('auto', { ...withToken(mode), batch: 10 }));
+  assert.equal(result.batch.completed, 3);
+  assert.equal(result.batch.remaining, 7);
+  assert.equal(result.batch.stop, 'confirm');
+  assert.deepEqual(result.batch.summaries.map(({ action }) => action), ['move', 'choose', 'move']);
+  assert.equal(result.trip.step, 'close');
+  assert.deepEqual([result.trip.budget.steps, result.trip.budget.calls], [3, 1]);
+  assert.equal(calls, 1);
+  assert.equal(typeof result.batch.summaries[1].choiceId, 'string');
+  assert.equal(result.batch.summaries[1].optionId, 'follow');
+  const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  assert.ok(saved.session, 'batch never closes the story');
+  assert.equal(saved.trips.length, 0);
+  assert.equal(saved.storyReceipts.filter(({ actor }) => actor === 'fish').length, 3);
+  for (const summary of result.batch.summaries) {
+    assert.ok(summary.stamp && summary.receipt.stepId && summary.receipt.actor === 'fish');
+  }
+  const replay = await b.rpc('auto', { ...withToken(mode), batch: 10 });
+  assert.equal(replay.batch.completed, 0);
+  assert.equal(replay.batch.stop, 'changed');
+  assert.equal(calls, 1);
+});
+
+test('auto batch stops at the configured step budget and rejects invalid sizes and forged leases', async (t) => {
+  let calls = 0;
+  const b = await rig(t, { request: async () => { calls++; return { text: '{}' }; } }, { funAutoSteps: 1 });
+  const installed = expectOk(await b.rpc.installStory());
+  const started = expectOk(await b.rpc('start', startPayload(installed)));
+  const tool = b.world.tools().find(({ name }) => name === 'fun_story_act').handler;
+  for (const batch of [0, 11, 2.5, '2', null]) {
+    const invalid = await tool({ ...step(started), intent: 'auto', batch });
+    assert.equal(invalid.failed, true);
+  }
+  const noLease = JSON.parse((await tool({ ...step(started), intent: 'auto', batch: 3, token: 'forged' })).text);
+  assert.equal(noLease.batch.completed, 0);
+  assert.equal(noLease.batch.stop, 'authorization');
+  const mode = expectOk(await b.rpc('mode', { ...step(started), enabled: true }));
+  const denied = await tool({ ...withToken(mode), intent: 'auto', batch: 2, say: '伪造台词' });
+  assert.equal(denied.failed, true);
+  const result = JSON.parse((await tool({ ...withToken(mode), intent: 'auto', batch: 10 })).text);
+  assert.equal(result.ok, true);
+  assert.equal(result.batch.completed, 1);
+  assert.equal(result.batch.remaining, 9);
+  assert.equal(result.batch.stop, 'steps');
+  assert.deepEqual([result.budget.steps, result.budget.calls], [1, 0]);
+  assert.equal(calls, 0);
+  const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  assert.equal(saved.session.storyRun.budget.steps, 1);
+  assert.equal(saved.session.storyRun.budget.segment, 0);
+});
+
+test('auto batch exhausts decision calls only after committing its last signed ticket', async (t) => {
+  let calls = 0;
+  const b = await rig(t, { request: async () => { calls++; return { text: JSON.stringify({ optionId: 'follow', reason: '继续寻找。' }) }; } }, { funAutoCalls: 1 });
+  await b.rpc.installStory();
+  const story = structuredClone(TEST_STORY);
+  const second = story.nodes.find(({ id }) => id === 'reeds-ending');
+  second.prompt = '接着去长椅边吗？';
+  second.choices = [{ id: 'rest', label: '去长椅边', result: '走向长椅。', next: 'bench-ending' },
+    { id: 'look', label: '再看一眼', result: '多看一眼后去长椅。', next: 'bench-ending' }];
+  expectOk(await b.rpc('import', { json: JSON.stringify(story), replace: true }));
+  const status = expectOk(await b.rpc('status'));
+  const started = expectOk(await b.rpc('start', startPayload(status)));
+  const mode = expectOk(await b.rpc('mode', { ...step(started), enabled: true }));
+  const result = expectOk(await b.rpc('auto', { ...withToken(mode), batch: 10 }));
+  assert.equal(result.batch.stop, 'calls');
+  assert.equal(result.batch.completed, 3);
+  assert.equal(result.trip.step, 'choose');
+  assert.equal(result.trip.budget.calls, 1);
+  assert.equal(result.trip.budget.steps, 3);
+  assert.equal(result.trip.choices[0].option, 'follow');
+  assert.equal(calls, 1);
+});
+
+test('auto batch preserves a pending text proposal until the user confirms it', async (t) => {
+  const b = await rig(t, { request: async () => ({ text: JSON.stringify({ optionId: 'follow', reason: '可能是这个意思。' }) }) });
+  const current = await arrive(b.rpc);
+  const tool = b.world.tools().find(({ name }) => name === 'fun_story_act').handler;
+  const proposal = JSON.parse((await tool({ ...step(current), intent: 'say', say: '先做点什么吧' })).text);
+  assert.equal(proposal.needConfirm, true);
+  const mode = expectOk(await b.rpc('mode', { ...step(current), enabled: true }));
+  const result = expectOk(await b.rpc('auto', { ...withToken(mode), batch: 3 }));
+  assert.equal(result.batch.completed, 0);
+  assert.equal(result.batch.stop, 'confirm');
+  assert.equal(result.trip.stamp, current.trip.stamp);
+  assert.equal(result.trip.choices.length, 0);
+});
+
+test('auto batch pauses after a failed decision while preserving durable charges and completed steps', async (t) => {
+  let calls = 0;
+  const b = await rig(t, { request: async () => { calls++; throw new Error('offline provider'); } });
+  const installed = expectOk(await b.rpc.installStory());
+  const started = expectOk(await b.rpc('start', startPayload(installed)));
+  const mode = expectOk(await b.rpc('mode', { ...step(started), enabled: true }));
+  const result = await b.rpc('auto', { ...withToken(mode), batch: 5 });
+  assert.equal(result.ok, false);
+  assert.equal(result.batch.completed, 1);
+  assert.equal(result.batch.remaining, 4);
+  assert.equal(result.batch.stop, 'failed');
+  assert.equal(result.trip.budget.steps, 1);
+  assert.equal(result.trip.budget.calls, 1);
+  assert.equal(result.autonomy.enabled, false);
+  const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  assert.equal(saved.session.storyRun.budget.calls, 1);
+  assert.equal(saved.session.storyRun.budget.steps, 1);
+  assert.equal(calls, 1);
+});
+
+test('auto batch times out without committing a decision returned past its deadline', async (t) => {
+  const realNow = Date.now;
+  let wall = realNow();
+  const b = await rig(t, { request: async () => {
+    wall += 90_001;
+    return { text: JSON.stringify({ optionId: 'follow', reason: '继续寻找。' }) };
+  } });
+  const current = await arrive(b.rpc);
+  const mode = expectOk(await b.rpc('mode', { ...step(current), enabled: true }));
+  Date.now = () => wall;
+  let result;
+  try { result = await b.rpc('auto', { ...withToken(mode), batch: 3 }); }
+  finally { Date.now = realNow; }
+  assert.equal(result.ok, false);
+  assert.equal(result.batch.completed, 0);
+  assert.equal(result.batch.remaining, 3);
+  assert.equal(result.batch.stop, 'timeout');
+  assert.equal(result.trip.budget.calls, 1);
+  assert.equal(result.trip.stamp, current.trip.stamp);
+  assert.equal(result.trip.choices.length, 0);
+});
+
+test('auto batch never dispatches cognition when the durable reservation cannot be saved', async (t) => {
+  let calls = 0;
+  const b = await rig(t, { request: async () => { calls++; return { text: '{}' }; } });
+  const current = await arrive(b.rpc);
+  const mode = expectOk(await b.rpc('mode', { ...step(current), enabled: true }));
+  const blocker = `${b.world.stateFile()}.tmp`;
+  const before = await readFile(b.world.stateFile(), 'utf8');
+  await mkdir(blocker);
+  try {
+    const result = await b.rpc('auto', { ...withToken(mode), batch: 3 });
+    assert.equal(result.ok, false);
+    assert.equal(result.batch.completed, 0);
+    assert.equal(result.batch.stop, 'failed');
+    assert.equal(calls, 0);
+    assert.equal(await readFile(b.world.stateFile(), 'utf8'), before);
+  } finally { await rmdir(blocker); }
+});
+
+test('free line ticket checks the current step limit again at submission', () => {
+  const autonomy = new StoryAutonomy();
+  const cognition = { request() {} };
+  const trip = { id: 'batch-line-limit', stamp: 'stamp', state: 'active', step: 'say', budget: { steps: 0 } };
+  const grant = expectOk(autonomy.enable(trip, cognition, 1000));
+  const reserved = expectOk(autonomy.reserveLine(trip, grant.token, 1000));
+  const line = expectOk(autonomy.finishLine(trip, grant.token, 1000, { ok: true, say: '我走到桥边看一看。' }, reserved.attemptId));
+  trip.budget = { ...reserved.budget, steps: 1 };
+  assert.equal(autonomy.takeLine(trip, grant.token, line.ticket, 1000, { steps: 1 }).ok, false);
+});
 
 test('autonomy stops at twenty steps while reporting the exact remaining budget', () => {
   const autonomy = new StoryAutonomy();

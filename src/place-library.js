@@ -561,22 +561,44 @@ export class PlaceLibrary {
 
   async restoreImport(recoveryId) {
     if (!safeId(recoveryId)) reject('INVALID_INPUT', 'Choose a valid recovery point.');
-    return this.#run(async (state) => {
+    return this.#run(async (state, venues) => {
       if (state.recovery?.id !== recoveryId || state.recovery.revision !== state.revision) {
         reject('RECOVERY_CONFLICT', 'Recovery is unavailable or the place library has since changed.');
       }
       const data = state.recovery.data;
       const undo = Array.isArray(state.recovery.venues) ? state.recovery.venues : [];
       const revision = nextCount(state.revision);
-      await this.#save({ ...state, revision, data, recovery: null });
-      // 导入时新建/改写的场所在 venues.json 里，恢复点要一起退回去。
-      for (const { id, before } of undo) {
-        if (before) {
-          const saved = await this.#saveVenue?.({ ...before, id });
-          if (saved && !saved.ok) reject('INVALID_INPUT', saved.error ?? 'The recovered venue could not be saved.');
+      const currentById = new Map(venues.map((venue) => [venue.id, structuredClone(venue)]));
+      const attempted = [];
+      const setVenue = async (id, value) => {
+        if (value) {
+          if (typeof this.#saveVenue !== 'function') reject('UNSUPPORTED', 'This library cannot restore venues.');
+          const saved = await this.#saveVenue({ ...value, id });
+          if (!saved?.ok) reject('INVALID_INPUT', saved?.error ?? 'The recovered venue could not be saved.');
         } else {
-          await this.#removeVenue?.(id);
+          if (typeof this.#removeVenue !== 'function') reject('UNSUPPORTED', 'This library cannot remove imported venues.');
+          const removed = await this.#removeVenue(id);
+          if (!removed?.ok) reject('INVALID_INPUT', removed?.error ?? 'The imported venue could not be removed.');
         }
+      };
+      try {
+        // 先改 venues；恢复点在全部成功之前始终保留，可失败后重试。
+        for (const { id, before } of undo) {
+          const previous = currentById.get(id) ?? null;
+          if (!before && !previous) continue;
+          attempted.push({ id, previous });
+          await setVenue(id, before ?? null);
+        }
+        // library.json 是最终可见点；失败时也把已写 venues 补偿回操作前快照。
+        await this.#save({ ...state, revision, data, recovery: null });
+      } catch (error) {
+        const rollbackErrors = [];
+        for (const { id, previous } of attempted.reverse()) {
+          try { await setVenue(id, previous); }
+          catch (rollbackError) { rollbackErrors.push(rollbackError); }
+        }
+        if (rollbackErrors.length && error && typeof error === 'object') error.rollbackErrors = rollbackErrors;
+        throw error;
       }
       this.#setPreview(null);
       const places = project(data, this.#venues());

@@ -1,6 +1,6 @@
-﻿{
+{
   "name": "cortico-world-fun",
-  "version": "0.8.15",
+  "version": "0.8.16",
   "type": "module",
   "description": "给 Coo 的出门、房间、故事与回忆：二十多处可逛场所、四篇选项式与五篇自由故事、2D 房间与纪念品，数据只存本机。",
   "license": "MIT",
@@ -39,8 +39,8 @@
     "PUBLISHING.md"
   ],
   "scripts": {
-    "build:webui": "esbuild webui/webui.js --bundle --format=esm --platform=browser --target=es2022 --charset=utf8 --outfile=dist/webui.js",
-    "pretest": "npm run build:webui",
+    "build:webui": "node tools/make-home-art.mjs --check && esbuild webui/webui.js --bundle --format=esm --platform=browser --target=es2022 --charset=utf8 --outfile=dist/webui.js",
+    "pretest": "npm run build:webui && node test/story-import-cache-race.test.mjs && node test/frontend-home-usability.test.mjs && node webui/webui.test.mjs",
     "prepack": "npm run build:webui",
     "test": "node test/story-secrets.test.mjs && node test/story-images.test.mjs && node test/story-migration.test.mjs && node test/story-venue-migration.test.mjs && node test/story-config.test.mjs && node test/story-stages.test.mjs && node test/story-dm.test.mjs && node test/story-packs.test.mjs && node test/story-panel.test.mjs && node test/story-world.test.mjs && node test/story-free.test.mjs && node test/story-actions.test.mjs && node test/story-prose.test.mjs && node test/story-text.test.mjs && node test/story-read-cache.test.mjs && node test/memory-trash.test.mjs && node test/journal-world.test.mjs && node test/journeys.test.mjs && node test/exploration.test.mjs && node test/venues.test.mjs && node test/state.test.mjs && node test/events.test.mjs && node test/memories.test.mjs && node test/phases.test.mjs && node test/keepsakes.test.mjs && node test/user-venues.test.mjs && node test/wishes.test.mjs && node test/world.test.mjs && node test/panels.test.mjs && node webui/story/webui.test.mjs && node test/place-library.test.mjs && node webui/places/webui.test.mjs && node test/home-room.test.mjs && node test/home-entry.test.mjs && node test/home-tools.test.mjs && node test/home-circle.test.mjs && node webui/home/webui.test.mjs && node test/tools-contract.test.mjs && node test/config-0.8.test.mjs && node test/compat-0.8.test.mjs",
     "verify": "node tools/check-webui.mjs && node tools/fix-ps1-bom.mjs install.ps1 && node tools/check-prompt.mjs && node tools/check-isolation.mjs && node tools/smoke.mjs && node tools/make-describe.mjs --check",
@@ -63,11 +63,11 @@
     "locales": {
       "zh": {
         "displayName": "从0开始的肥鱼大冒险",
-        "description": "给 Coo 一间能住、能出门、还能一起演故事的小世界，四条线各管一摊：\n\n- 家：一间 2D 房间，看她此刻在做什么，点一下换姿势；能换背景、把自己的图挂上画架、把纪念品摆出来，也能导出/导入整间屋子。\n- 自己去逛：二十多处真能去的地方——游乐场、海洋馆、庙会、漫展、电影院、动物园、公园、电玩城、KTV、博物馆、猫咖、爬山、咖啡店、奶茶店、餐厅、图书馆、夜市、澡堂、旧货市场、江边。进门、一处一处逛、遇上小事件和选项、买纪念品、拍照，回家时把这一趟收成一句话；地点也能自己加、自己配封面。\n- 故事手账：四篇选项式故事、五篇自由故事（含《山雾彼端的灯火》），也能自己编写或从文件导入故事包；组队时两席同票才前进；还可以让鱼自己玩——走宿主接口，或接自己的文本主持。\n- 回忆手账：走过的行程、买到的纪念品、拍过的照片和故事回忆按地方收好，随时回看。\n\n可选的联动都不构成依赖：能接「鱼的每一天」的日程与口味、「生图工作室」的场景与衣柜、小地图的地点；不装也能完整用。数据只存在本机 fun/ 目录，不读别的插件、不上传。"
+        "description": "给 Coo 一间能住、能出门、还能一起演故事的小世界，四条线各管一摊：\n\n- 家：一间 2D 房间，看她此刻在做什么，点一下换姿势；能换背景、把自己的图挂上画架，也能导出/导入房间布局（含图片引用，不含图片字节；换机器需重新导入图片）。当前家面板的纪念品摆件已关闭，也没有心愿入口；纪念品记录仍可在「回忆手账 → 珍藏柜」查看。\n- 自己去逛：二十多处真能去的地方——游乐场、海洋馆、庙会、漫展、电影院、动物园、公园、电玩城、KTV、博物馆、猫咖、爬山、咖啡店、奶茶店、餐厅、图书馆、夜市、澡堂、旧货市场、江边。进门、一处一处逛、遇上小事件和选项、买纪念品、拍照，回家时把这一趟收成一句话；地点也能自己加、自己配封面。\n- 故事手账：四篇选项式故事、五篇自由故事（含《山雾彼端的灯火》），也能自己编写或从文件导入故事包；组队时两席同票才前进；还可以让鱼自己玩——走宿主接口，或接自己的文本主持。\n- 回忆手账：走过的行程、买到的纪念品、拍过的照片和故事回忆按地方收好，随时回看。\n\n可选的联动都不构成依赖：能接「鱼的每一天」的日程与口味、「生图工作室」的场景与衣柜、小地图的地点；不装也能完整用。数据只存在本机 fun/ 目录，不读别的插件、不上传。"
       },
       "en": {
         "displayName": "Adventures of Fat Fish from Scratch",
-        "description": "A small world for Coo to live in, go out into and play stories in — four panels, each with its own job.\n\nHome is a 2D room showing what she is doing right now (tap to change pose), with swappable backgrounds, an easel for your own art, a shelf for keepsakes, and export/import of the whole room. Outings holds twenty-odd real places — amusement park, aquarium, temple fair, comic con, cinema, zoo, park, arcade, karaoke, museum, cat cafe, hiking, cafes, restaurants, library, night market, bathhouse, flea market, riverside: enter, wander spot by spot, meet small events and choices, buy souvenirs, take photos, and sum the trip up in one line on the way home. Story keeps four choice stories and five free-form ones (including The Lantern Beyond the Mist), lets you write or import your own packs, resolves group decisions only when both seats agree, and can let her play by herself through the host or your own text DM. Memories files trips, souvenirs, photos and story recollections by place.\n\nOptional links to Fish Every Day, the image studio and the map never become dependencies; all data stays in the local fun/ folder."
+        "description": "A small world for Coo to live in, go out into and play stories in — four panels, each with its own job.\n\nHome is a 2D room showing what she is doing right now (tap to change pose), with swappable backgrounds, an easel for your own art, and export/import of the room layout (including image references, without image bytes; images must be imported again on another machine). Keepsake decorations are currently disabled in Home, which also has no wish entry; souvenir records remain available in the collection view in Memories. Outings holds twenty-odd real places — amusement park, aquarium, temple fair, comic con, cinema, zoo, park, arcade, karaoke, museum, cat cafe, hiking, cafes, restaurants, library, night market, bathhouse, flea market, riverside: enter, wander spot by spot, meet small events and choices, buy souvenirs, take photos, and sum the trip up in one line on the way home. Story keeps four choice stories and five free-form ones (including The Lantern Beyond the Mist), lets you write or import your own packs, resolves group decisions only when both seats agree, and can let her play by herself through the host or your own text DM. Memories files trips, souvenirs, photos and story recollections by place.\n\nOptional links to Fish Every Day, the image studio and the map never become dependencies; all data stays in the local fun/ folder."
       }
     }
   },

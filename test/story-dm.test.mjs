@@ -3,12 +3,19 @@ import assert from 'node:assert/strict';
 import {
   DM_CALL_LIMIT,
   DM_ATTEMPT_LIMIT,
+  DM_TIMEOUT_MS,
   StoryDM,
   addDmUsage,
   dmBudget,
   dmUsage,
   validateDmProposal,
 } from '../src/story-dm.js';
+import { FREE_TIMEOUT_MS } from '../src/story-free.js';
+
+test('默认文本主持超时与自由模式对齐为 120 秒', () => {
+  assert.equal(DM_TIMEOUT_MS, 120_000);
+  assert.equal(DM_TIMEOUT_MS, FREE_TIMEOUT_MS);
+});
 
 function trip(overrides = {}) {
   return {
