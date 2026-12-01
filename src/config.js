@@ -30,6 +30,7 @@ export const DEFAULTS = Object.freeze({
   /** 一次出游挂多久自动回家（分钟）。到点不催，只是不再算「正在逛」。 */
   funSessionTTLMin: 90,
   funTerseReceipts: false,
+  funPanelNotifyOnGo: true,
   /** 回家回执要不要提醒她 feast_life_play 记一笔、跟主人说一句。 */
   funAskReport: true,
   /**
@@ -57,6 +58,7 @@ export const DEFAULTS = Object.freeze({
    * 只对委派型来源生效（直连 ComfyUI 要花算力，仍然只由面板按钮触发）。
    */
   funStoryAutoImages: true,
+  funStoryAutoImageCadence: 'segment',
   /** 可选文本主持；默认沿用宿主，面板可配置本机加密的独立接口。 */
   funStoryDM: false,
   /**
@@ -124,6 +126,10 @@ const ZH = {
     funSessionTTLMin: '一趟逛多久',
     funSessionTTLMinDesc: '一次出游最多挂多少分钟，过了这段时间就不再算「正在逛」。不会催她回家，也不会替她记一笔；下一次游逛时会提醒她这趟已经挂了很久。',
     funTerseReceipts: '精简出游回执',
+    funPanelNotifyOnGo: '面板出游唤醒主会话',
+    funPanelNotifyOnGoDesc: '默认开启。「自己去逛」面板进门或续逛后唤醒主会话；关闭后仍正常保存行程。单次 outingGo 可用布尔值 notify 覆盖。',
+    funStoryAutoImageCadence: '故事自动配图节奏',
+    funStoryAutoImageCadenceDesc: '默认 segment：只在首幕、选项式故事换地点或节点、自由模式段落结束或暂停、以及结局时准备配图；step：每步都准备。手动「给你画一张」不受节奏限制。',
     funTerseReceiptsDesc: '默认关闭。开启后缩短进门、游逛和回家的描写，保留可逛项目、纪念品、拍照点、吃喝品类和实际收获；配图详情可在面板查看。',
     funAskReport: '回家说一声',
     funAskReportDesc: '开启时，回家回执会提醒她把「今天逛了什么」用 feast_life_play 记进自己的日程，再跟主人说一句。关掉就只给这段文字，不提记账。',
@@ -190,6 +196,10 @@ const EN = {
     funSessionTTLMin: 'A trip lasts',
     funSessionTTLMinDesc: 'How many minutes an outing stays open. Past this it no longer counts as in progress — she is never nagged to wrap up and nothing is logged for her; the next fun_wander just mentions the trip should close.',
     funTerseReceipts: 'Compact outing receipts',
+    funPanelNotifyOnGo: 'Wake the main conversation after panel outings',
+    funPanelNotifyOnGoDesc: 'On by default. Wake the main conversation after entering or continuing from the Outing panel. Turning this off still saves progress. A boolean outingGo notify overrides this for one request.',
+    funStoryAutoImageCadence: 'Automatic story image cadence',
+    funStoryAutoImageCadenceDesc: 'Default segment: prepare images at the opening, choice-story place or node changes, free-mode segment ends or pauses, and endings. Use step for every step. The manual drawing button is always independent of this cadence.',
     funTerseReceiptsDesc: 'Off by default. Shorten arrival, wandering and home receipts while keeping areas, souvenirs, photo spots, food categories and actual results. Image details remain in the panel.',
     funAskReport: 'Say something at the end',
     funAskReportDesc: 'When on, the closing receipt reminds her to log the trip with feast_life_play and tell the owner one sentence.',
@@ -312,6 +322,9 @@ export function configGroup(language = 'zh') {
         [`${K}.funTerseReceipts`]: {
           type: 'boolean', title: advanced('funTerseReceipts'), description: t.funTerseReceiptsDesc,
         },
+        [`${K}.funPanelNotifyOnGo`]: {
+          type: 'boolean', title: advanced('funPanelNotifyOnGo'), description: t.funPanelNotifyOnGoDesc,
+        },
         [`${K}.funTasteFromFeast`]: {
           type: 'boolean', title: advanced('funTasteFromFeast'), description: t.funTasteFromFeastDesc,
         },
@@ -327,6 +340,9 @@ export function configGroup(language = 'zh') {
         },
         [`${K}.funStoryAutoImages`]: {
           type: 'boolean', title: advanced('funStoryAutoImages'), description: t.funStoryAutoImagesDesc,
+        },
+        [`${K}.funStoryAutoImageCadence`]: {
+          type: 'string', enum: ['segment', 'step'], title: advanced('funStoryAutoImageCadence'), description: t.funStoryAutoImageCadenceDesc,
         },
         [`${K}.funStoryImageSource`]: {
           type: 'string', title: advanced('funStoryImageSource'), description: t.funStoryImageSourceDesc,

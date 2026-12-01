@@ -57,10 +57,30 @@ export function registerOutingTests({ test, mountPanels, waitFor }) {
     await waitFor(() => fixture.invocations.some(({ method, result }) => method === 'outingGo' && result));
     await waitFor(() => control('go').disabled === false);
     const call = fixture.invocations.find(({ method }) => method === 'outingGo');
-    assert.deepEqual(call.args[0], { place: 'park', steps: 2 });
+    assert.deepEqual(call.args[0], { place: 'park', steps: 2, notify: true });
     assert.equal(control('go').textContent, '再逛 2 处');
     assert.equal(control('place').disabled, true);
     assert.match(root.querySelector('.fun-outing-result').textContent, /批量逛.*剩/s);
+  });
+
+  test('出游通知勾选遵循全局默认值，单次操作可覆盖', async () => {
+    for (const override of [false, true]) {
+      const fixture = await mountPanels({ cfg: { funPanelNotifyOnGo: false } });
+      const root = await fixture.mount('places');
+      const find = (name, value) => root.findAll((element) => element.getAttribute(name) === value)[0];
+      const checkbox = await waitFor(() => find('aria-label', '通知她聊一聊'));
+      assert.equal(Boolean(checkbox.checked), false);
+      if (override) {
+        checkbox.checked = true;
+        checkbox.fire('change', { currentTarget: checkbox });
+      }
+      const go = find('data-focus-key', 'outing-go');
+      assert.equal(go.disabled, false);
+      go.fire();
+      const call = await waitFor(() => fixture.invocations.find(({ method, result }) => method === 'outingGo' && result));
+      assert.equal(call.args[0].notify, override);
+      assert.equal(call.result.ok, true);
+    }
   });
 
   test('地点详情可直接出发，并且进行中的地点按钮使用续逛文案', async () => {
@@ -75,7 +95,7 @@ export function registerOutingTests({ test, mountPanels, waitFor }) {
     assert.equal(startButton.disabled, false);
     startButton.fire();
     await waitFor(() => fixture.invocations.some(({ method, result }) => method === 'outingGo' && result), '地点详情出发');
-    assert.deepEqual(fixture.invocations.find(({ method }) => method === 'outingGo').args[0], { place: 'park', steps: 1 });
+    assert.deepEqual(fixture.invocations.find(({ method }) => method === 'outingGo').args[0], { place: 'park', steps: 1, notify: true });
 
     const activeFixture = await mountPanels();
     const start = await activeFixture.tool('fun_go')({ place: '公园' });
@@ -90,7 +110,7 @@ export function registerOutingTests({ test, mountPanels, waitFor }) {
     continueButton.fire();
     await waitFor(() => activeFixture.invocations.some(({ method, result }) => method === 'outingGo' && result), '地点详情续逛');
     assert.deepEqual(activeFixture.invocations.find(({ method }) => method === 'outingGo').args[0], {
-      place: 'park', steps: 1, tripId: (await activeFixture.decl.invoke('outing', 'outingPlan', [])).session.id,
+      place: 'park', steps: 1, notify: true, tripId: (await activeFixture.decl.invoke('outing', 'outingPlan', [])).session.id,
     });
   });
 

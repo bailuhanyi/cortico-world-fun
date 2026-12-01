@@ -107,6 +107,58 @@ test('outingGo 保存后唤醒主会话，进门和续逛事件携带进度且�
   }
 });
 
+test('outingGo 尊重全局与单次通知开关，同时保存行程', async () => {
+  for (const { cfg, notify, expected } of [
+    { cfg: {}, expected: 1 },
+    { cfg: { funPanelNotifyOnGo: false }, expected: 0 },
+    { cfg: {}, notify: false, expected: 0 },
+  ]) {
+    const events = [];
+    const b = await boot({ cfg, host: { pushEvent: (event) => events.push(event) } });
+    const plan = await b.world.webUi().invoke('outing', 'outingPlan', []);
+    assert.equal(plan.notifyOnGo, cfg.funPanelNotifyOnGo !== false);
+    const result = await b.world.webUi().invoke('outing', 'outingGo', [{ place: 'amusement', steps: 1, ...(notify === undefined ? {} : { notify }) }]);
+    assert.equal(result.ok, true, result.error);
+    assert.equal(events.length, expected);
+    assert.equal((await readFile(b.world.stateFile(), 'utf8')).includes('amusement'), true);
+  }
+});
+
+test('fun_go autoHome 完成后回家归档；未开启时保留原行为', async () => {
+  for (const args of [
+    { place: 'amusement', steps: 2, autoHome: true, homeNote: '玩得很开心' },
+    { place: 'amusement', steps: 1, autoHome: true },
+  ]) {
+    const b = await boot();
+    const result = await b.tool('fun_go')(args);
+    assert.equal(result.autoHomed, true, result.text);
+    assert.match(result.text, /回家|到家/);
+    assert.match(result.text, /feast_life_play/);
+    const state = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+    assert.equal(state.session, null);
+    assert.ok((await b.world.webUi().invoke('book', 'list', [])).trips.some(({ id }) => id.startsWith(result.tripId)));
+    if (args.homeNote) assert.match(result.text, /玩得很开心/);
+  }
+  for (const autoHome of [undefined, false]) {
+    const b = await boot();
+    const result = await b.tool('fun_go')({ place: 'amusement', steps: 1, ...(autoHome === undefined ? {} : { autoHome }) });
+    assert.equal(result.autoHomed, undefined);
+    assert.ok(JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session);
+  }
+  const b = await boot();
+  await b.tool('fun_go')({ place: 'amusement', steps: 1 });
+  const enteredSession = (await b.world.webUi().invoke('outing', 'outingPlan', [])).session;
+  const failed = await b.tool('fun_go')({ place: 'amusement', tripId: enteredSession.id, steps: 2, autoHome: true, area: '不存在的项目' });
+  assert.equal(failed.failed, true);
+  assert.match(failed.text, /未自动回家/);
+  assert.equal(JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session.id, enteredSession.id);
+  const continued = await b.tool('fun_go')({ place: 'amusement', steps: 2, autoHome: true });
+  assert.equal(continued.autoHomed, true, continued.text);
+  assert.equal(continued.tripId, enteredSession.id);
+  assert.equal(continued.batch.completed, 2);
+  assert.equal(JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session, null);
+});
+
 test('outingGo 缺少、拒绝或抛错的 pushEvent 不破坏已保存的出游状态', async () => {
   for (const pushEvent of [undefined, () => false, () => ({ ok: false }), () => { throw new Error('host failed'); }, async () => { throw new Error('host rejected'); }]) {
     const warnings = [];
@@ -287,7 +339,7 @@ test('配置段缺键会被补齐（宿主 /api/config 不合并 defaults）', a
   await world.start({ log: { info() {}, warn() {} } });
   assert.equal(persisted.length, 1);
   assert.deepEqual(Object.keys(persisted[0]).sort(),
-    ['funAskReport', 'funAutoCalls', 'funAutoOuting', 'funAutoSteps', 'funHomeAutoGo', 'funSessionTTLMin', 'funShareAfter', 'funStoryAuthorInChat', 'funStoryAutoImages', 'funStoryDM', 'funStoryDmModel', 'funStoryDmUrl', 'funStoryFree', 'funStoryFreeTurns', 'funStoryImageSource', 'funStoryImages', 'funStoryNodeLimit', 'funStoryTextOn', 'funTasteFromFeast', 'funTerseReceipts']);
+    ['funAskReport', 'funAutoCalls', 'funAutoOuting', 'funAutoSteps', 'funHomeAutoGo', 'funPanelNotifyOnGo', 'funSessionTTLMin', 'funShareAfter', 'funStoryAuthorInChat', 'funStoryAutoImageCadence', 'funStoryAutoImages', 'funStoryDM', 'funStoryDmModel', 'funStoryDmUrl', 'funStoryFree', 'funStoryFreeTurns', 'funStoryImageSource', 'funStoryImages', 'funStoryNodeLimit', 'funStoryTextOn', 'funTasteFromFeast', 'funTerseReceipts']);
   assert.equal(persisted[0].funAskReport, true);
   assert.equal(persisted[0].funShareAfter, true);
   assert.equal(persisted[0].funSessionTTLMin, 90);
@@ -316,6 +368,7 @@ test('缺键补齐：盘上已有的值一个都不覆盖', async () => {
       funStoryTextOn: true, funStoryFree: false, funStoryFreeTurns: 40, funAutoSteps: 20, funAutoCalls: 6,
       funStoryAutoImages: true, funStoryAuthorInChat: false,
       funStoryNodeLimit: 16, funStoryDmUrl: '', funStoryDmModel: '', funStoryImageSource: '',
+      funPanelNotifyOnGo: true, funStoryAutoImageCadence: 'segment',
     },
     dataDir: dir,
     timezone: TZ,

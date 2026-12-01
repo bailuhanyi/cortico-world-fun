@@ -80,6 +80,38 @@ test('自动配图每个故事进度只唤醒一次，并直接要求 imggen_dra
  } finally {release({ok:true});}
 });
 
+test('默认 segment 节奏抑制同段重复通知，step 按戳通知，autoHome 遇故事保留行程', async()=>{
+ for (const cadence of ['default','step']) {
+  const events=[];
+  const b=await boot({cfg:{funStoryImages:true,funStoryAutoImages:true,...(cadence==='default'?{}:{funStoryAutoImageCadence:cadence})},host:{pushEvent:(event)=>{events.push(event);}}});
+  const venue=await custom(b);
+  assert.equal((await b.panel('import',{json:JSON.stringify(pack(venue))})).ok,true);
+  const started=await startStory(b,'user-window');
+  await b.invoke('story','status');
+  await b.invoke('story','status');
+  await new Promise((resolve)=>setImmediate(resolve));
+  assert.equal(events.length,1,`${cadence}: opening`);
+  const blocked=await b.tool('fun_go',{place:venue.id,steps:2,autoHome:true});
+  assert.equal(blocked.autoHomed,undefined);
+  assert.match(blocked.text,/未自动回家/);
+  assert.equal(JSON.parse(await readFile(b.world.stateFile(),'utf8')).session.id,started.tripId);
+  const moved=await sayStory(b,started.tripId,started.stamp,'走到窗边');
+  await b.invoke('story','status');
+  await new Promise((resolve)=>setImmediate(resolve));
+  assert.equal(events.length,2,`${cadence}: node transition`);
+  if(cadence==='step') assert.notEqual(events[1].meta.stamp,events[0].meta.stamp);
+  const repeated=await b.invoke('story','status');
+  await new Promise((resolve)=>setImmediate(resolve));
+  assert.equal(events.length,2,`${cadence}: duplicate status`);
+  assert.equal(repeated.trip.stamp,moved.stamp);
+  const chosen=await b.tool('fun_story_act',{tripId:started.tripId,stamp:moved.stamp,intent:'say',say:'去门口'});
+  assert.equal(chosen.failed,undefined,chosen.text);
+  await b.invoke('story','status');
+  await new Promise((resolve)=>setImmediate(resolve));
+  assert.equal(events.length,3,`${cadence}: ending transition`);
+ }
+});
+
 test('手动委派配图推送完整参数，宿主可重入串行写操作', {timeout:5000}, async()=>{
  const events=[];
  const deliveries=[];
@@ -106,7 +138,11 @@ test('手动委派配图推送完整参数，宿主可重入串行写操作', {t
  assert.deepEqual(event.meta,{tripId:started.tripId,stamp:started.stamp,by:'owner',scene:result.image.scene,outfits:result.image.outfits});
  assert.ok(event.text.includes(JSON.stringify({scene:result.image.scene,outfits:result.image.outfits,prompt:result.image.prompt})));
  assert.match(event.text,/请调用 imggen_draw/);
+ const again=await b.invoke('story','storyImage');
+ assert.equal(again.ok,true,again.error);
  for(const delivery of await Promise.all(deliveries)) assert.notEqual(delivery.ok,false,delivery.error);
+ await new Promise((resolve)=>setImmediate(resolve));
+ assert.equal(events.length,2,'手动请求不受自动 cadence 的去重限制');
 });
 
 test('故事委派唤醒失败不影响面板，自动配图仍按戳去重', async()=>{
@@ -146,6 +182,9 @@ test('fun_go 批量不越过故事提交与待选项，保留行程 ID、戳和�
  assert.equal(waiting.batch.stop,'choice');
  assert.equal(waiting.stamp,moved.stamp);
  assert.match(waiting.text,/stay|walk/);
+ const stillWaiting=await b.tool('fun_go',{place:venue.id,steps:3,autoHome:true});
+ assert.equal(stillWaiting.autoHomed,undefined);
+ assert.match(stillWaiting.text,/未自动回家/);
  const state=JSON.parse(await readFile(b.world.stateFile(),'utf8'));
  assert.equal(state.session.choices.length,0);
  assert.equal(state.session.pendingChoice.id,moved.pending.id);

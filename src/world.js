@@ -137,6 +137,8 @@ export const FUN_TOOL_DECLS = [
         company: { type: 'string', description: '同行人，可选；一个人不填。' },
         tripId: { type: 'string', description: '继续这趟未完行程时填 fun_journal 返回的行程 ID。' },
         steps: { type: 'integer', minimum: 1, maximum: 8, description: '默认 1 只进门；2–8 表示进门后在当前地点连续逛几处，遇待选项即停并汇总。' },
+        autoHome: { type: 'boolean', description: '可选，默认 false。设为 true 时，逛完请求步数后若未遇待选项、故事或失败，自动回家并合并回家回执。' },
+        homeNote: { type: 'string', description: '可选，仅 autoHome 为 true 时传给回家备注（最多 120 字）。' },
       },
       additionalProperties: false,
     },
@@ -294,6 +296,7 @@ export class FunWorld {
   #imageDelegation = null;
   /** 自动配图：上一次准备过参数的进度戳，同一个戳不重复准备。 */
   #autoImageStamp = '';
+  #autoImageSegment = null;
   #venueMigrationError;
   /** 只读故事查询的记忆化：键 = 工具 + 参数，值 = 上一次的完整回执。 */
   #readCache = new Map();
@@ -359,7 +362,7 @@ export class FunWorld {
     }
   }
 
-  #readConfigAlias(primary, legacy, fallback) {
+  #configAliasValue(primary, legacy, fallback) {
     const raw = this.#rawCfg ?? {};
     const primarySet = raw[primary] !== undefined && raw[primary] !== null;
     const legacySet = raw[legacy] !== undefined && raw[legacy] !== null;
@@ -368,10 +371,15 @@ export class FunWorld {
     const previous = this.#configAliasSnapshot[primary];
     const primaryChanged = previous !== undefined && primarySet && primaryValue !== previous;
     const legacyChanged = previous !== undefined && legacySet && legacyValue !== previous;
-    const value = primaryChanged && !legacyChanged ? primaryValue
+    return primaryChanged && !legacyChanged ? primaryValue
       : legacyChanged && !primaryChanged ? legacyValue
         : primarySet && legacySet && primaryValue !== legacyValue && primaryValue === Boolean(fallback)
           ? legacyValue : primarySet ? primaryValue : legacySet ? legacyValue : Boolean(fallback);
+  }
+
+  #readConfigAlias(primary, legacy, fallback) {
+    const raw = this.#rawCfg ?? {};
+    const value = this.#configAliasValue(primary, legacy, fallback);
     if ((raw[primary] !== value || raw[legacy] !== value)
       && !this.#writeConfigPatch({ [primary]: value, [legacy]: value })) return value;
     this.#configAliasSnapshot[primary] = value;
@@ -381,18 +389,7 @@ export class FunWorld {
   #syncConfigAliases(patch = {}) {
     const raw = this.#rawCfg ?? {};
     for (const [primary, legacy] of [['funAutoOuting', 'funHomeAutoGo'], ['funShareAfter', 'funAskReport']]) {
-      const fallback = DEFAULTS[primary];
-      const primarySet = raw[primary] !== undefined && raw[primary] !== null;
-      const legacySet = raw[legacy] !== undefined && raw[legacy] !== null;
-      const primaryValue = primarySet ? Boolean(raw[primary]) : undefined;
-      const legacyValue = legacySet ? Boolean(raw[legacy]) : undefined;
-      const previous = this.#configAliasSnapshot[primary];
-      const primaryChanged = previous !== undefined && primarySet && primaryValue !== previous;
-      const legacyChanged = previous !== undefined && legacySet && legacyValue !== previous;
-      const value = primaryChanged && !legacyChanged ? primaryValue
-        : legacyChanged && !primaryChanged ? legacyValue
-          : primarySet && legacySet && primaryValue !== legacyValue && primaryValue === Boolean(fallback)
-            ? legacyValue : primarySet ? primaryValue : legacySet ? legacyValue : Boolean(fallback);
+      const value = this.#configAliasValue(primary, legacy, DEFAULTS[primary]);
       if (raw[primary] !== value || raw[legacy] !== value) {
         patch[primary] = value;
         patch[legacy] = value;
@@ -1048,9 +1045,10 @@ export class FunWorld {
 
   async #goOuting(args = {}, { continueSession = false } = {}) {
     const requested = args.steps === undefined ? 1 : args.steps;
-    if (!Number.isSafeInteger(requested) || requested < 1 || requested > 8) return { failed: true, text: 'steps 必须是 1–8 的整数；默认 1 只进门。' };
+    const reject = (text) => ({ failed: true, text: args.autoHome === true ? `${text}\n未自动回家：本次逛行未执行。` : text });
+    if (!Number.isSafeInteger(requested) || requested < 1 || requested > 8) return reject('steps 必须是 1–8 的整数；默认 1 只进门。');
     if (requested >= 1 && ['area', 'note', 'buy', 'photo', 'consume'].some((key) => Object.hasOwn(args, key))) {
-      return { failed: true, text: 'steps>1 不接受 area/note/buy/photo/consume；本次未执行，请另用 fun_wander 在一处记录真实收获。' };
+      return reject('steps>1 不接受 area/note/buy/photo/consume；本次未执行，请另用 fun_wander 在一处记录真实收获。');
     }
     const beforeEntry = structuredClone(this.#state);
     let entered;
@@ -1061,13 +1059,41 @@ export class FunWorld {
       this.#state = beforeEntry;
       throw error;
     }
-    if (entered.already && !continueSession
-      && (requested === 1 || findVenue(this.#places(), args.place)?.id !== this.#state.session?.placeId)) return entered;
-    if ((requested === 1 && !continueSession) || entered.failed) return entered;
+    const alreadyBlocked = entered.already && !continueSession
+      && (requested === 1 || findVenue(this.#places(), args.place)?.id !== this.#state.session?.placeId);
+    if (args.autoHome === true && (alreadyBlocked || entered.failed)) {
+      const current = this.#state.session;
+      const reason = current?.pendingChoice ? this.#storyChoiceHint(current.pendingChoice)
+        : current?.storyRun ? '故事尚未结束，请用 fun_story_act 继续。'
+          : entered.text;
+      return { ...entered, text: `${entered.text}\n未自动回家：${reason}` };
+    }
+    if (alreadyBlocked) return entered;
+    const tripId = this.#state.session?.id;
+    const finish = async (result, stop = 'requested', reason = '') => {
+      if (args.autoHome !== true) return result;
+      const current = this.#state.session;
+      const blocked = !current || current.id !== tripId ? '当前行程已变化。'
+        : current.storyRun?.participation === 'duo' ? '双人故事需要双方明确操作。'
+          : ['choice', 'story', 'failed', 'blocked', 'changed'].includes(stop) ? reason
+            : current.pendingChoice ? this.#storyChoiceHint(current.pendingChoice)
+              : current.storyRun && !current.storyRun.endingNodeId ? '故事尚未结束，请用 fun_story_act 继续。' : '';
+      if (blocked) return { ...result, text: `${result.text}\n未自动回家：${blocked}` };
+      const note = typeof args.homeNote === 'string' ? args.homeNote.trim().slice(0, 120) : '';
+      try {
+        const home = await this.#homeTool(note ? { note } : {});
+        return { ...result, tripId, text: `${result.text}\n${home.failed ? '未自动回家：' : ''}${home.text}`,
+          ...(home.failed ? { failed: true } : { autoHomed: true }) };
+      } catch (error) {
+        return { ...result, failed: true, text: `${result.text}\n未自动回家：${msg(error)}` };
+      }
+    };
+    if ((requested === 1 && !continueSession) || entered.failed) return finish(entered);
     const session = this.#state.session;
     const venue = this.#places().find(({ id }) => id === session?.placeId);
     if (!session || !venue || (!args.tripId && findVenue(this.#places(), args.place)?.id !== venue.id)) return entered;
     const visits = [];
+    let lastSession = session;
     let stop = 'requested';
     let reason = '已完成请求步数。';
     for (let index = 0; index < requested; index++) {
@@ -1088,12 +1114,13 @@ export class FunWorld {
         }
         visits.push({ area: updated.visited.at(-1).area,
           event: updated.events.length > current.events.length ? updated.events.at(-1) : '' });
+        lastSession = updated;
       } catch (error) {
         this.#state = previous;
         stop = 'failed'; reason = msg(error); break;
       }
     }
-    const current = this.#state.session;
+    const current = this.#state.session?.id === session.id ? this.#state.session : lastSession;
     const nowMin = minutesIn(this.timezone, this.#now());
     const nextArea = areasNow(venue, nowMin).find((area) => !current.visited.some((entry) => entry.area === area)) ?? null;
     const story = current.storyRun ? this.#storyStatus().trip : null;
@@ -1105,8 +1132,8 @@ export class FunWorld {
     lines.push(...visits.map(({ area, event }) => `${area}：${event ? event.split(/[。！？\n]/u)[0].slice(0, 60) : '已逛过'}。`));
     lines.push(`累计收获：${tripSummary(current)}。`, ...this.#venueOffers(venue, nowMin));
     lines.push(`停下原因：${reason}`, nextArea ? `下一处：${nextArea}；可用 fun_wander 继续。` : '下一处：无；可用 fun_home 回家。');
-    return { text: lines.join('\n'), tripId: current.id, ...(story ? { stamp: story.stamp } : {}), batch,
-      ...(stop === 'failed' ? { failed: true } : {}) };
+    return finish({ text: lines.join('\n'), tripId: current.id, ...(story ? { stamp: story.stamp } : {}), batch,
+      ...(stop === 'failed' ? { failed: true } : {}) }, stop, reason);
   }
 
   async #goTool(args, storyRun) {
@@ -2150,8 +2177,10 @@ export class FunWorld {
       if (!run) return storyFailure('当前没有进行中的故事。');
       if (payload.enabled !== true) {
         this.#autonomy.pause(trip.id, payload.token);
+        const wasAutoplay = run.autoplay === true;
         run.autoplay = false;
         await this.#commitState(next);
+        if (wasAutoplay && trip.mode === 'free') this.#maybeAutoImageRequest({ ...trip, paused: true }, next.session);
         return this.#storyStatus();
       }
       // 用户说「让鱼自己玩」是一次持久偏好：即使此刻是用户回合（duo），也先记住，
@@ -2954,11 +2983,28 @@ export class FunWorld {
     if (this.cfg?.funStoryAutoImages !== true || this.cfg?.funStoryImages !== true) return;
     if (!outing || !trip || trip.state !== 'active' || trip.step === 'blocked') return;
     if (validateStoryImageSource(this.#storyImages.status().source).kind === 'comfyui') return;
-    const key = `${trip.id}:${trip.stamp}`;
-    if (this.#autoImageStamp === key) return;
+    const cadence = this.cfg?.funStoryAutoImageCadence === 'step' ? 'step' : 'segment';
+    let key = `${trip.id}:${trip.stamp}`;
+    if (cadence === 'step') {
+      if (this.#autoImageStamp === key) return;
+    } else {
+      if (trip.mode === 'free') {
+        if (trip.endingNodeId) key = `${trip.id}:ending:${trip.endingNodeId}`;
+        else if (trip.free.turnsLeft === 0 || trip.paused) key = `${trip.id}:segment:${trip.free.segment}:end`;
+        else if (this.#autoImageSegment?.tripId !== trip.id) key = `${trip.id}:opening`;
+        else return;
+      } else {
+        const run = outing.storyRun;
+        const progress = outing.storyProgress.find(({ packId, revision }) => packId === run.packId && revision === run.revision);
+        const nodeId = progress?.nodeId ?? this.#storyLibrary.catalog().find(({ pack }) => pack.id === run.packId && pack.revision === run.revision)?.pack.start;
+        key = storyStamp([trip.id, trip.placeId, nodeId, outing.pendingChoice?.area ?? trip.area, trip.endingNodeId]);
+      }
+      if (this.#autoImageSegment?.key === key) return;
+    }
     const params = this.#imageSceneParams(outing);
     if (!params.prompt) return;
-    this.#autoImageStamp = key;
+    if (cadence === 'step') this.#autoImageStamp = key;
+    else this.#autoImageSegment = { tripId: trip.id, key };
     this.#imageDelegation = { at: this.#now(), ...params, by: 'auto' };
     this.#pushImageDelegation(trip, this.#imageDelegation);
   }
@@ -3155,7 +3201,10 @@ export class FunWorld {
     if (method === 'status' || method === 'dmStatus') return this.#storyStatus(payload.token);
     // 暂停只清租约、不写盘：同样不该等一次主持调用跑完，否则「停」要等两分钟。
     if (method === 'pause') {
+      const status = this.#storyStatus(payload.token, { autoImage: false });
+      const paused = status.trip?.id === payload.tripId && status.autonomy?.enabled === true;
       if (typeof payload.token === 'string' && typeof payload.tripId === 'string') this.#autonomy.pause(payload.tripId, payload.token);
+      if (paused && status.trip.mode === 'free') this.#maybeAutoImageRequest({ ...status.trip, paused: true }, this.#state.session);
       return this.#storyStatus(payload.token);
     }
     if (method === 'saveParty' || method === 'ackFreeDefault') return this.#serial(async () => {
@@ -3586,6 +3635,7 @@ export class FunWorld {
       if (panel === 'home') return await this.#invokeHome(method, payload);
       if (panel === 'outing' && method === 'outingPlan') return this.#outingPlan();
       if (panel === 'outing' && method === 'outingGo') {
+        const shouldNotify = typeof payload.notify === 'boolean' ? payload.notify : (this.cfg?.funPanelNotifyOnGo !== false);
         let event;
         const response = await this.#serial(async () => {
           const plan = this.#outingPlan();
@@ -3617,7 +3667,7 @@ export class FunWorld {
           return { ...result, ok: !result.failed, ...(result.failed ? { error: result.text } : {}),
             continuing: Boolean(plan.session) };
         });
-        if (event) await this.#pushPanelEvent(event);
+        if (shouldNotify && event) await this.#pushPanelEvent(event);
         return response;
       }
       if (panel === 'outing' && ['locationList', 'locationGet', 'locationCover', 'locationPreviewImport', 'locationCommitImport', 'locationCreate', 'locationUpdate', 'locationRemove', 'locationReset', 'locationResetAll', 'locationSetHome', 'locationSetDefaultStyle', 'locationSetCover', 'locationClearCover', 'locationRestoreImport'].includes(method)) {
@@ -3887,6 +3937,7 @@ export class FunWorld {
       ok: true,
       outing: {
         stepsMax: 8,
+        notifyOnGo: this.cfg?.funPanelNotifyOnGo !== false,
         storyActive: Boolean(session?.storyRun || draft?.storyRun || session?.pendingChoice || draft?.pendingChoice),
         available: !this.#stateError && !draft && !session?.storyRun && !session?.pendingChoice,
         reason: this.#stateError || (session?.storyRun || draft?.storyRun || session?.pendingChoice || draft?.pendingChoice

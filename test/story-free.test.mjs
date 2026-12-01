@@ -68,7 +68,7 @@ async function boot(t, options = {}) {
   };
   const cfg = { enabled: true, funStoryTextOn: true, funStoryFree: true, ...(options.cfg ?? {}) };
   const world = new FunWorld({ dataDir: dir, cfg, timezone: 'Asia/Shanghai', now: () => Date.parse(AT), random: () => 0 });
-  await world.start({ cognition, log: { info() {}, warn() {} } });
+  await world.start({ cognition, log: { info() {}, warn() {} }, ...(options.host ?? {}) });
   const tool = (name, args = {}) => world.tools().find((row) => row.name === name).handler(args);
   const panel = (id, method, payload = {}) => world.webUi().invoke(id, method, [payload]);
   const json = async (name, args = {}) => JSON.parse((await tool(name, args)).text);
@@ -370,6 +370,31 @@ test('自由模式回合说完后在面板里显式再来一段，段号落盘�
   const disk = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
   assert.equal(disk.session.storyRun.free.segment, 1, '段号落盘');
   assert.equal(disk.session.storyRun.free.turnBase, 1, '本段起点落盘');
+});
+
+test('故事自动配图 cadence：自由模式段内节流，段落结束触发，step 每戳触发', async (t) => {
+  for (const cadence of ['segment', 'step']) {
+    const events = [];
+    const b = await boot(t, {
+      cfg: { funStoryImages: true, funStoryAutoImages: true, funStoryImageSource: '', funStoryAutoImageCadence: cadence, funStoryFreeTurns: 3 },
+      host: { pushEvent: (event) => events.push(event) },
+      replies: [{ narration: narration('第一步') }, { narration: narration('第二步') }, { narration: narration('第三步') }],
+    });
+    const started = await startFree(b);
+    await b.panel('story', 'status');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(events.length, 1, `${cadence}: opening triggers once`);
+    let current = started;
+    for (let index = 0; index < 3; index++) {
+      const result = await b.json('fun_story_act', { tripId: started.tripId, stamp: current.stamp, intent: 'say', say: `继续第${index + 1}步` });
+      assert.equal(result.ok, true, result.error);
+      current = result;
+      await b.panel('story', 'status');
+      await new Promise((resolve) => setImmediate(resolve));
+      const expected = cadence === 'step' ? index + 2 : index < 2 ? 1 : 2;
+      assert.equal(events.length, expected, `${cadence}: free turn ${index + 1}`);
+    }
+  }
 });
 
 test('主持返回非法状态时这一回合不提交，进度和日志都不变', async (t) => {

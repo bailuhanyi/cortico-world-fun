@@ -477,6 +477,8 @@ function mountPlaces(ctx) {
   let notice = null;
   let outingPlace = '';
   let outingSteps = 1;
+  let outingNotify;
+  let outingNotifyDefault;
   let loadSequence = 0;
   /** 最近一次拿到的数据（刷新/操作后用同一份补画）。 */
   let currentData = null;
@@ -486,6 +488,10 @@ function mountPlaces(ctx) {
   const render = (data) => {
     const restoreFocus = rememberFocus(body);
     currentData = data;
+    if (outingNotifyDefault !== (data.outing?.notifyOnGo !== false)) {
+      outingNotifyDefault = data.outing?.notifyOnGo !== false;
+      outingNotify = outingNotifyDefault;
+    }
     body.replaceChildren(heading('今天，想去哪儿？', '有些地方适合热闹，有些地方适合慢慢待着。'));
 
     const draft = data.draft;
@@ -557,6 +563,10 @@ function mountPlaces(ctx) {
         el('button', { type: 'button', 'aria-label': goLabel, 'data-focus-key': 'outing-go',
           disabled: blocked || !availablePlaces.some((place) => place.id === outingPlace) ? 'disabled' : null,
           onclick: () => { void goOuting(); } }, outingAction === 'outingGo' ? '正在逛…' : goLabel)),
+      el('label', { class: 'fun-meta' },
+        el('input', { type: 'checkbox', 'aria-label': '通知她聊一聊', checked: outingNotify ? 'checked' : null,
+          onchange: (event) => { outingNotify = event.currentTarget.checked; } }),
+        ' 通知她聊一聊'),
       el('div', { class: 'fun-meta', text: plan?.reason || (data.session
         ? '继续当前地点，1–8 处；不会换地方、代选、购买或拍照。'
         : '确认地点和步数后点击出发：1 步只进门，2–8 步在同一地点批量逛。不会代选、购买或拍照。') })));
@@ -857,7 +867,7 @@ function mountPlaces(ctx) {
 
   async function goOuting() {
     if (outingAction || currentData?.outing?.available !== true) return;
-    const payload = { place: outingPlace, steps: outingSteps,
+    const payload = { place: outingPlace, steps: outingSteps, notify: outingNotify,
       ...(currentData.session ? { tripId: currentData.session.id } : {}) };
     outingAction = 'outingGo';
     notice = null;

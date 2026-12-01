@@ -32,7 +32,7 @@ async function boot(t, options = {}) {
   return { dir, world, call: (method, payload = {}) => world.webUi().invoke('story', method, [payload]) };
 }
 
-test('0.8 defaults and host config expose three ordinary settings plus thirteen advanced settings', () => {
+test('0.8 defaults and host config expose three ordinary settings plus fifteen advanced settings', () => {
   assert.equal(DEFAULTS.funStoryFree, true);
   assert.equal(DEFAULTS.funStoryFreeTurns, 200);
   assert.equal(DEFAULTS.funAutoOuting, false);
@@ -45,7 +45,9 @@ test('0.8 defaults and host config expose three ordinary settings plus thirteen 
     assert.ok(Object.hasOwn(DEFAULTS, key), key + ' must remain a persisted default');
   }
   assert.equal(DEFAULTS.funTerseReceipts, false);
-  assert.equal(Object.keys(schema).length, 16);
+  assert.equal(DEFAULTS.funPanelNotifyOnGo, true);
+  assert.equal(DEFAULTS.funStoryAutoImageCadence, 'segment');
+  assert.equal(Object.keys(schema).length, 18);
   for (const language of ['zh', 'en']) {
     const terse = configGroup(language).schema.properties['worlds.fun.funTerseReceipts'];
     assert.equal(terse.type, 'boolean');
