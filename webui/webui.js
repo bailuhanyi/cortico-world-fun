@@ -3,6 +3,8 @@ import { mountFishStory } from './story-mount.js';
 import { mountHome } from './home/webui.js';
 import { mountPlaces as mountLocations } from './places/webui.js';
 import { el, errorCard, feedback, heading } from './dom.js';
+import { SHARED_CSS, injectSharedStyles } from './shared/styles.js';
+export { createCard, createBadge, createEmptyState, createActionBar, createBanner } from './shared/components.js';
 /**
  * 从0开始的肥鱼大冒险面板的浏览器端（Coo WebUI 扩展面板）。
  *
@@ -304,7 +306,7 @@ const CSS = `
 /** 只注入一次样式（同一 root 反复 mount 时别叠 <style>）。 */
 function ensureStyle(root) {
   if (root.querySelector('style.fun-style')) return;
-  root.appendChild(el('style', { class: 'fun-style', text: CSS }));
+  root.appendChild(el('style', { class: 'fun-style', text: SHARED_CSS + CSS }));
 }
 
 /** 顶层容器。 */
@@ -1268,13 +1270,20 @@ function mountStoryJournal(ctx) {
     packNode: () => show('packs'),
     openAuthor: () => { show('author'); authoring.expand(); },
   });
+  injectSharedStyles(ctx.root);
+}
+
+function mountHomePanel(ctx) {
+  const mounted = mountHome(ctx);
+  injectSharedStyles(ctx.root);
+  return mounted;
 }
 
 export const testMounts = { home: mountHome, places: mountPlaces, locations: mountLocations, story: mountFishStory, stories: mountStories, book: mountBook, shelf: mountShelf };
 
 export default {
   panels: {
-    home: { mount: mountHome },
+    home: { mount: mountHomePanel },
     outing: { mount: mountOuting },
     story: { mount: mountStoryJournal },
     journal: { mount: mountJournal },

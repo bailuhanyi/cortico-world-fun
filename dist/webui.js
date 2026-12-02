@@ -6685,7 +6685,7 @@ function mountPlaces(ctx) {
   }
   function browse() {
     const search = node2("input", { type: "search", value: browseFilter.text, placeholder: "搜索名称、别名或标签", "aria-label": "搜索地点" });
-    const present = [...new Set(places().map(categoryValue))];
+    const present2 = [...new Set(places().map(categoryValue))];
     const labelFor = (key) => {
       const place = places().find((item) => categoryValue(item) === key);
       return place ? kindLabel(place) : key === "__none__" ? "普通地点" : key;
@@ -6693,12 +6693,12 @@ function mountPlaces(ctx) {
     const used = /* @__PURE__ */ new Set();
     const groups = [];
     for (const [label2, keys] of CATEGORY_GROUPS) {
-      const entries = keys.filter((key) => present.includes(key));
+      const entries = keys.filter((key) => present2.includes(key));
       if (!entries.length) continue;
       for (const key of entries) used.add(key);
       groups.push(node2("optgroup", { label: label2 }, entries.map((key) => option(key, labelFor(key)))));
     }
-    const rest = present.filter((key) => !used.has(key)).sort();
+    const rest = present2.filter((key) => !used.has(key)).sort();
     if (rest.length) groups.push(node2("optgroup", { label: "其他地点" }, rest.map((key) => option(key, labelFor(key)))));
     const category = node2("select", { "aria-label": "按分类筛选" }, option("", "所有分类"), groups);
     category.value = browseFilter.kind;
@@ -7389,6 +7389,146 @@ function mountPlaces(ctx) {
   return { refresh, dispose };
 }
 
+// webui/shared/styles.js
+var SHARED_CSS = `
+.fun-ui {
+  color-scheme: var(--color-scheme, light dark);
+  --fun-ui-surface: var(--surface, light-dark(#fbfbfb, #242628));
+  --fun-ui-foreground: var(--foreground, light-dark(#1b1a1e, #eeeeef));
+  --fun-ui-muted: var(--muted-foreground, light-dark(#5c5c60, #b2b2b8));
+  --fun-ui-border: var(--border, light-dark(#e3e4e3, #45474a));
+  --fun-ui-accent: var(--accent, light-dark(#00865b, #62d4a3));
+  --fun-ui-accent-foreground: var(--accent-foreground, light-dark(#fff, #102b20));
+  --fun-ui-radius: var(--radius-sm, 6px);
+  --fun-ui-font: var(--sans, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+  --fun-ui-soft: color-mix(in srgb, var(--fun-ui-surface) 92%, var(--fun-ui-foreground));
+  --fun-ui-warm: color-mix(in srgb, #a45d1b 45%, var(--fun-ui-foreground));
+  --fun-ui-open: color-mix(in srgb, var(--fun-ui-accent) 68%, var(--fun-ui-foreground));
+  --fun-ui-danger: var(--destructive, light-dark(#b3261e, #ffb4ab));
+  font: 13px/1.6 var(--fun-ui-font);
+  color: var(--fun-ui-foreground);
+  overflow-wrap: anywhere;
+}
+.fun-ui, .fun-ui :where(*) { box-sizing: border-box; }
+.fun-ui[hidden], .fun-ui [hidden] { display: none !important; }
+.fun-ui .fun-ui-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
+.fun-ui .fun-ui-subtitle, .fun-ui .fun-ui-description { margin: 4px 0 0; color: var(--fun-ui-muted); }
+.fun-ui-muted { color: var(--fun-ui-muted); }
+.fun-ui .fun-ui-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 5px 9px; border: 1px solid var(--fun-ui-border); border-radius: var(--fun-ui-radius);
+  background: var(--fun-ui-surface); color: var(--fun-ui-foreground); font: inherit; cursor: pointer;
+}
+.fun-ui .fun-ui-button-primary { background: var(--fun-ui-accent); border-color: var(--fun-ui-accent); color: var(--fun-ui-accent-foreground); font-weight: 600; }
+.fun-ui .fun-ui-button-secondary { background: var(--fun-ui-soft); }
+.fun-ui .fun-ui-button-ghost { background: transparent; border-color: transparent; }
+.fun-ui .fun-ui-button-danger { background: color-mix(in srgb, var(--fun-ui-danger) 10%, var(--fun-ui-surface)); border-color: var(--fun-ui-danger); color: var(--fun-ui-danger); }
+.fun-ui .fun-ui-button:hover:not(:disabled) { border-color: var(--fun-ui-accent); filter: brightness(1.06); }
+.fun-ui .fun-ui-button:focus-visible { outline: 2px solid var(--fun-ui-accent); outline-offset: 2px; }
+.fun-ui .fun-ui-button:disabled { opacity: .55; cursor: default; filter: none; }
+.fun-ui-card { min-width: 0; padding: 14px; border: 1px solid var(--fun-ui-border); border-radius: var(--fun-ui-radius); background: var(--fun-ui-surface); }
+.fun-ui-card-header { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+.fun-ui-card-heading { min-width: 0; }
+.fun-ui-card-header + .fun-ui-card-body, .fun-ui-card-actions { margin-top: 10px; }
+.fun-ui-action-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fun-ui-tone-neutral { --fun-ui-tone: var(--fun-ui-muted); }
+.fun-ui-tone-accent { --fun-ui-tone: var(--fun-ui-accent); }
+.fun-ui-tone-warm { --fun-ui-tone: var(--fun-ui-warm); }
+.fun-ui-tone-open { --fun-ui-tone: var(--fun-ui-open); }
+.fun-ui-tone-danger { --fun-ui-tone: var(--fun-ui-danger); }
+.fun-ui-badge, .fun-ui-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--fun-ui-tone, var(--fun-ui-muted)) 35%, var(--fun-ui-border));
+  border-radius: var(--fun-ui-radius); font-size: 12px;
+  background: color-mix(in srgb, var(--fun-ui-tone, var(--fun-ui-muted)) 8%, var(--fun-ui-surface));
+  color: var(--fun-ui-tone, var(--fun-ui-muted));
+}
+.fun-ui-chip { border-radius: 999px; }
+.fun-ui-empty-state { padding: 22px 12px; text-align: center; border: 1px dashed var(--fun-ui-border); border-radius: var(--fun-ui-radius); background: var(--fun-ui-surface); }
+.fun-ui-empty-icon { margin-bottom: 8px; font-size: 22px; }
+.fun-ui-empty-state > .fun-ui-button { margin-top: 12px; }
+.fun-ui-banner, .fun-ui-toast {
+  padding: 9px 12px; border: 1px solid var(--fun-ui-border); border-left: 3px solid var(--fun-ui-tone, var(--fun-ui-accent));
+  border-radius: var(--fun-ui-radius); background: var(--fun-ui-soft); color: var(--fun-ui-foreground);
+}
+`;
+function injectSharedStyles(root) {
+  const existing = root.querySelector("style.fun-ui-style") ?? [...root.querySelectorAll("style")].find((node2) => node2.tagName?.toLowerCase() === "style");
+  if (existing) {
+    if (!existing.textContent.includes(SHARED_CSS)) existing.textContent = SHARED_CSS + existing.textContent;
+    return existing;
+  }
+  const style = elIn(root.ownerDocument, "style", { class: "fun-ui-style", text: SHARED_CSS });
+  root.appendChild(style);
+  return style;
+}
+
+// webui/shared/components.js
+var TONES = /* @__PURE__ */ new Set(["neutral", "accent", "warm", "open", "danger"]);
+var VARIANTS = /* @__PURE__ */ new Set(["primary", "secondary", "ghost", "danger"]);
+var toneClass = (tone) => `fun-ui-tone-${TONES.has(tone) ? tone : "neutral"}`;
+var factory = (doc) => doc ? (tag, props, ...children) => elIn(doc, tag, props, ...children) : el;
+var present = (value) => value !== null && value !== void 0 && value !== false && value !== "";
+function createBadge(text2, tone = "neutral", doc) {
+  return factory(doc)("span", { class: `fun-ui fun-ui-badge ${toneClass(tone)}`, text: text2 });
+}
+function createActionBar(buttons = [], doc) {
+  const node2 = factory(doc);
+  return node2("div", { class: "fun-ui fun-ui-action-bar" }, buttons.map((button2) => {
+    if (!button2 || typeof button2 !== "object") return null;
+    if (typeof button2.nodeType === "number" || typeof button2.tagName === "string") return button2;
+    const { label: label2, onClick, disabled = false, variant = "secondary", className = "", ariaLabel } = button2;
+    return node2("button", {
+      type: "button",
+      class: `fun-ui-button fun-ui-button-${VARIANTS.has(variant) ? variant : "secondary"}${className ? ` ${className}` : ""}`,
+      text: label2,
+      onclick: onClick,
+      disabled,
+      "aria-label": ariaLabel
+    });
+  }));
+}
+function createCard({ title, subtitle, badge: badge2, body, actions, className = "", doc } = {}) {
+  const node2 = factory(doc);
+  const actionBar = Array.isArray(actions) ? actions.length ? createActionBar(actions, doc) : null : actions;
+  return node2(
+    "section",
+    { class: `fun-ui fun-ui-card${className ? ` ${className}` : ""}` },
+    present(title) || present(subtitle) || present(badge2) ? node2(
+      "header",
+      { class: "fun-ui-card-header" },
+      present(title) || present(subtitle) ? node2(
+        "div",
+        { class: "fun-ui-card-heading" },
+        present(title) ? node2("h3", { class: "fun-ui-title", text: title }) : null,
+        present(subtitle) ? node2("p", { class: "fun-ui-subtitle", text: subtitle }) : null
+      ) : null,
+      typeof badge2 === "string" || typeof badge2 === "number" ? createBadge(badge2, "neutral", doc) : badge2
+    ) : null,
+    present(body) ? node2("div", { class: "fun-ui-card-body" }, body) : null,
+    present(actionBar) ? node2("div", { class: "fun-ui-card-actions" }, actionBar) : null
+  );
+}
+function createEmptyState({ icon: icon2, title, description, actionLabel, onAction, doc } = {}) {
+  const node2 = factory(doc);
+  return node2(
+    "div",
+    { class: "fun-ui fun-ui-empty-state" },
+    present(icon2) ? node2("div", { class: "fun-ui-empty-icon", "aria-hidden": "true" }, icon2) : null,
+    present(title) ? node2("h3", { class: "fun-ui-title", text: title }) : null,
+    present(description) ? node2("p", { class: "fun-ui-description", text: description }) : null,
+    present(actionLabel) && typeof onAction === "function" ? node2("button", { class: "fun-ui-button fun-ui-button-primary", type: "button", text: actionLabel, onclick: onAction }) : null
+  );
+}
+function createBanner(text2, tone = "neutral", doc) {
+  return factory(doc)("div", {
+    class: `fun-ui fun-ui-banner ${toneClass(tone)}`,
+    role: tone === "danger" ? "alert" : "status",
+    "aria-atomic": "true",
+    text: text2
+  });
+}
+
 // webui/webui.js
 var CSS2 = `
 .fun{--f-line:var(--border,#e3e4e3);--f-ink:var(--foreground,#1b1a1e);--f-dim:var(--muted-foreground,#5c5c60);--f-card:var(--surface,#fbfbfb);--f-soft:color-mix(in srgb,var(--surface,#fbfbfb) 92%,var(--foreground,#1b1a1e));--f-accent:var(--accent,#00a870);--f-warm:#e0862f;--f-mint:#00a870;--f-link:color-mix(in srgb,var(--f-accent) 58%,var(--f-ink));--f-status-open:color-mix(in srgb,var(--f-accent) 68%,var(--f-ink));--f-status-out:color-mix(in srgb,#a45d1b 68%,var(--f-ink));font:13px/1.6 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--f-ink);padding:4px 2px 24px}
@@ -7666,7 +7806,7 @@ var CSS2 = `
 `;
 function ensureStyle(root) {
   if (root.querySelector("style.fun-style")) return;
-  root.appendChild(el("style", { class: "fun-style", text: CSS2 }));
+  root.appendChild(el("style", { class: "fun-style", text: SHARED_CSS + CSS2 }));
 }
 function shell(root) {
   ensureStyle(root);
@@ -8810,17 +8950,28 @@ function mountStoryJournal(ctx) {
       authoring.expand();
     }
   });
+  injectSharedStyles(ctx.root);
+}
+function mountHomePanel(ctx) {
+  const mounted = mountHome(ctx);
+  injectSharedStyles(ctx.root);
+  return mounted;
 }
 var testMounts = { home: mountHome, places: mountPlaces2, locations: mountPlaces, story: mountFishStory, stories: mountStories, book: mountBook, shelf: mountShelf };
 var webui_default = {
   panels: {
-    home: { mount: mountHome },
+    home: { mount: mountHomePanel },
     outing: { mount: mountOuting },
     story: { mount: mountStoryJournal },
     journal: { mount: mountJournal }
   }
 };
 export {
+  createActionBar,
+  createBadge,
+  createBanner,
+  createCard,
+  createEmptyState,
   webui_default as default,
   testMounts
 };
