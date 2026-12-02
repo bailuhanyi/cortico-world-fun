@@ -308,7 +308,7 @@ test('故事手账：自由故事可收起成一段，作品区另挂页签里',
   assert.ok(freeFold.querySelector('.sw-story-grid'), '自由故事段里的故事卡仍渲染');
   assert.ok(!root.textContent.includes('更多故事'), '「更多故事」这个名字不再出现');
   // 作品库 + 编写表单拆到两个页签，都不再常驻在故事工坊下面。
-  assert.equal(root.querySelector('.fun-panel-content').childNodes.length, 1, '故事工坊独占一页，作品区不常驻在下面');
+  assert.equal(root.childNodes.filter((node) => node.tagName !== 'STYLE').length, 1, '故事工坊独占一页，作品区不常驻在下面');
   const pane = await waitFor(() => root.querySelector('.fun-story-pane'), '作品区容器');
   assert.equal(pane.getAttribute('data-mode'), 'packs', '作品库页签接的是已收录故事包');
   assert.match(pane.textContent, /已收录故事包/, '作品库页签里有作品包列表');
@@ -1075,49 +1075,6 @@ test('places 面板：快捷筛选单选，并与当前搜索取交集', async (
   currentInput.value = '';
   currentInput.fire('input');
   assert.deepEqual(names(), allNames);
-});
-
-test('新手快速开始：收起后跨面板记忆，手动展开后重挂仍展开', async () => {
-  const previousStorage = globalThis.localStorage;
-  const entries = new Map();
-  globalThis.localStorage = {
-    getItem: (key) => entries.get(key) ?? null,
-    setItem: (key, value) => entries.set(key, value),
-  };
-  try {
-    const first = await mountPanels();
-    await first.mount('merged-outing');
-    await waitFor(() => first.root.querySelectorAll('.fun-card').length === VENUES.length, '引导下的出游内容');
-    const guide = first.root.querySelector('.fun-onboarding');
-    assert.equal(guide.tagName, 'DETAILS');
-    assert.equal(guide.open, true, '第一次进入时展开引导');
-    assert.equal(guide.querySelector('summary').textContent, '新手快速开始');
-    assert.deepEqual(guide.querySelectorAll('a').map((link) => [link.textContent, link.getAttribute('href')]), [
-      ['先去逛逛', '#/provider/world%3Afun/outing'],
-      ['看看她在家干嘛', '#/provider/world%3Afun/home'],
-    ]);
-    guide.findByText('收起引导').fire();
-    assert.equal(guide.open, false);
-    assert.equal(document.activeElement, guide.querySelector('summary'), '收起后焦点回到可展开的入口');
-    assert.deepEqual([...entries.values()], ['1'], '只保存收起偏好');
-
-    const reopened = await mountPanels();
-    await reopened.mount('merged-journal');
-    await waitFor(() => reopened.root.querySelector('.fun-empty'), '引导下的回忆内容');
-    const remembered = reopened.root.querySelector('.fun-onboarding');
-    assert.equal(remembered.open, false, '另一个面板沿用收起偏好');
-    remembered.open = true;
-    remembered.fire('toggle');
-    assert.deepEqual([...entries.values()], ['0'], '原生展开也更新偏好');
-
-    await first.mount('merged-outing');
-    await waitFor(() => first.root.querySelectorAll('.fun-card').length === VENUES.length, '重挂出游内容');
-    const expanded = first.root.querySelector('.fun-onboarding');
-    assert.equal(expanded.open, true, '重挂后沿用手动展开偏好');
-    expanded.open = false;
-    expanded.fire('toggle');
-    assert.deepEqual([...entries.values()], ['1'], '原生收起也更新偏好');
-  } finally { globalThis.localStorage = previousStorage; }
 });
 
 test('places 面板：常去胶囊按次数筛选，空状态能清除搜索和筛选并恢复焦点', async () => {

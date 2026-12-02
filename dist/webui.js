@@ -9406,58 +9406,13 @@ function mountHomePanel(ctx) {
   injectSharedStyles(ctx.root);
   return mounted;
 }
-function withOnboarding(mount) {
-  return (ctx) => {
-    const doc = ctx.root.ownerDocument;
-    const node2 = (tag, attrs, ...children) => elIn(doc, tag, attrs, ...children);
-    const key = "fun-onboarding-dismissed-v1";
-    let dismissed = false;
-    const remember = (value) => {
-      try {
-        (doc.defaultView?.localStorage ?? globalThis.localStorage)?.setItem(key, value ? "1" : "0");
-      } catch {
-      }
-    };
-    try {
-      dismissed = (doc.defaultView?.localStorage ?? globalThis.localStorage)?.getItem(key) === "1";
-    } catch {
-    }
-    const guide = node2("details", { class: "fun-ui fun-onboarding" });
-    guide.open = !dismissed;
-    const summary = node2("summary", { text: "新手快速开始" });
-    const jump = (label2, panel) => node2("a", {
-      class: "fun-ui-button fun-ui-button-secondary",
-      href: `#/provider/${encodeURIComponent(ctx.pageId || "world:fun")}/${panel}`,
-      text: label2
-    });
-    guide.append(summary, createCard({
-      doc,
-      subtitle: "「家」陪她过日常，「自己去逛」带她出门，「故事手账」一起演故事，「回忆手账」收藏走过的时光。",
-      actions: node2(
-        "div",
-        { class: "fun-ui-action-bar" },
-        jump("先去逛逛", "outing"),
-        jump("看看她在家干嘛", "home"),
-        node2("button", { type: "button", class: "fun-ui-button fun-ui-button-ghost", text: "收起引导", onclick: () => {
-          guide.open = false;
-          remember(true);
-          summary.focus();
-        } })
-      )
-    }));
-    guide.addEventListener("toggle", () => remember(!guide.open));
-    const content = node2("div", { class: "fun-panel-content" });
-    ctx.root.replaceChildren(node2("style", { text: SHARED_CSS + CSS2 }), guide, content);
-    return mount({ ...ctx, root: content });
-  };
-}
 var testMounts = { home: mountHome, places: mountPlaces2, locations: mountPlaces, story: mountFishStory, stories: mountStories, book: mountBook, shelf: mountShelf };
 var webui_default = {
   panels: {
-    home: { mount: withOnboarding(mountHomePanel) },
-    outing: { mount: withOnboarding(mountOuting) },
-    story: { mount: withOnboarding(mountStoryJournal) },
-    journal: { mount: withOnboarding(mountJournal) }
+    home: { mount: mountHomePanel },
+    outing: { mount: mountOuting },
+    story: { mount: mountStoryJournal },
+    journal: { mount: mountJournal }
   }
 };
 export {
