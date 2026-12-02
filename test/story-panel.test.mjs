@@ -10,14 +10,14 @@ import { requestStoryDecision, StoryAutonomy } from '../src/story-panel.js';
 import { cleanup } from './tmp.mjs';
 
 const base = 'fun-world-story-';
-async function rig(t, cognition, cfg = {}) {
+async function rig(t, cognition, cfg = {}, pushEvent) {
   const dir = await mkdtemp(join(process.cwd(), base));
   cleanup(t, dir);
   const clock = { now: Date.parse('2026-11-20T13:00:00+08:00') };
   const create = async () => {
     const world = new FunWorld({ dataDir: dir, now: () => clock.now, random: () => 0, cfg });
     const panel = (id, method, payload = {}) => world.webUi().invoke(id, method, [payload]);
-    await world.start({ cognition });
+    await world.start({ cognition, ...(pushEvent ? { pushEvent } : {}) });
     const rpc = (method, payload) => panel('story', method, payload);
     rpc.installStory = async () => {
       expectOk(await panel('places', 'save', TEST_VENUE));
@@ -28,6 +28,25 @@ async function rig(t, cognition, cfg = {}) {
   };
   return { dir, clock, create, ...await create() };
 }
+
+test('pushEvent enables main-chat autoplay and wakes Coo without host cognition', async (t) => {
+  const events = [];
+  const { rpc } = await rig(t, undefined, {}, async (event, options) => { events.push({ event, options }); });
+  const bridge = await arrive(rpc);
+  assert.equal(bridge.autonomy.available, true);
+  assert.equal(bridge.autonomy.driver, 'main-chat');
+  const enabled = expectOk(await rpc('mode', { ...step(bridge), enabled: true }));
+  assert.equal(enabled.autonomy.enabled, true);
+  assert.equal(enabled.autonomy.driver, 'main-chat');
+  assert.equal(enabled.autoplay, true);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].event.type, 'fun_story_autoplay');
+  assert.equal(events[0].event.meta.tripId, enabled.trip.id);
+  assert.match(events[0].event.text, /Coo 主对话以第一人称连续调用 fun_story_act/);
+  assert.match(events[0].event.text, /最后向用户总结/);
+  assert.deepEqual(events[0].options, { deliver: true, trigger: 'flush' });
+  assert.equal((await rpc('status')).autonomy.driver, 'main-chat');
+});
 const step = (s) => ({ tripId: s.trip.id, stamp: s.trip.stamp });
 const withToken = (s) => ({ ...step(s), token: s.autonomy.token });
 const startPayload = (s, card = s.catalog.find((item) => item.id === TEST_STORY.id)) => ({ packId: card.id, revision: card.revision, startStamp: s.startStamp });
@@ -391,7 +410,10 @@ test('explicit import, exact pack, both real branches and independent memories',
   const book = expectOk(await panel('book', 'list'));
   for (const memory of state.memories) {
     assert.ok(book.trips.some(({ id }) => id === memory.id));
-    assert.deepEqual(disk.trips.find(({ id }) => id === memory.id).timeline, memory.timeline);
+    assert.deepEqual(
+      disk.trips.find(({ id }) => id === memory.id).timeline,
+      memory.timeline.map(({ checkpointId, ...rest }) => rest),
+    );
   }
 });
 

@@ -167,6 +167,28 @@ function harness(handler, initial = snapshot()) {
   return { ctx, calls, current, env, aborter };
 }
 
+test('main-chat autonomy refreshes without running host autoplay RPCs', async () => {
+  const initial = snapshot();
+  initial.autonomy = { available: true, driver: 'main-chat', enabled: false, remaining: 8, token: null };
+  const h = harness((method, payload, current) => {
+    if (method === 'mode') {
+      current.autonomy.enabled = payload.enabled;
+      current.autonomy.driver = 'main-chat';
+      current.autonomy.token = payload.enabled ? 'main-chat-token' : null;
+      current.autoplay = payload.enabled;
+      return copy(current);
+    }
+  }, initial);
+  const controller = createStoryController(h.ctx, () => {}, h.env); await flush();
+  await controller.setMode(true); await flush();
+  assert.equal(controller.state.snapshot.autonomy.driver, 'main-chat');
+  assert.equal(controller.state.snapshot.autoplay, true);
+  assert.match(controller.state.notice, /已唤醒 Coo 主对话/);
+  assert.equal(h.calls.some(({ method }) => ['auto', 'decide', 'improvise'].includes(method)), false);
+  assert.ok(h.calls.some(({ method, payload }) => method === 'mode' && payload.enabled === true));
+  controller.dispose();
+});
+
 // A tiny DOM checks actual mountPanel interactions without introducing a package.
 // It deliberately does not pretend to validate real browser layout or rendering.
 test('native bundle exposes only its own story panel', () => {

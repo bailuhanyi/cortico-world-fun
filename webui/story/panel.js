@@ -308,10 +308,14 @@ export function mountPanel(root, ctx) {
           { small: true, pressed: participationFilter === id, key: `participation-${id}` }))),
       note('单人：跟着选项走。双人：你和鱼各有一席，共同选择按故事规则推进。'),
       node('div', { class: 'sw-mode' },
-      node('div', {}, node('strong', {}, '鱼自己玩（宿主接口）'), node('small', {}, '默认开启；关掉后由你跟着选项玩，开演后也能随时接管。')),
+      node('div', {}, node('strong', {}, snapshot.autonomy.driver === 'main-chat' ? '鱼自己玩（Coo 主对话）' : '鱼自己玩（宿主接口）'),
+        node('small', {}, snapshot.autonomy.driver === 'main-chat' ? '打开后由 Coo 主对话替她单独演到结束；你随时可以接管。' : '默认开启；关掉后由你跟着选项玩，开演后也能随时接管。')),
       node('button', { type: 'button', class: 'sw-switch', role: 'switch', 'aria-label': '出发后开启鱼自己游玩', 'aria-checked': String(autoPreset && snapshot.autonomy.available),
         disabled: !snapshot.autonomy.available || Boolean(snapshot.trip), 'data-focus': 'auto-preset', onclick: () => { autoPreset = !autoPreset; render(); } })),
-      note(snapshot.autonomy.available ? '无需填写外部主持地址或密钥。关闭窗口、切走页面或遇到错误时会暂停。' : text(snapshot.autonomy.reason, '自主游玩暂不可用，手动玩法不受影响。'))] });
+      note(snapshot.autonomy.available
+        ? snapshot.autonomy.driver === 'main-chat' ? '由 Coo 主对话接着推进，不依赖宿主认知接口；你随时可以接管。'
+          : '无需填写外部主持地址或密钥。关闭窗口、切走页面或遇到错误时会暂停。'
+        : text(snapshot.autonomy.reason, '自主游玩暂不可用，手动玩法不受影响。'))] });
     const freeNotice = snapshot.showFreeDefault && !freeNoticeAcknowledged
       ? node('div', { class: 'sw-notice', role: 'status' }, note('自由故事已默认开启，可在高级里关掉。'),
         button('知道了', async () => {
@@ -504,6 +508,7 @@ export function mountPanel(root, ctx) {
     const subtitle = free.ended ? '这一段已经收尾'
       : capped ? '这一段的回合说完了'
         : autonomy.available !== true ? '角色接口不可用，这一趟只能你来'
+          : autonomy.driver === 'main-chat' ? checked ? '已唤醒 Coo 主对话，她正在自己演；随时可关掉接管' : '打开后由 Coo 主对话替她单独演到结束；你随时可以接管'
           : running ? '她正在自己往下走'
             : checked ? '她自己往下走；你打一句，就接过来了'
               : '关着：每一回合等你说';
@@ -717,6 +722,7 @@ export function mountPanel(root, ctx) {
     const stopped = Boolean(snapshot.autonomy.stop);
     const modeSubtitle = stopped
       ? (snapshot.autonomy.canContinue ? '这一段走完了，可以再来一段' : '这一段走完了，等你收尾')
+      : snapshot.autonomy.driver === 'main-chat' ? checked ? '已唤醒 Coo 主对话，她正在自己演；随时可关掉接管' : '打开后由 Coo 主对话替她单独演到结束；你随时可以接管'
       : running ? '这一趟，由鱼自己决定'
         : checked ? ((joint?.seat ?? current.actor) === 'owner' ? '轮到你选择；选完鱼会接着走' : '鱼会接着往下走')
           : (joint?.seat ?? current.actor) === 'fish' ? '这一步等鱼提交，可以去聊天里让她说'
@@ -725,8 +731,10 @@ export function mountPanel(root, ctx) {
       autoplaySwitch(state)));
     modeCard.append(batchControls(state));
     modeCard.append(note(checked
-      ? '这是一次持久偏好：轮到你时会暂停，你选完鱼会接着走；切走页面只暂停当下。关掉开关即可接管。'
-      : '打开后鱼会自己往下走；轮到你时暂停，随时可以接管。'));
+      ? snapshot.autonomy.driver === 'main-chat' ? '已唤醒 Coo 主对话，她正在自己演；随时可关掉接管。'
+        : '这是一次持久偏好：轮到你时会暂停，你选完鱼会接着走；切走页面只暂停当下。关掉开关即可接管。'
+      : snapshot.autonomy.driver === 'main-chat' ? '打开后由 Coo 主对话替她单独演到结束；你随时可以接管。'
+        : '打开后鱼会自己往下走；轮到你时暂停，随时可以接管。'));
     if (snapshot.autonomy.reason && snapshot.autonomy.available) modeCard.append(note(snapshot.autonomy.reason));
     if (snapshot.autonomy.remaining !== undefined) modeCard.append(node('div', { class: 'sw-budget' }, node('span', {}, '本趟剩余预算'), node('b', {}, `${text(snapshot.autonomy.remaining)} 步${Number.isInteger(snapshot.autonomy.remainingCalls) ? ` · ${snapshot.autonomy.remainingCalls} 次决定` : ''}${Number.isInteger(snapshot.autonomy.segment) ? ` · 第 ${snapshot.autonomy.segment} 段` : ''}`)));
     if (snapshot.autonomy.canContinue) {

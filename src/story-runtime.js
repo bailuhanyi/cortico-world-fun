@@ -298,6 +298,7 @@ export class StoryRuntime {
       : !outing && pendingRoute ? (nextStop
         ? `还有一条旧联程未结束；可用 fun_go 的 place 前往「${nextStop.placeName}」，或选择别处出发以停止旧联程。`
         : '还有一条旧联程未结束；用 fun_go 选择地点继续，旧联程会保留为已停止。') : undefined;
+    const hasPushEvent = typeof this.#ctx.getHost()?.pushEvent === 'function';
     return {
       ok: true, trip, conflict, party: normalizeStoryParty(party), savedParty: state.party,
       showFreeDefault: this.#ctx.getConfig()?.funStoryFree === true && state.notices?.freeDefaultOn !== true,
@@ -312,8 +313,36 @@ export class StoryRuntime {
         auto: this.#ctx.getConfig()?.funStoryAutoImages === true, masterOn: this.#ctx.getConfig()?.funStoryImages === true },
       dm: { ...this.#dm.view(trip, this.#storySecrets?.status?.available ? { request() {} } : this.#ctx.getHost()?.cognition, this.#ctx.getConfig()?.funStoryDM === true),
         api: this.#storySecrets?.status ?? { saved: false, supported: process.platform === 'win32', available: false, apiUrlMask: '', apiKeyMask: '', model: '' } },
-      autonomy: this.#autonomy.view(trip, this.#ctx.getHost()?.cognition, now, token, this.autoLimits()),
+      autonomy: this.#autonomy.view(trip, this.#ctx.getHost()?.cognition, now, token, this.autoLimits(), hasPushEvent),
     };
+  }
+
+  storyAutoplayEvent(status) {
+    const trip = status?.trip;
+    if (!trip) return null;
+    const mode = trip.mode === 'free' ? 'free' : 'choice';
+    const recent = mode === 'free' ? (trip.free?.log ?? []).slice(-6) : (trip.events ?? []).slice(-6);
+    const options = trip.pending?.options ?? [];
+    const turnsLeft = mode === 'free' ? trip.free?.turnsLeft ?? null : status.autonomy?.remaining ?? null;
+    const meta = {
+      tripId: trip.id, stamp: trip.stamp, mode, title: trip.title, placeName: trip.placeName,
+      turnsLeft, authorNote: trip.authorNote ?? '', activeLore: trip.activeLore ?? [],
+      ...(recent.length ? { recent } : {}), ...(options.length ? { options } : {}),
+    };
+    const context = options.length ? `当前待选：${options.map(({ id, label }) => `${id}：${label}`).join(' / ')}`
+      : recent.length ? `最近剧情：${JSON.stringify(recent)}` : '最近剧情：暂无；请先读取当前故事状态。';
+    return {
+      type: 'fun_story_autoplay', source: this.#ctx.getId(), senderKey: 'fun-story-autoplay', origin: 'internal',
+      ts: new Date(this.#ctx.now()).toISOString(),
+      text: `主人在故事面板打开了鱼自己玩。请由 Coo 主对话以第一人称连续调用 fun_story_act 推进这段单人故事，直到故事结束或遇到用户回合、本段上限或自主额度上限；不要等待面板循环。每次调用都使用当前 tripId 与 stamp，最后向用户总结这一趟经历。\n${context}`,
+      meta,
+    };
+  }
+
+  async pushStoryAutoplay(status) {
+    const event = this.storyAutoplayEvent(status);
+    if (!event) return false;
+    return this.#ctx.pushPanelEvent(event);
   }
 
   async commitStoryAction(identity, action, trip, actor, details, run) {
@@ -465,12 +494,16 @@ export class StoryRuntime {
       // 用户说「让鱼自己玩」是一次持久偏好：即使此刻是用户回合（duo），也先记住，
       // 轮到鱼时面板会自动续上；授权租约仍然只在真正能推进时才发。
       // 但如果是额度用完、认知接口不可用这类"现在就不行"的原因，仍按失败返回，别给假开关。
-      const grant = this.#autonomy.enable(trip, this.#ctx.getHost()?.cognition, this.#ctx.now(), this.autoLimits());
+      const hasPushEvent = typeof this.#ctx.getHost()?.pushEvent === 'function';
+      const driver = this.#autonomy.view(trip, this.#ctx.getHost()?.cognition, this.#ctx.now(), payload.token, this.autoLimits(), hasPushEvent).driver;
+      const grant = this.#autonomy.enable(trip, this.#ctx.getHost()?.cognition, this.#ctx.now(), this.autoLimits(), hasPushEvent);
       const ownerTurn = trip.actor === 'owner' && typeof this.#ctx.getHost()?.cognition?.request === 'function';
       if (!grant.ok && !ownerTurn) return grant;
       run.autoplay = true;
       await this.#ctx.commitState(next);
-      return grant.ok ? this.storyStatus(grant.token) : { ...this.storyStatus(), autoplay: true };
+      const status = grant.ok ? this.storyStatus(grant.token) : { ...this.storyStatus(), autoplay: true };
+      if (driver === 'main-chat' && grant.ok) await this.pushStoryAutoplay(status);
+      return status;
     }
     if (method === 'segment') {
       if (payload.confirm !== true) return storyFailure('开新的一段要你明确点一次：确认后带 confirm: true 再调。');
@@ -481,7 +514,17 @@ export class StoryRuntime {
       if (!next.session?.storyRun) return storyFailure('当前没有进行中的故事。');
       next.session.storyRun.budget = proceeded.budget;
       await this.#ctx.commitState(next);
-      return this.storyStatus();
+      let status = this.storyStatus();
+      const hasPushEvent = typeof this.#ctx.getHost()?.pushEvent === 'function';
+      const driver = this.#autonomy.view(status.trip, this.#ctx.getHost()?.cognition, this.#ctx.now(), undefined, this.autoLimits(), hasPushEvent).driver;
+      if (driver === 'main-chat' && next.session.storyRun.autoplay === true) {
+        const grant = this.#autonomy.enable(status.trip, this.#ctx.getHost()?.cognition, this.#ctx.now(), this.autoLimits(), hasPushEvent);
+        if (grant.ok) {
+          status = this.storyStatus(grant.token);
+          await this.pushStoryAutoplay(status);
+        }
+      }
+      return status;
     }
     if (payload.dmProposalId !== undefined) {
       const proposal = this.#dm.validateApply(trip, payload.dmProposalId);

@@ -251,6 +251,7 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
     const autonomy = state.snapshot?.autonomy;
     return alive() && !hidden() && state.ready && !state.loading && !state.recovering && !state.busy
       && !mutationJob && !modeJob && !pauseJob && state.autoplay && autonomy?.enabled && autonomy.token
+      && autonomy.driver !== 'main-chat'
       && !autonomy.stop && current?.state === 'active' && current.actor !== 'owner'
       && !(current.pending?.actor === 'joint' && current.actor !== 'fish')
       && !current.blocked && !['close', 'blocked', 'resume'].includes(current.step)
@@ -335,8 +336,9 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
         }
         ++requestVersion;
         apply(snapshot);
-        state.autoAuthorized = enabled && snapshot.autonomy.enabled === true;
-        if (enabled && !state.autoAuthorized) state.notice = snapshot.autonomy.reason ?? '自主游玩没有开启。';
+        state.autoAuthorized = enabled && snapshot.autonomy.enabled === true && snapshot.autonomy.driver !== 'main-chat';
+        if (enabled && snapshot.autonomy.driver === 'main-chat') state.notice = '已唤醒 Coo 主对话，她会自己推进；你随时可以关掉接管。';
+        if (enabled && !state.autoAuthorized && snapshot.autonomy.driver !== 'main-chat') state.notice = snapshot.autonomy.reason ?? '自主游玩没有开启。';
       } catch (error) { if (alive()) await recover(error); }
       finally {
         if (modeJob === job) modeJob = null;
@@ -386,7 +388,7 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
     mutationJob = job;
     emit();
     await job;
-    if (state.autoplay && !state.recovering) await setMode(true);
+    if (state.autoplay && !state.recovering && state.snapshot?.autonomy?.driver !== 'main-chat') await setMode(true);
   }
 
   /** 鱼这一步没法自己决定时，由用户显式替她选；回执会记 substituted。 */

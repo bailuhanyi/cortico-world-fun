@@ -184,17 +184,19 @@ export class StoryAutonomy {
     return '';
   }
 
-  view(trip, cognition, now, token, rawLimits) {
+  view(trip, cognition, now, token, rawLimits, hasPushEvent = false) {
     const limits = autoLimits(rawLimits);
     const budget = storyBudget(trip?.budget);
-    const available = typeof cognition?.request === 'function';
+    const hasCognition = typeof cognition?.request === 'function';
+    const driver = hasCognition ? 'host' : hasPushEvent ? 'main-chat' : 'none';
+    const available = driver !== 'none';
     const active = trip?.state === 'active';
     const enabled = Boolean(available && active && trip?.actor !== 'owner' && this.#matches(trip.id, token, now));
     const stop = active ? budgetStop(budget, limits, { step: trip.step, stamp: trip.stamp }) : null;
     const segmentsLeft = Math.max(0, AUTO_SEGMENTS - 1 - budget.segment);
     const canContinue = Boolean(stop && ['move', 'choose', 'close', 'say'].includes(trip.step) && segmentsLeft > 0);
     return {
-      available, enabled, limit: { steps: limits.steps, calls: limits.calls },
+      available, driver, enabled, limit: { steps: limits.steps, calls: limits.calls },
       remaining: Math.max(0, limits.steps - budget.steps), remainingCalls: Math.max(0, limits.calls - budget.calls),
       segment: budget.segment + 1, segmentsLeft, canContinue, ...(stop ? { stop } : {}),
       canSubstitute: Boolean(trip?.step === 'choose' && trip?.actor === 'fish' && (stop === 'calls' || stop === 'attempts')),
@@ -218,8 +220,8 @@ export class StoryAutonomy {
     if (this.#lease?.tripId === tripId && this.#lease?.token === token) this.clear();
   }
 
-  enable(trip, cognition, now, rawLimits) {
-    if (typeof cognition?.request !== 'function') return storyFailure('自主游玩暂不可用：当前角色没有开放宿主认知接口。');
+  enable(trip, cognition, now, rawLimits, hasPushEvent = false) {
+    if (typeof cognition?.request !== 'function' && !hasPushEvent) return storyFailure('自主游玩暂不可用：当前角色没有开放宿主认知接口。');
     if (trip?.actor === 'owner') return storyFailure('当前是用户回合，鱼的自主模式不会代替用户选择。');
     if (!['move', 'choose', 'close', 'say'].includes(trip.step)) return storyFailure('当前步骤无法自动推进。');
     if (this.#lease?.tripId === trip.id && now < this.#lease.expires) return storyFailure('另一窗口已开启自主游玩。可切换到手动推进，或稍后重试。');
