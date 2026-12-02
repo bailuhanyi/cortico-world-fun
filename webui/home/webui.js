@@ -27,22 +27,11 @@ const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.
 const PICKER_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
 /** 按内容寻址的图片引用缓存：切回面板不重复拉同一张图。 */
 const artCache = new Map();
-/**
- * 纪念品摆件：先不摆。
- *
- * 0.7.0 的摆法是按百分比落在房间上，图标会压在空白房间的说明文字和角色身上；
- * 等排版与素材（图标、摆位、可拖）完善了再打开。数据和接口都还在：
- * `fun_home_state` 的 `keepsakes` 照常返回，改回 true 就恢复渲染。
- */
-const SHOW_KEEPSAKES = false;
-/** 纪念品固定摆位：票根/杂项→书架、杯子→茶几、玩偶→沙发边、花草→窗台。 */
-const KEEPSAKE_SLOTS = {
-  ticket: { left: 50, top: 40, icon: '🎫' },
-  shelf: { left: 55, top: 44, icon: '🧩' },
-  cup: { left: 47, top: 70, icon: '☕' },
-  doll: { left: 85, top: 72, icon: '🧸' },
-  plant: { left: 16, top: 58, icon: '🪴' },
-};
+const HOME_SLOTS = [
+  { id: 'windowsill', label: '窗台', left: 16, top: 58, icon: '🪴' },
+  { id: 'desk', label: '书桌', left: 50, top: 40, icon: '🎫' },
+  { id: 'cabinet', label: '矮柜', left: 84, top: 58, icon: '🧸' },
+];
 
 function monthDay(day) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day ?? ''));
@@ -548,27 +537,24 @@ export function mountHome(ctx) {
 
     if (snapshot.room.note) stage.append(el(document, 'p', { class: 'fhm-note', text: snapshot.room.note }));
 
-    // 纪念品：最新 3–5 件按类别落固定摆位；点一下只读气泡，不发任何写请求。
-    // 先不摆（见 SHOW_KEEPSAKES）；数据和接口都还在。
-    const used = {};
+    // 只显示玩家已保存到固定槽位的纪念品；点击气泡仅展开只读说明。
     const bubbles = [];
-    for (const item of (SHOW_KEEPSAKES ? snapshot.keepsakes ?? [] : [])) {
-      const slot = KEEPSAKE_SLOTS[item.category] ?? KEEPSAKE_SLOTS.shelf;
-      const offset = used[item.category] ?? 0;
-      used[item.category] = offset + 1;
-      const left = slot.left + offset * 3;
-      const top = slot.top + offset * 3;
+    for (const slot of HOME_SLOTS) {
+      const item = snapshot.keepsakeSlots?.[slot.id];
+      if (!item) continue;
+      const left = slot.left;
+      const top = slot.top;
       const bubble = el(document, 'span', {
         class: 'fhm-keepsake-bubble',
         hidden: true,
-        text: `${item.name} · 来自${item.placeName}${monthDay(item.day) ? ` · ${monthDay(item.day)}` : ''}`,
+        text: `${slot.label}：${item.name} · 来自${item.placeName}${monthDay(item.day) ? ` · ${monthDay(item.day)}` : ''}`,
         style: `left:${left}%;top:${top}%`,
       });
       bubbles.push(bubble);
       stage.append(el(document, 'button', {
         type: 'button',
         class: 'fhm-keepsake',
-        'aria-label': `${item.name}，来自${item.placeName}`,
+        'aria-label': `${slot.label}：${item.name}，来自${item.placeName}`,
         title: `${item.name} · 来自${item.placeName}`,
         text: slot.icon,
         style: `left:${left}%;top:${top}%`,
@@ -1162,6 +1148,59 @@ export function mountHome(ctx) {
       el(document, 'span', { class: 'fhm-fine', text: '只显示你写的，不会自动变成她做过的事' }));
   }
 
+  function renderKeepsakes() {
+    const items = snapshot.keepsakes ?? [];
+    const controls = HOME_SLOTS.map((slot) => {
+      const current = snapshot.keepsakeSlots?.[slot.id];
+      const selected = current ? items.findIndex((item) => item.name === current.name && item.placeName === current.placeName && item.day === current.day) : -1;
+      const select = el(document, 'select', { 'aria-label': `${slot.label}纪念品`, disabled: readOnly() || busy });
+      select.append(el(document, 'option', { value: '', text: '先不摆' }));
+      items.forEach((item, index) => select.append(el(document, 'option', {
+        value: String(index), text: `${item.name} · ${item.placeName}`, selected: index === selected,
+      })));
+      return { slot, select };
+    });
+    return el(document, 'div', { class: 'fhm-plan' },
+      el(document, 'span', { class: 'fhm-plan-label', text: '纪念品摆件（最多 3 件）' }),
+      ...controls.map(({ slot, select }) => el(document, 'label', {}, `${slot.label} `, select)),
+      el(document, 'button', {
+        type: 'button', text: '保存摆放', disabled: readOnly() || busy,
+        onclick: () => {
+          const slots = {};
+          for (const { slot, select } of controls) {
+            if (select.value !== '') {
+              const item = items[Number(select.value)];
+              if (item) slots[slot.id] = { name: item.name, placeName: item.placeName, day: item.day ?? '' };
+            }
+          }
+          void write('setKeepsakeSlots', { slots, revision: snapshot.revision }, '摆件放好了。');
+        },
+      }),
+      el(document, 'span', { class: 'fhm-fine', text: '固定窗台、书桌、矮柜；可随时清空，不支持拖动。' }));
+  }
+
+  function renderWish() {
+    const input = el(document, 'textarea', {
+      maxlength: '40', rows: '1', placeholder: '写一条小心愿（最多 40 字）',
+      'aria-label': '当前小心愿', disabled: readOnly() || busy,
+    });
+    input.value = view.wishDraft ?? snapshot.wish ?? '';
+    input.addEventListener('input', () => { view.wishDraft = input.value; });
+    return el(document, 'div', { class: 'fhm-plan' }, input,
+      el(document, 'button', {
+        type: 'button', text: '保存心愿', disabled: readOnly() || busy,
+        onclick: () => void write('setWish', { wish: input.value, revision: snapshot.revision }, '小心愿记下了。').then((result) => {
+          if (result) { view.wishDraft = null; render(); }
+        }),
+      }),
+      el(document, 'button', {
+        type: 'button', text: '清除', disabled: readOnly() || busy || !snapshot.wish,
+        onclick: () => void write('setWish', { wish: '', revision: snapshot.revision }, '小心愿清除了。').then((result) => {
+          if (result) { view.wishDraft = null; render(); }
+        }),
+      }));
+  }
+
   function render() {
     if (disposed) return;
     const head = el(document, 'header', { class: 'fhm-head' },
@@ -1201,7 +1240,7 @@ export function mountHome(ctx) {
     refs.syncPlacementInputs = null;
     const tools = el(document, 'details', { class: 'fhm-tools' },
       el(document, 'summary', { class: 'fhm-tools-summary', text: '布置与回忆' }),
-      renderActions(), renderDress(), renderSnapshots(), renderPlan(), renderPending(),
+      renderActions(), renderDress(), renderSnapshots(), renderKeepsakes(), renderWish(), renderPlan(), renderPending(),
       el(document, 'p', { class: 'fhm-foot', text: '出门在『自己去逛』，故事在『故事手账』' }));
     tools.open = view.toolsOpen;
     refs.tools = tools;

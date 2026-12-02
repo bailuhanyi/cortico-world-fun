@@ -308,6 +308,27 @@ test('位置微调：只存提交的活动，坐标/缩放越界拒绝；恢复�
   assert.deepEqual(reset.placements, {});
 });
 
+test('固定纪念品槽位与一条小心愿可保存、清空并保持旧版本读取', async (t) => {
+  const { room } = await home(t);
+  let state = await room.snapshot();
+  state = await room.setKeepsakeSlots({ windowsill: { name: '鲸鱼挂件', placeName: '海洋馆', day: '2026-11-20' } }, state.revision);
+  state = await room.setWish('去海洋馆', state.revision);
+  assert.equal(state.version, 3);
+  assert.deepEqual(state.keepsakeSlots.windowsill, { name: '鲸鱼挂件', placeName: '海洋馆', day: '2026-11-20' });
+  assert.equal(state.wish, '去海洋馆');
+  await assert.rejects(room.setKeepsakeSlots({ sofa: { name: '无效', placeName: '家' } }, state.revision), (error) => error.code === 'INVALID_ROOM');
+  await assert.rejects(room.setWish('愿望'.repeat(21), state.revision), (error) => error.code === 'INVALID_ROOM');
+  const backup = await room.exportRoom();
+  const { room: restored } = await home(t);
+  await restored.importRoom(backup);
+  assert.equal((await restored.snapshot()).wish, '去海洋馆');
+  assert.deepEqual((await restored.snapshot()).keepsakeSlots, state.keepsakeSlots);
+  state = await room.setKeepsakeSlots({}, state.revision);
+  state = await room.setWish('', state.revision);
+  assert.deepEqual(state.keepsakeSlots, {});
+  assert.equal(state.wish, '');
+});
+
 test('前景层：按内容寻址落盘，readArt 取得到；恢复默认保留图片', async (t) => {
   const { room, art } = await home(t);
   const next = await room.setForeground(dataUrl(OTHER_PNG), 0);

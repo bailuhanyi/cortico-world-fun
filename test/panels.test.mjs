@@ -2127,5 +2127,73 @@ test('珍藏柜地点筛选只影响展示柜，刷新保留地点与焦点', as
   assert.deepEqual(calls.map(({ method }) => method), ['list', 'list']);
 });
 
+test('出游心愿条显示当前位置并一键顺势出发', async () => {
+  const fixture = await mountPanels();
+  const data = await fixture.decl.invoke('places', 'list', []);
+  const wishPlace = data.places.find((place) => place.state !== 'closed');
+  data.wish = wishPlace.name;
+  data.outing = { ...data.outing, available: true };
+  let outingArgs;
+  const { root } = await mountView('places', data, { outingGo: (args) => {
+    outingArgs = args[0];
+    return { ok: true, text: '已出发。' };
+  } });
+  const wish = root.querySelector('.fun-wish');
+  assert.match(wish.textContent, new RegExp(wishPlace.name));
+  const button = wish.findByText('顺势出发');
+  assert.ok(button);
+  button.fire();
+  await waitFor(() => outingArgs, '心愿快捷出发');
+  assert.equal(outingArgs.place, wishPlace.id);
+  assert.equal(outingArgs.steps, 1);
+});
+
+test('地点卡片展示熟客度，未踏足时不显示去过字样', async () => {
+  const fixture = await mountPanels();
+  const data = await fixture.decl.invoke('places', 'list', []);
+  const openPlaces = data.places.filter((place) => place.state !== 'closed').slice(0, 4);
+  Object.assign(openPlaces[0], { visitCount: 0, familiarity: '未踏足', recent: true });
+  Object.assign(openPlaces[1], { visitCount: 1, familiarity: '初来乍到' });
+  Object.assign(openPlaces[2], { visitCount: 3, familiarity: '常客' });
+  Object.assign(openPlaces[3], { visitCount: 5, familiarity: '熟门熟路' });
+  const { root } = await mountView('places', data);
+  const cardFor = (place) => root.querySelectorAll('.fun-card').find((card) => card.getAttribute('data-place-id') === place.id);
+  assert.doesNotMatch(cardFor(openPlaces[0]).textContent, /去过/);
+  assert.match(cardFor(openPlaces[1]).textContent, /初来乍到/);
+  assert.match(cardFor(openPlaces[2]).textContent, /常客/);
+  assert.match(cardFor(openPlaces[3]).textContent, /熟门熟路/);
+});
+
+test('行程卡高亮明信片，详情可复制或只读查看本地配图提示', async () => {
+  const trip = tripFixture({ postcard: '沿湖散步的好天气。', events: ['遇见一只白鹭'], souvenirs: ['银杏书签'] });
+  const { root } = await mountView('book', albumFixture([trip]));
+  const card = root.querySelector('.fun-ticket');
+  assert.match(card.querySelector('.fun-postcard').textContent, /沿湖散步的好天气/);
+  card.findByText('查看详情').fire();
+  const detail = root.querySelector('.fun-trip-detail');
+  const copy = detail.findByText('复制配图提示');
+  assert.ok(copy);
+  copy.fire();
+  const prompt = detail.querySelector('.fun-image-prompt');
+  assert.equal(prompt.hidden, false);
+  assert.match(prompt.value, /地点：公园/);
+  assert.match(prompt.value, /事件：遇见一只白鹭/);
+  assert.match(prompt.value, /纪念品：银杏书签/);
+});
+
+test('珍藏柜顶部展示全地点踏足数量、纪念品总数与探索进度条', async () => {
+  const data = { ok: true, total: 1, pieces: 3, places: 1, completePlaces: 0, visitedPlaces: 1,
+    byPlace: [], items: [], progress: [
+      { placeId: 'park', placeName: '公园', visits: 1, percent: 50 },
+      { placeId: 'museum', placeName: '博物馆', visits: 0, percent: 0 },
+    ] };
+  const { root } = await mountView('shelf', data);
+  const progress = root.querySelector('.fun-global-progress');
+  assert.match(progress.textContent, /已踏足 1 \/ 2 处地点/);
+  assert.match(progress.textContent, /收集 3 件纪念品/);
+  assert.equal(progress.querySelector('progress').getAttribute('max'), 2);
+  assert.equal(progress.querySelector('progress').getAttribute('value'), 1);
+});
+
 registerOutingTests({ test, mountPanels, waitFor });
 report();

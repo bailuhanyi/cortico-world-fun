@@ -57,7 +57,7 @@ test('空数据：不硬摆纪念品、没有未完行程、没有心愿；房�
   assert.equal(state.ok, true, state.error);
   assert.deepEqual(state.keepsakes, []);
   assert.equal(state.resume, null);
-  assert.equal(Object.hasOwn(state, 'wish'), false);
+  assert.equal(state.wish, '');
   assert.equal(state.activities.length, 10);
 });
 
@@ -151,7 +151,7 @@ test('旧心愿保留在存档，但不再进入家面板状态', async (t) => {
     seed: { day: '2026-11-22', session: null, draft: null, trips: [], wishes },
   });
   const state = await call('state');
-  assert.equal(Object.hasOwn(state, 'wish'), false);
+  assert.equal(state.wish, '');
   assert.deepEqual(JSON.parse(await readFile(stateFile, 'utf8')).wishes, wishes);
 });
 

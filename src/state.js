@@ -323,6 +323,9 @@ function normalizeTrip(raw, fallbackId = '') {
     leftDay: DAY_RE.test(text(raw.leftDay, 10)) ? text(raw.leftDay, 10) : '',
     /** 回家时说的那一句（和 `visited[].note` 不是一回事：那是逛某处时记的）。 */
     note: text(raw.note, 120),
+    ...(Number.isSafeInteger(raw.visitCount) && raw.visitCount > 0 ? { visitCount: raw.visitCount } : {}),
+    ...(text(raw.familiarity, 20) ? { familiarity: text(raw.familiarity, 20) } : {}),
+    ...(text(raw.postcard, 200) ? { postcard: text(raw.postcard, 200) } : {}),
     favorite: raw.favorite === true,
     // 自动出门的标记：稀疏写入，老行程没有这个键就还是原样。
     ...(raw.auto === true ? { auto: true } : {}),

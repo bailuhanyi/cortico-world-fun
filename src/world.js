@@ -81,6 +81,8 @@ export class FunWorld {
       completedStoryIds: (...args) => this.#story.completedStoryIds(...args),
       generateImage: (...args) => this.#story.generateImage(...args),
       getConfig: () => this.cfg,
+      completeHomeWish: (...args) => this.#home?.completeWish(...args) ?? false,
+      hasHomeWish: (...args) => this.#home?.hasWish(...args) ?? false,
       getId: () => this.id,
       getLanguage: () => this.language,
       getOverrides: (...args) => this.#locations.getOverrides(...args),
@@ -670,7 +672,7 @@ export class FunWorld {
       this.#ensureStarted();
       const payload = args?.[0] ?? {};
       if (panel === 'home') return await this.#home.invokeHome(method, payload);
-      if (panel === 'outing' && method === 'outingPlan') return this.#outing.outingPlan();
+      if (panel === 'outing' && method === 'outingPlan') return { ...this.#outing.outingPlan(), wish: await this.#home.currentWish() };
       if (panel === 'outing' && method === 'outingGo') return await this.#outing.outingGo(payload);
       if (panel === 'outing' && ['locationList', 'locationGet', 'locationCover', 'locationPreviewImport', 'locationCommitImport', 'locationCreate', 'locationUpdate', 'locationRemove', 'locationReset', 'locationResetAll', 'locationSetHome', 'locationSetDefaultStyle', 'locationSetCover', 'locationClearCover', 'locationRestoreImport'].includes(method)) {
         const locationMethod = method.slice('location'.length);
@@ -716,7 +718,7 @@ export class FunWorld {
       }
       if (panel === 'places') {
         switch (method) {
-          case 'list': return this.#outing.placesData();
+          case 'list': return { ...this.#outing.placesData(), wish: await this.#home.currentWish() };
           case 'history': return typeof args?.[0]?.placeId === 'string' ? this.#journal.tripLookup({ placeId: args[0].placeId }) : { ok: false, error: '缺少地点 ID。' };
           case 'resume':
           case 'closeDraft': {

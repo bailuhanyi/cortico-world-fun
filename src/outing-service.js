@@ -582,7 +582,20 @@ export class OutingService {
     next.draft = null;
     const venue = this.#ctx.allPlaces().find((v) => v.id === outing.placeId)
       ?? { name: outing.placeName, scene: outing.scene };
+    const priorVisits = this.#ctx.history(outing.placeId, dayIn(this.#ctx.getTimezone(), endAt))?.visitCount ?? 0;
     const closed = closeSession(next, endAt, args?.note, dayIn(this.#ctx.getTimezone(), endAt), this.#ctx.getTimezone());
+    const visitCount = priorVisits + 1;
+    const familiarity = visitCount >= 5 ? '熟门熟路' : visitCount >= 2 ? '常客' : '初来乍到';
+    const fulfilledWish = await this.#ctx.hasHomeWish?.(outing.placeName) ?? false;
+    const postcard = fulfilledWish
+      ? `你终于到了${outing.placeName}，那条小心愿在今天轻轻实现了。`
+      : `今天去了${outing.placeName}${closed.trip.visited.length ? `，走过${closed.trip.visited.slice(0, 2).map((item) => item.area).join('和')}` : ''}，把这段时光收进手账。`;
+    closed.trip.visitCount = visitCount;
+    closed.trip.familiarity = familiarity;
+    closed.trip.postcard = postcard;
+    if (fulfilledWish) closed.trip.wishCompleted = true;
+    // normalizeTrip 保留既有 events 字段；把摘要存进这条兼容字段，重启后仍可由纪念册解码。
+    closed.trip.events.unshift(`${fulfilledWish ? '[postcard:wish]' : '[postcard]'} ${postcard}`);
     const route = (next.routes ?? []).find((r) => r.id === outing.routeId);
     if (route) {
       if (!route.tripIds.includes(closed.trip.id)) route.tripIds.push(closed.trip.id);
@@ -591,6 +604,7 @@ export class OutingService {
       storeRoute(next, route);
     }
     await this.#ctx.commitState(next);
+    if (fulfilledWish) await this.#ctx.completeHomeWish?.(outing.placeName);
 
     const { trip, stayedMin, note } = closed;
     const summary = tripSummary(trip);
@@ -759,6 +773,10 @@ export class OutingService {
         recent: recent.includes(v.id),
         // 去过几次：面板上标「去过 3 次」比什么都不说有用。
         visitCount: this.#ctx.history(v.id, dayIn(tz, now))?.visitCount ?? 0,
+        familiarity: (() => {
+          const count = this.#ctx.history(v.id, dayIn(tz, now))?.visitCount ?? 0;
+          return count >= 5 ? '熟门熟路' : count >= 2 ? '常客' : count >= 1 ? '初来乍到' : '未踏足';
+        })(),
         // 时段：现在处于哪一段、这一处共有哪几段（面板上做「换时间来是另一副样子」的提示）
         phase: phase || null,
         phases: Array.isArray(v.phases) ? v.phases.map((x) => ({

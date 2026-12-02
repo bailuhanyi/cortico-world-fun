@@ -331,7 +331,9 @@ export class JournalService {
       souvenirs: t.souvenirs,
       photos: t.photos,
       ate: (t.ate ?? []).map((x) => ({ item: x.item, verb: x.verb })),
-      events: t.events,
+      events: t.events.filter((event) => !/^\[postcard(?::wish)?\] /u.test(event)),
+      postcard: this.postcardOf(t),
+      wishCompleted: t.events.some((event) => event.startsWith('[postcard:wish] ')),
       choices: t.choices ?? [],
       summary: tripSummary(t),
     }));
@@ -358,6 +360,11 @@ export class JournalService {
       session: session ? { placeName: session.placeName, summary: tripSummary(session) } : null,
       draft: draft ? { placeName: draft.placeName, summary: tripSummary(draft) } : null,
     };
+  }
+
+  postcardOf(trip) {
+    const entry = (trip.events ?? []).find((event) => /^\[postcard(?::wish)?\] /u.test(event));
+    return entry ? entry.replace(/^\[postcard(?::wish)?\] /u, '') : '';
   }
 
   /**

@@ -61,15 +61,16 @@ export class HomeService {
     const resume = draft
       ? { id: draft.id, placeName: draft.placeName ?? '', visited: trip.visited, total: trip.total }
       : null;
-    // 纪念品：本 World 收藏里最新 3–5 件，按类别落固定位置；没有就不摆。
+    // 纪念品选项仅来自本 World 已收藏的物品；玩家自行分配三个固定槽位。
     const keepsakes = collectSouvenirs(this.#ctx.savedTrips(), this.#ctx.getTimezone(), this.#ctx.getState()?.collection)
-      .items.slice(0, 5)
+      .items
       .map((item) => ({
         name: item.name,
         placeName: item.placeName,
         day: item.lastDay,
         category: souvenirCategory(item.name),
       }));
+    const keepsakeSlots = snapshot.keepsakeSlots ?? {};
     const warnings = [snapshot.warning, libraryWarning, this.#ctx.getStateError() ? '行程档案损坏，暂时看不到出门状态。' : '']
       .filter(Boolean);
     // 时段默认：source 还是 default 时，活动由服务端按此刻的小时算，**不写盘**。
@@ -101,11 +102,30 @@ export class HomeService {
       trip,
       resume,
       keepsakes,
+      keepsakeSlots,
+      wish: snapshot.wish ?? '',
       pendingLine,
       phase,
       placements: snapshot.placements ?? {},
       activities: ACTIVITIES.map((id) => ({ id, label: ACTIVITY_LABELS[id], hint: ACTIVITY_HINTS[id] })),
     };
+  }
+
+  async completeWish(placeName) {
+    const current = await this.#home.snapshot();
+    if (current.damaged || !current.wish || current.wish !== placeName) return false;
+    await this.#home.setWish('', current.revision);
+    return true;
+  }
+
+  async hasWish(placeName) {
+    const current = await this.#home.snapshot();
+    return !current.damaged && Boolean(current.wish) && current.wish === placeName;
+  }
+
+  async currentWish() {
+    const current = await this.#home.snapshot();
+    return current.damaged ? '' : (current.wish ?? '');
   }
 
   /**
@@ -197,6 +217,16 @@ export class HomeService {
         case 'clearCharacter': await this.#home.clearCharacter(payload.activity, payload.revision); break;
         case 'saveHotspots': await this.#home.saveHotspots(payload.hotspots, payload.revision); break;
         case 'savePlacements': await this.#home.savePlacements(payload.placements, payload.revision); break;
+        case 'setKeepsakeSlots': {
+          const slots = payload.slots ?? {};
+          const owned = new Set(this.#ctx.savedTrips().flatMap((trip) => (trip.souvenirs ?? []).map((name) => `${name}\u0000${trip.placeName}`)));
+          for (const item of Object.values(slots)) {
+            if (!owned.has(`${item?.name}\u0000${item?.placeName}`)) return { ok: false, error: '只能摆放已经获得的纪念品。' };
+          }
+          await this.#home.setKeepsakeSlots(slots, payload.revision);
+          break;
+        }
+        case 'setWish': await this.#home.setWish(payload.wish, payload.revision); break;
         case 'setPainting': await this.#home.attachPainting(payload.path, payload.revision); break;
         case 'clearPainting': await this.#home.clearPainting(payload.revision); break;
         case 'snapshotSave': {

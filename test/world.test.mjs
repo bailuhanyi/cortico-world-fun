@@ -159,6 +159,40 @@ test('fun_go autoHome 完成后回家归档；未开启时保留原行为', asyn
   assert.equal(JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session, null);
 });
 
+test('安全回家时完成匹配的小心愿，并在行程明信片与地点数据中保留熟客度', async () => {
+  const b = await boot();
+  const home = await b.world.webUi().invoke('home', 'state', []);
+  const wish = await b.world.webUi().invoke('home', 'setWish', [{ wish: '海洋馆', revision: home.revision }]);
+  assert.equal(wish.ok, true, wish.error);
+
+  const first = await b.tool('fun_go')({ place: '海洋馆', autoHome: true });
+  assert.equal(first.autoHomed, true, first.text);
+  let homeState = await b.world.webUi().invoke('home', 'state', []);
+  assert.equal(homeState.wish, '', '安全回家后心愿已清空');
+
+  let book = await b.world.webUi().invoke('book', 'list', []);
+  let trip = book.trips.find((item) => item.id.startsWith(first.tripId));
+  assert.match(trip.postcard, /小心愿.*实现/);
+  assert.equal(trip.wishCompleted, true);
+
+  const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  assert.ok(saved.trips[0].events.some((event) => event.startsWith('[postcard:wish] ')), '摘要用旧行程字段持久化');
+  await b.world.stop();
+  await b.world.start({ log: { info() {}, warn() {} } });
+  book = await b.world.webUi().invoke('book', 'list', []);
+  trip = book.trips.find((item) => item.id.startsWith(first.tripId));
+  assert.match(trip.postcard, /小心愿.*实现/);
+  assert.equal(trip.wishCompleted, true);
+
+  for (let count = 1; count < 5; count++) {
+    const repeat = await b.tool('fun_go')({ place: '海洋馆', autoHome: true });
+    assert.equal(repeat.autoHomed, true, repeat.text);
+  }
+  const place = (await b.world.webUi().invoke('places', 'list', [{ all: true }])).places.find((item) => item.name === '海洋馆');
+  assert.equal(place.visitCount, 5);
+  assert.equal(place.familiarity, '熟门熟路');
+});
+
 test('outingGo 缺少、拒绝或抛错的 pushEvent 不破坏已保存的出游状态', async () => {
   for (const pushEvent of [undefined, () => false, () => ({ ok: false }), () => { throw new Error('host failed'); }, async () => { throw new Error('host rejected'); }]) {
     const warnings = [];

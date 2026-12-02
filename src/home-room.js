@@ -65,6 +65,8 @@ const SNAPSHOT_ID = /^\d{10,20}$/;
 const REF = /^[a-f0-9]{64}\.(?:png|jpg|gif|webp)$/;
 const HOTSPOT_ID = /^[a-z0-9-]{1,32}$/;
 const SOURCES = new Set(['default', 'panel']);
+export const KEEPSAKE_SLOTS = Object.freeze(['windowsill', 'desk', 'cabinet']);
+const MAX_WISH = 40;
 
 /**
  * 时段默认活动（服务端按 Asia/Shanghai 小时算）。
@@ -162,6 +164,22 @@ function placementsOf(placements) {
   return result;
 }
 
+function cleanKeepsakeSlots(value) {
+  if (!isObject(value)) fail('INVALID_ROOM', '纪念品槽位格式不对。');
+  const result = {};
+  for (const [slot, item] of Object.entries(value)) {
+    if (!KEEPSAKE_SLOTS.includes(slot) || !isObject(item)) fail('INVALID_ROOM', '纪念品槽位不认识。');
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    const placeName = typeof item.placeName === 'string' ? item.placeName.trim() : '';
+    const day = typeof item.day === 'string' ? item.day.trim() : '';
+    if (!name || !placeName || name.length > 40 || placeName.length > 40 || day.length > 10) {
+      fail('INVALID_ROOM', '纪念品信息无效。');
+    }
+    result[slot] = { name, placeName, day };
+  }
+  return result;
+}
+
 /** 房间引用的全部图片 digest（去重、稳定顺序）。导出清单和快照缺图判断共用。 */
 function refsOf(state) {
   const refs = [state.art.background, ...Object.values(state.art.characters),
@@ -205,6 +223,20 @@ function canonicalV2(state) {
     placements: placementsOf(state.placements ?? {}),
     updatedAt: state.updatedAt,
   };
+}
+
+function canonicalV3(state) {
+  return {
+    ...canonicalV2(state),
+    version: 3,
+    keepsakeSlots: cleanKeepsakeSlots(state.keepsakeSlots ?? {}),
+    wish: state.wish ?? '',
+  };
+}
+
+function canonicalRoom(state) {
+  return state.wish || Object.keys(state.keepsakeSlots ?? {}).length
+    ? canonicalV3(state) : canonicalV2(state);
 }
 
 /** v1 的形状：没有 placements / foreground / painting，读旧文件时逐字节对得上。 */
@@ -290,7 +322,7 @@ function cleanPlacements(value) {
 
 function readState(raw) {
   if (!isObject(raw)) fail('DAMAGED_ROOM', '房间档案不是一份 JSON 对象。');
-  if (raw.version !== 1 && raw.version !== 2) fail('DAMAGED_ROOM', '房间档案版本不认识。');
+  if (raw.version !== 1 && raw.version !== 2 && raw.version !== 3) fail('DAMAGED_ROOM', '房间档案版本不认识。');
   if (!isObject(raw.room) || !isObject(raw.art) || !isObject(raw.art.characters)
     || !Array.isArray(raw.art.hotspots)) fail('DAMAGED_ROOM', '房间档案缺少字段。');
   const version = raw.version;
@@ -308,13 +340,15 @@ function readState(raw) {
       background: raw.art.background ?? '',
       characters: raw.art.characters,
       hotspots: cleanHotspots(raw.art.hotspots),
-      foreground: version === 2 ? raw.art.foreground ?? '' : '',
-      painting: version === 2 ? raw.art.painting ?? '' : '',
+      foreground: version >= 2 ? raw.art.foreground ?? '' : '',
+      painting: version >= 2 ? raw.art.painting ?? '' : '',
     },
-    placements: version === 2 ? cleanPlacements(raw.placements ?? {}) : {},
+    placements: version >= 2 ? cleanPlacements(raw.placements ?? {}) : {},
+    keepsakeSlots: version === 3 ? cleanKeepsakeSlots(raw.keepsakeSlots ?? {}) : {},
+    wish: version === 3 ? raw.wish : '',
     updatedAt: raw.updatedAt ?? null,
   };
-  const expected = version === 1 ? canonicalV1(state) : canonicalV2(state);
+  const expected = version === 1 ? canonicalV1(state) : version === 2 ? canonicalV2(state) : canonicalV3(state);
   if (JSON.stringify(expected) !== JSON.stringify(raw)) fail('DAMAGED_ROOM', '房间档案损坏，已保留原文件。');
 
   const okActivity = ACTIVITIES.includes(state.room.activity);
@@ -325,13 +359,15 @@ function readState(raw) {
     && state.room.note.length <= MAX_NOTE && !/[\u0000-\u001f\u007f]/u.test(state.room.note);
   const okPlan = typeof state.room.plan === 'string' && state.room.plan === state.room.plan.trim()
     && state.room.plan.length <= MAX_PLAN && !/[\u0000-\u001f\u007f]/u.test(state.room.plan);
+  const okWish = typeof state.wish === 'string' && state.wish === state.wish.trim()
+    && state.wish.length <= MAX_WISH && !/[\u0000-\u001f\u007f]/u.test(state.wish);
   const okBackground = state.art.background === '' || REF.test(state.art.background);
   const okForeground = state.art.foreground === '' || REF.test(state.art.foreground);
   const okPainting = state.art.painting === '' || REF.test(state.art.painting);
   const okCharacters = Object.entries(state.art.characters)
     .every(([activity, ref]) => ACTIVITIES.includes(activity) && REF.test(ref));
   const okUpdated = state.updatedAt === null || (Number.isFinite(state.updatedAt) && state.updatedAt > 0);
-  if (!okActivity || !okSince || !okRevision || !okSource || !okNote || !okPlan
+  if (!okActivity || !okSince || !okRevision || !okSource || !okNote || !okPlan || !okWish
     || !okBackground || !okForeground || !okPainting || !okCharacters || !okUpdated) {
     fail('DAMAGED_ROOM', '房间档案损坏，已保留原文件。');
   }
@@ -494,7 +530,7 @@ export class HomeRoom {
     const since = Number.isFinite(state.room.since) ? state.room.since : null;
     const elapsedMinutes = since === null ? null : Math.max(0, Math.floor((this.#now() - since) / 60000));
     return {
-      version: 2,
+      version: state.wish || Object.keys(state.keepsakeSlots ?? {}).length ? 3 : 2,
       revision: state.revision,
       room: {
         activity: state.room.activity,
@@ -514,6 +550,8 @@ export class HomeRoom {
         painting: state.art.painting,
       },
       placements: placementsOf(state.placements ?? {}),
+      keepsakeSlots: cleanKeepsakeSlots(state.keepsakeSlots ?? {}),
+      wish: state.wish ?? '',
     };
   }
 
@@ -560,7 +598,7 @@ export class HomeRoom {
     if (revision !== state.revision) fail('STALE_ROOM', '房间刚刚被改过，刷新后再试。');
     const draft = clone(state);
     const images = mutate(draft) ?? [];
-    const next = canonicalV2({ ...draft, revision: state.revision + 1, updatedAt: this.#now() });
+    const next = canonicalRoom({ ...draft, revision: state.revision + 1, updatedAt: this.#now() });
     await this.#write(next, images);
     if (collect) await this.#collect(next, state);
     // canonical 会省略空 plan；内存里的状态仍要有这个字段，面板才知道「没有」。
@@ -732,6 +770,17 @@ export class HomeRoom {
     return this.#mutate(revision, (draft) => { draft.placements = list; });
   }
 
+  async setKeepsakeSlots(slots, revision) {
+    const value = cleanKeepsakeSlots(slots ?? {});
+    return this.#mutate(revision, (draft) => { draft.keepsakeSlots = value; });
+  }
+
+  async setWish(wish, revision) {
+    const value = typeof wish === 'string' ? wish.trim() : fail('INVALID_ROOM', '小心愿必须是文字。');
+    if (value.length > MAX_WISH || /[\u0000-\u001f\u007f]/u.test(value)) fail('INVALID_ROOM', '小心愿最多 40 字，不能有控制字符。');
+    return this.#mutate(revision, (draft) => { draft.wish = value; });
+  }
+
   /** 快照目录里的一条记录；图片只留 digest，不复制字节。 */
   async listSnapshots() {
     let entries;
@@ -821,7 +870,7 @@ export class HomeRoom {
     return {
       format: 1,
       exportedAt: this.#now(),
-      room: canonicalV2(state),
+      room: canonicalRoom(state),
       artRefs: refsOf(state),
       snapshots: snapshots.items.map(({ id, data }) => ({ id, data })),
     };
@@ -830,7 +879,7 @@ export class HomeRoom {
   #isEmptyRoom(state, snapshots) {
     return state.revision === 0 && refsOf(state).length === 0
       && state.art.hotspots.length === 0 && Object.keys(state.placements).length === 0
-      && !state.room.note && !state.room.plan && snapshots.items.length === 0;
+      && !state.room.note && !state.room.plan && !state.wish && Object.keys(state.keepsakeSlots ?? {}).length === 0 && snapshots.items.length === 0;
   }
 
   /**
@@ -912,7 +961,7 @@ export class HomeRoom {
           changed.push(name);
         }
       }
-      await atomicWrite(this.#file, JSON.stringify(canonicalV2(next), null, 2));
+      await atomicWrite(this.#file, JSON.stringify(canonicalRoom(next), null, 2));
     } catch (error) {
       for (const name of changed.reverse()) {
         const original = originals.get(name);
@@ -933,6 +982,7 @@ export class HomeRoom {
       draft.room.note = '';
       draft.art.hotspots = [];
       draft.placements = {};
+      draft.keepsakeSlots = {};
     }, { collect: false });
   }
 }

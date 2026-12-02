@@ -16,6 +16,7 @@
 - Phase 1A（后端重构）：`src/world.js` 从 4,185 行拆解到 807 行，按领域拆出 `world-decls.js`、`outing-service.js`、`journal-service.js`、`story-runtime.js`、`place-service.js`、`home-service.js`、`world-utils.js`；`story-secrets.js` 保持未动，DPAPI 加密逻辑完整保留。
 - Phase 1B（前端底座）：新增 `webui/shared/`（主题 Token、通用样式与 5 类组件工厂），四大面板已接入公共样式并保持既有 DOM 选择器与全部测试通过。
 - Phase 2（四大面板翻新）：完成顶栏可收起新手引导横幅；「家」面板突出 2D 舞台与分组工具栏；「自己去逛」新增快捷筛选胶囊、进度卡优化与简化建地点表单；「故事手账」优先引导宿主带玩与选项故事，外部主持收进高级设置并完整保留独立面板 DPAPI 加密密钥机制；「回忆手账」接入共享卡片与空状态引导。
+- Phase 3（玩法加料与 0.9.0 收口）：上线「家」3 个固定槽位纪念品摆件与极简 1 条小心愿（出游该地回家后自动达成）；新增地点熟客度标签（未踏足/初来乍到/常客/熟门熟路）与回家「今日明信片」摘要；「自己去逛」接入小心愿快捷出发条；「回忆手账」珍藏柜新增全图鉴探索进度条与零依赖「复制配图提示」入口；修复 `state.js` 持久化保留 `visitCount`/`familiarity`/`postcard` 与 `webui.js` `replaceChildren` 挂载兼容；版本号升至 `0.9.0` 并更新 `CHANGELOG.md`。
 
 ## 验证命令（在 `E:\deep seek\fun-world`）
 - `npm run build:webui`

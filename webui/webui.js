@@ -189,6 +189,11 @@ const CSS = `
 .fun-ticket{position:relative;border-left:3px solid color-mix(in srgb,var(--f-accent) 55%,var(--f-line));margin-bottom:12px}
 .fun-trip-detail{border-top:1px dashed var(--f-line);margin-top:12px;padding-top:4px}
 .fun-trip-detail .fun-sec{margin-top:10px}.fun-trip-detail p{margin:4px 0;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.fun-postcard{margin:7px 0;padding:9px 12px;border-left:3px solid var(--f-warm);border-radius:8px;background:color-mix(in srgb,var(--f-warm) 10%,var(--f-card));font:italic 13px/1.7 Georgia,"Songti SC",serif;white-space:pre-wrap;overflow-wrap:anywhere}
+.fun-wish{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:12px 15px;border:1px solid color-mix(in srgb,var(--f-warm) 45%,var(--f-line));border-radius:var(--f-round);background:color-mix(in srgb,var(--f-warm) 8%,var(--f-card))}
+.fun-wish-copy{min-width:0}.fun-wish-label{display:block;color:var(--f-dim);font-size:11.5px}.fun-wish-text{margin:2px 0 0;font-weight:650;overflow-wrap:anywhere}.fun-wish button{flex:0 0 auto}
+.fun-global-progress{margin:0 0 14px;padding:12px 15px;border:1px solid var(--f-line);border-radius:var(--f-round);background:var(--f-soft)}.fun-global-progress .fun-progress{margin:8px 0 0}
+.fun-prompt-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}.fun-image-prompt{min-height:92px}.fun-prompt-status{margin:0}
 .fun-visited-history{margin-top:14px}.fun-visited-history>summary{cursor:pointer;padding:8px 0;color:var(--f-dim)}
 .fun-shelf-cabinet{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(180px,100%),1fr));gap:10px;margin-top:12px}
 .fun-keepsake{border:1px solid var(--f-line);border-radius:10px;padding:12px;background:var(--f-soft);min-width:0}
@@ -383,8 +388,23 @@ function rememberFocus(container) {
   };
 }
 
+function tripImagePrompt(trip) {
+  const events = [...new Set([
+    ...(trip.events ?? []),
+    ...(trip.timeline ?? []).filter((entry) => entry.kind === 'event').map((entry) => entry.text),
+    ...(trip.choices ?? []).flatMap((choice) => [choice.event, choice.result]),
+  ].filter((value) => typeof value === 'string' && value.trim()))];
+  const souvenirs = (trip.souvenirs ?? []).filter((value) => typeof value === 'string' && value.trim());
+  return [
+    `地点：${trip.placeName || '未记地点'}`,
+    `事件：${events.join('、') || '未记录'}`,
+    `纪念品：${souvenirs.join('、') || '未记录'}`,
+  ].join('\n');
+}
+
 function tripDetails(trip) {
   const detail = el('section', { class: 'fun-trip-detail', 'aria-label': `${trip.placeName}行程详情` });
+  if (trip.postcard) detail.appendChild(el('div', { class: 'fun-postcard', 'aria-label': '明信片', text: trip.postcard }));
   if (trip.company) detail.appendChild(el('p', { text: `同行 · ${trip.company}` }));
   if (trip.timelineTruncated) detail.appendChild(el('p', { class: 'fun-note', text: '这趟记录较长，时间线保留进门与最近的活动；较早的逐项细节已省略。' }));
   const supplied = Array.isArray(trip.timeline) && trip.timeline.length > 0;
@@ -445,6 +465,26 @@ function tripDetails(trip) {
   }
   if (trip.note) detail.appendChild(el('p', { text: `回家备注 · ${trip.note}` }));
   if (trip.scene) detail.appendChild(el('p', { class: 'fun-dim', text: `生图 scene：${trip.scene}${trip.outfit ? ` · outfits：${trip.outfit}` : ''}` }));
+  const prompt = tripImagePrompt(trip);
+  const promptField = el('textarea', { class: 'fun-image-prompt', rows: '3', readonly: 'readonly', hidden: true, 'aria-label': '配图提示文本' });
+  promptField.value = prompt;
+  const promptStatus = el('span', { class: 'fun-note fun-prompt-status', role: 'status' });
+  detail.appendChild(el('div', { class: 'fun-prompt-actions' },
+    el('button', { type: 'button', class: 'fun-copy-prompt', onclick: async () => {
+      const clipboard = globalThis.navigator?.clipboard;
+      if (typeof clipboard?.writeText === 'function') {
+        try {
+          await clipboard.writeText(prompt);
+          promptStatus.textContent = '配图提示已复制。';
+          return;
+        } catch {}
+      }
+      promptField.hidden = false;
+      promptField.focus?.();
+      promptField.select?.();
+      promptStatus.textContent = '剪贴板暂不可用，可从下方文本框手动复制。';
+    } }, '复制配图提示'), promptStatus));
+  detail.appendChild(promptField);
   return detail;
 }
 
@@ -534,6 +574,19 @@ function mountPlaces(ctx) {
       outingNotify = outingNotifyDefault;
     }
     body.replaceChildren(heading('今天，想去哪儿？', '有些地方适合热闹，有些地方适合慢慢待着。'));
+
+    const wish = typeof data.wish === 'string' ? data.wish.trim() : '';
+    const wishVenue = wish ? (data.places ?? []).find((place) => place.id === wish || place.name === wish
+      || (place.aliases ?? []).includes(wish)) : null;
+    if (wish) body.appendChild(el('section', { class: 'fun-wish', 'aria-label': '当前小心愿' },
+      el('div', { class: 'fun-wish-copy' },
+        el('span', { class: 'fun-wish-label', text: '她此刻的小心愿' }),
+        el('p', { class: 'fun-wish-text', text: wish })),
+      wishVenue && wishVenue.state !== 'closed' ? el('button', {
+        type: 'button', class: 'fun-btn-primary',
+        disabled: data.outing?.available !== true || Boolean(data.session || data.draft || outingAction) ? 'disabled' : null,
+        onclick: () => { outingPlace = wishVenue.id; outingSteps = 1; void goOuting(); },
+      }, '顺势出发') : null));
 
     const draft = data.draft;
     if (draft) {
@@ -702,6 +755,7 @@ function mountPlaces(ctx) {
         el('div', { class: 'fun-hero-body' },
           el('div', { class: 'fun-chips' }, el('span', { class: 'fun-chip fun-chip-on', text: '此刻推荐' }),
             hero.crowdLabel ? el('span', { class: 'fun-chip', text: hero.crowdLabel }) : null,
+            hero.visitCount > 0 && hero.familiarity ? el('span', { class: 'fun-chip fun-familiarity', text: hero.familiarity }) : null,
             hero.phase ? el('span', { class: 'fun-chip', text: hero.phase }) : null),
           el('div', { class: 'fun-card-head' }, el('h3', { class: 'fun-recommend-name', text: hero.name }),
             el('span', { class: 'fun-card-state', text: hero.stateLabel })),
@@ -808,8 +862,9 @@ function mountPlaces(ctx) {
         el('span', { text: p.crowdLabel }),
         el('span', { text: `${p.areaCount} 处可逛` }),
         p.food ? el('span', { class: 'fun-chip fun-chip-ate', text: p.food.verb === '喝' ? '能喝' : '能吃' }) : null,
+        p.visitCount > 0 && p.familiarity ? el('span', { class: 'fun-chip fun-familiarity', text: p.familiarity }) : null,
         p.visitCount > 0 ? el('span', { class: 'fun-chip', text: `去过 ${p.visitCount} 次` }) : null,
-        p.recent ? el('span', { class: 'fun-chip', text: '刚去过' }) : null));
+        p.visitCount > 0 && p.recent ? el('span', { class: 'fun-chip', text: '刚去过' }) : null));
       return node;
     };
 
@@ -1095,6 +1150,7 @@ function mountBook(ctx) {
                 const when = enteredHm === leftHm ? enteredHm : `${enteredHm}–${leftHm}`;
                 return when + (trip.stayedMin ? ` · ${trip.stayedMin} 分钟` : '');
               })() })),
+            trip.postcard ? el('div', { class: 'fun-postcard', 'aria-label': '明信片', text: trip.postcard }) : null,
             el('div', { class: 'fun-trip-sum', text: trip.summary }),
             trip.company ? el('div', { class: 'fun-trip-extras', text: `同行 · ${trip.company}` }) : null,
             el('div', { class: 'fun-trip-actions' },
@@ -1202,6 +1258,16 @@ function mountShelf(ctx) {
     const restoreFocus = rememberFocus(body);
     currentData = data;
     body.replaceChildren(heading('带回来的小东西。', '一件纪念品，连着一处地方，也连着那一天。'));
+    const progressRows = Array.isArray(data.progress) ? data.progress : [];
+    if (progressRows.length) {
+      const visitedPlaces = Number.isFinite(data.visitedPlaces) ? data.visitedPlaces : progressRows.filter((place) => place.visits > 0).length;
+      const placeCount = progressRows.length;
+      const pieces = Number.isFinite(data.pieces) ? data.pieces : 0;
+      body.appendChild(el('section', { class: 'fun-global-progress', 'aria-label': '全图鉴探索进度' },
+        el('div', { text: `已踏足 ${visitedPlaces} / ${placeCount} 处地点 · 收集 ${pieces} 件纪念品` }),
+        el('progress', { class: 'fun-progress', max: placeCount, value: Math.min(visitedPlaces, placeCount),
+          'aria-label': `已踏足 ${visitedPlaces} / ${placeCount} 处地点` })));
+    }
     if (!data.total) {
       body.appendChild(memoryEmpty(ctx, '架子上还什么都没有', '去「自己去逛」带回一件纪念品，这里会记录它来自哪里、连着哪一天。'));
     }
@@ -1405,10 +1471,8 @@ function withOnboarding(mount) {
         } })) }));
     guide.addEventListener('toggle', () => remember(!guide.open));
     const content = node('div', { class: 'fun-panel-content' });
-    ctx.root.replaceChildren(guide, content);
-    const mounted = mount({ ...ctx, root: content });
-    ctx.root.prepend(node('style', { text: SHARED_CSS + CSS }));
-    return mounted;
+    ctx.root.replaceChildren(node('style', { text: SHARED_CSS + CSS }), guide, content);
+    return mount({ ...ctx, root: content });
   };
 }
 

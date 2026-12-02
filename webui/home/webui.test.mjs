@@ -240,7 +240,7 @@ test('恢复默认把活动改回随时段变，已上传的图不删', async (t
   assert.ok(h.calls.some((call) => call.method === 'resetRoom'));
 });
 
-test('纪念品：先不摆（等排版完善），数据仍在 snapshot 里', async (t) => {
+test('纪念品：家里保留三个固定槽位，可从已获得物品中选择', async (t) => {
   const h = await mountHomePanel(t, async ({ world }) => {
     const tool = (name) => world.tools().find((item) => item.name === name).handler;
     await tool('fun_go')({ place: '海洋馆' });
@@ -250,10 +250,26 @@ test('纪念品：先不摆（等排版完善），数据仍在 snapshot 里', a
     await tool('fun_wander')({ buy: '店里的杯垫' });
     await tool('fun_home')({});
   });
-  // 图标会和空白房间的说明文字打架，先把摆件关掉；改回 SHOW_KEEPSAKES=true 才恢复。
-  assert.equal(h.buttons().filter((item) => item.className === 'fhm-keepsake').length, 0);
+  assert.equal(h.root.querySelectorAll('select').filter((item) => item.getAttribute('aria-label')?.endsWith('纪念品')).length, 3);
+  assert.equal(h.buttons().filter((item) => item.textContent === '保存摆放').length, 1);
   const state = await h.world.webUi('zh').invoke('home', 'state', []);
-  assert.equal(state.keepsakes.length, 2, '后端照常返回纪念品，只是面板不摆');
+  assert.equal(state.keepsakes.length, 2, '摆件选项来自已经获得的纪念品');
+  assert.deepEqual(state.keepsakeSlots, {});
+  const selectors = h.root.querySelectorAll('select').filter((item) => item.getAttribute('aria-label')?.endsWith('纪念品'));
+  selectors[0].value = '0';
+  h.button('保存摆放').click();
+  await h.settle();
+  const placed = await h.world.webUi('zh').invoke('home', 'state', []);
+  assert.equal(placed.keepsakeSlots.windowsill.name, placed.keepsakes[0].name);
+  assert.ok(h.calls.some((call) => call.method === 'setKeepsakeSlots'));
+
+  const wish = h.root.querySelectorAll('textarea').find((item) => item.getAttribute('aria-label') === '当前小心愿');
+  assert.ok(wish);
+  wish.value = '去海洋馆';
+  wish.dispatchEvent(new Event('input'));
+  h.button('保存心愿').click();
+  await h.settle();
+  assert.equal((await h.world.webUi('zh').invoke('home', 'state', [])).wish, '去海洋馆');
 });
 
 test('未完行程：显示票笺与继续，继续用同一个 id', async (t) => {
