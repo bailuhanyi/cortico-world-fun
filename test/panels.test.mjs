@@ -304,11 +304,11 @@ test('故事手账：自由故事可收起成一段，作品区另挂页签里',
       .filter((item) => item.querySelector('summary')?.textContent.trim() === '自由故事');
     return found.length ? found[0] : null;
   }, '故事手账的「自由故事」折叠入口');
-  assert.equal(freeFold.open, true, '自由故事默认展开（也能收起）');
+  assert.equal(freeFold.open, false, '自由故事默认收起（也能展开），选项式优先');
   assert.ok(freeFold.querySelector('.sw-story-grid'), '自由故事段里的故事卡仍渲染');
   assert.ok(!root.textContent.includes('更多故事'), '「更多故事」这个名字不再出现');
   // 作品库 + 编写表单拆到两个页签，都不再常驻在故事工坊下面。
-  assert.equal(root.childNodes.length, 1, '故事工坊独占一页，作品区不常驻在下面');
+  assert.equal(root.querySelector('.fun-panel-content').childNodes.length, 1, '故事工坊独占一页，作品区不常驻在下面');
   const pane = await waitFor(() => root.querySelector('.fun-story-pane'), '作品区容器');
   assert.equal(pane.getAttribute('data-mode'), 'packs', '作品库页签接的是已收录故事包');
   assert.match(pane.textContent, /已收录故事包/, '作品库页签里有作品包列表');
@@ -1077,6 +1077,89 @@ test('places 面板：快捷筛选单选，并与当前搜索取交集', async (
   assert.deepEqual(names(), allNames);
 });
 
+test('新手快速开始：收起后跨面板记忆，手动展开后重挂仍展开', async () => {
+  const previousStorage = globalThis.localStorage;
+  const entries = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+  };
+  try {
+    const first = await mountPanels();
+    await first.mount('merged-outing');
+    await waitFor(() => first.root.querySelectorAll('.fun-card').length === VENUES.length, '引导下的出游内容');
+    const guide = first.root.querySelector('.fun-onboarding');
+    assert.equal(guide.tagName, 'DETAILS');
+    assert.equal(guide.open, true, '第一次进入时展开引导');
+    assert.equal(guide.querySelector('summary').textContent, '新手快速开始');
+    assert.deepEqual(guide.querySelectorAll('a').map((link) => [link.textContent, link.getAttribute('href')]), [
+      ['先去逛逛', '#/provider/world%3Afun/outing'],
+      ['看看她在家干嘛', '#/provider/world%3Afun/home'],
+    ]);
+    guide.findByText('收起引导').fire();
+    assert.equal(guide.open, false);
+    assert.equal(document.activeElement, guide.querySelector('summary'), '收起后焦点回到可展开的入口');
+    assert.deepEqual([...entries.values()], ['1'], '只保存收起偏好');
+
+    const reopened = await mountPanels();
+    await reopened.mount('merged-journal');
+    await waitFor(() => reopened.root.querySelector('.fun-empty'), '引导下的回忆内容');
+    const remembered = reopened.root.querySelector('.fun-onboarding');
+    assert.equal(remembered.open, false, '另一个面板沿用收起偏好');
+    remembered.open = true;
+    remembered.fire('toggle');
+    assert.deepEqual([...entries.values()], ['0'], '原生展开也更新偏好');
+
+    await first.mount('merged-outing');
+    await waitFor(() => first.root.querySelectorAll('.fun-card').length === VENUES.length, '重挂出游内容');
+    const expanded = first.root.querySelector('.fun-onboarding');
+    assert.equal(expanded.open, true, '重挂后沿用手动展开偏好');
+    expanded.open = false;
+    expanded.fire('toggle');
+    assert.deepEqual([...entries.values()], ['1'], '原生收起也更新偏好');
+  } finally { globalThis.localStorage = previousStorage; }
+});
+
+test('places 面板：常去胶囊按次数筛选，空状态能清除搜索和筛选并恢复焦点', async () => {
+  const { mount, tool, refresh } = await mountPanels();
+  for (const place of ['公园', '公园', '海洋馆']) {
+    await tool('fun_go')({ place });
+    await tool('fun_home')({});
+  }
+  const root = await mount('places');
+  const names = () => root.querySelectorAll('.fun-card-name').map((node) => node.textContent);
+  await waitFor(() => names().length === VENUES.length, '画出全部地点');
+  const assertPressed = (label) => {
+    const selected = root.querySelector('.fun-filters').querySelectorAll('button')
+      .filter((button) => button.getAttribute('aria-pressed') === 'true');
+    assert.deepEqual(selected.map((button) => button.textContent), [label], '胶囊只选中当前一项');
+  };
+  assertPressed('全部');
+  root.findByText('常去').fire();
+  assertPressed('常去');
+  assert.deepEqual(names(), ['公园'], '两次访问才算常去，一次和零次都不算');
+  assert.match(root.querySelector('.fun-card').textContent, /去过 2 次/);
+
+  const search = root.querySelector('.fun-search');
+  search.value = '月球'; search.fire('input'); search.focus();
+  assert.deepEqual(names(), []);
+  const empty = root.querySelector('.fun-empty');
+  assert.ok(empty.classList.contains('fun-ui-empty-state'), '空状态沿用共享组件');
+  assert.match(empty.textContent, /月球/);
+  empty.findByText('查看全部地方').fire();
+  assert.equal(search.value, '');
+  assert.equal(root.querySelector('.fun-search'), search, '恢复列表不重建搜索框');
+  assert.equal(document.activeElement, search);
+  assertPressed('全部');
+  assert.equal(names().length, VENUES.length);
+  assert.equal(root.querySelector('.fun-empty'), null);
+
+  root.findByText('常去').fire();
+  await refresh();
+  assertPressed('常去');
+  assert.deepEqual(names(), ['公园'], '刷新保留当前快捷筛选');
+});
+
 test('places 面板：初次加载失败时可以重试', async () => {
   let fail = true;
   const { mount } = await mountPanels({ failList: () => fail });
@@ -1172,16 +1255,16 @@ test('places 面板：去哪儿只负责看与出发，编辑和添加入口都�
   assert.ok(root.querySelector('.fun-management').textContent.includes('地点册'), '管理说明也要指到地点册');
 });
 
-/** 地点册里按名字找一张卡。 */
-const locationTile = (root, name) => root.querySelectorAll('.fpl-tile')
-  .find((tile) => tile.textContent.startsWith(name));
+/** 地点册默认列表里按名字找详情入口。 */
+const locationButton = (root, name) => root.querySelectorAll('.fpl-name')
+  .find((button) => button.textContent === name);
 
 async function openLocationEditor(root, name) {
   // 保存后会停在详情页；再编辑同一处（或别的）先回到列表。
   const back = root.findByText('返回浏览');
   if (back) back.fire('click');
-  const tile = await waitFor(() => locationTile(root, name), `画出「${name}」`);
-  tile.fire('click');
+  const entry = await waitFor(() => locationButton(root, name), `画出「${name}」`);
+  entry.fire('click');
   // 列表行上也有「编辑地点」，先等详情页出现（返回浏览 只在详情里），别点成别的行。
   await waitFor(() => root.findByText('返回浏览'), `「${name}」详情`);
   const edit = await waitFor(() => root.findByText('编辑地点'), `「${name}」的编辑入口`);
@@ -1192,12 +1275,17 @@ async function openLocationEditor(root, name) {
 test('地点册：能添加地点并填全部场所字段，填了「能逛的」就是可玩场所', async () => {
   const { mount, decl, invocations } = await mountPanels();
   const root = await mount('locations');
-  await waitFor(() => root.querySelectorAll('.fpl-tile').length === VENUES.length, '画出地点');
+  await waitFor(() => root.querySelectorAll('.fpl-listrow').length === VENUES.length, '画出地点');
   assert.ok(root.findByText('添加地点'), '地点册要有添加入口');
   root.findByText('添加地点').fire('click');
   const form = await waitFor(() => root.querySelector('form'), '添加表单');
   const inputs = form.querySelectorAll('input');
   inputs[0].value = '我的小院';
+  form.querySelector('textarea').value = '花架围着藤椅，门口摆着一张小桌。';
+  const more = form.querySelector('.fpl-more');
+  assert.ok(more, '高级字段保留在更多细节里');
+  assert.ok(!more.open, '添加地点时高级字段默认收起');
+  more.open = true;
   const hours = inputs.filter((input) => input.placeholder === 'HH:MM');
   hours[0].value = '08:00';
   hours[1].value = '20:00';
@@ -1215,6 +1303,7 @@ test('地点册：能添加地点并填全部场所字段，填了「能逛的�
   await waitFor(() => root.textContent.includes('我的小院'), '保存后进详情');
 
   const place = (await decl.invoke('locations', 'list', [])).places.find((item) => item.name === '我的小院');
+  assert.equal(place.desc, '花架围着藤椅，门口摆着一张小桌。');
   assert.equal(place.playable, true);
   assert.deepEqual(place.areas, ['藤椅', '花架']);
   assert.deepEqual(place.hours, { open: '08:00', close: '20:00' });
@@ -1229,10 +1318,12 @@ test('地点册：能添加地点并填全部场所字段，填了「能逛的�
 test('地点册：改预设存成覆盖层，能单处恢复，设置里能全部恢复', async () => {
   const { mount, decl, invocations, refresh } = await mountPanels();
   const root = await mount('locations');
-  await waitFor(() => root.querySelectorAll('.fpl-tile').length === VENUES.length, '画出地点');
+  await waitFor(() => root.querySelectorAll('.fpl-listrow').length === VENUES.length, '画出地点');
   const form = await openLocationEditor(root, '漫展');
   assert.ok(form.textContent.includes('预设地点'), '要说明改的是预设');
   assert.ok(form.textContent.includes('覆盖层'), '要说明落的是覆盖层');
+  root.findByText('2. 游玩内容').fire();
+  assert.equal(form.querySelectorAll('.fpl-formgroup')[1].hidden, false, '先切到游玩内容再修改纪念品');
   form.querySelectorAll('textarea').find((t) => t.placeholder === '一行一样').value = '自己写的吧唧';
   form.fire('submit', { preventDefault() {} });
   const updated = await waitFor(() => invocations.find((call) => call.method === 'update')?.result, 'update 回执');
@@ -1270,10 +1361,11 @@ test('地点册：改预设通用描写与可逛清单不动时段，去哪儿�
   const { mount, decl, invocations } = await mountPanels();
   const river = VENUES.find((venue) => venue.id === 'riverside');
   const root = await mount('locations');
-  await waitFor(() => root.querySelectorAll('.fpl-tile').length === VENUES.length, '画出地点');
+  await waitFor(() => root.querySelectorAll('.fpl-listrow').length === VENUES.length, '画出地点');
   const form = await openLocationEditor(root, '江边');
   const textareas = form.querySelectorAll('textarea');
   textareas[0].value = '通用江边：新铺的步道与白栏杆。';
+  root.findByText('2. 游玩内容').fire();
   textareas.find((t) => String(t.placeholder).includes('至少一处')).value = '新步道\n新长椅';
   form.fire('submit', { preventDefault() {} });
   const updated = await waitFor(() => invocations.find((call) => call.method === 'update')?.result, 'update 回执');
@@ -1302,8 +1394,9 @@ test('地点册：不可玩地点填了「能逛的」就变成可玩场所，�
   assert.ok(!(await decl.invoke('places', 'list', [])).places.some((item) => item.id === id), '不可玩不进去哪儿');
 
   const root = await mount('locations');
-  await waitFor(() => root.querySelectorAll('.fpl-tile').length === VENUES.length + 1, '画出地点');
+  await waitFor(() => root.querySelectorAll('.fpl-listrow').length === VENUES.length + 1, '画出地点');
   let form = await openLocationEditor(root, '巷口');
+  root.findByText('2. 游玩内容').fire();
   form.querySelectorAll('textarea').find((t) => String(t.placeholder).includes('至少一处')).value = '石阶';
   form.fire('submit', { preventDefault() {} });
   await waitFor(() => invocations.find((call) => call.method === 'update')?.result, 'update 回执');
@@ -1311,6 +1404,7 @@ test('地点册：不可玩地点填了「能逛的」就变成可玩场所，�
   assert.ok((await decl.invoke('places', 'list', [])).places.some((item) => item.id === id), '填了能逛的就进哪儿');
 
   form = await openLocationEditor(root, '巷口');
+  root.findByText('2. 游玩内容').fire();
   form.querySelectorAll('textarea').find((t) => String(t.placeholder).includes('至少一处')).value = '';
   form.fire('submit', { preventDefault() {} });
   await waitFor(() => invocations.filter((call) => call.method === 'update').length >= 2, '第二次 update');
@@ -1328,8 +1422,8 @@ test('地点册：自己加的地点能删（可玩也行），预设只给恢�
   assert.equal(yard.ok, true, yard.error);
 
   const root = await mount('locations');
-  await waitFor(() => root.querySelectorAll('.fpl-tile').length === VENUES.length + 2, '画出地点');
-  (await waitFor(() => locationTile(root, '要删的点'), '要删的点')).fire('click');
+  await waitFor(() => root.querySelectorAll('.fpl-listrow').length === VENUES.length + 2, '画出地点');
+  (await waitFor(() => locationButton(root, '要删的点'), '要删的点')).fire('click');
   (await waitFor(() => root.findByText('删除这处'), '删除按钮')).fire('click');
   (await waitFor(() => root.findByText('确认删除这处'), '确认删除')).fire('click');
   await waitFor(() => invocations.find((call) => call.method === 'remove')?.result, 'remove 回执');
@@ -1989,6 +2083,48 @@ test('首次失败：自己去逛与回忆两分栏保留标题、居中错误�
     await waitFor(() => !root.querySelector('.fun-error-state'), '重试恢复');
     assert.ok(root.querySelector('.fun-heading'));
   }
+});
+
+test('回忆空状态复用共享组件，并给出自己去逛的明确入口', async () => {
+  for (const [panel, data] of [['book', albumFixture([])], ['shelf', { ok: true, total: 0, pieces: 0, places: 0, completePlaces: 0, progress: [], byPlace: [] }]]) {
+    const { root, calls } = await mountView(panel, data);
+    const empty = root.querySelector('.fun-ui-empty-state');
+    assert.ok(empty.classList.contains('fun-empty'));
+    assert.match(empty.textContent, /自己去逛/);
+    assert.match(empty.querySelector('a').getAttribute('href'), /\/outing$/);
+    assert.deepEqual(calls.map(({ method }) => method), ['list']);
+  }
+});
+
+test('回忆筛选无结果可重置，珍藏空状态可返回全部且保留原有行程', async () => {
+  const { root, calls } = await mountView('book', albumFixture([tripFixture()]));
+  const search = root.querySelector('.fun-book-search'); search.value = '不存在'; search.fire('input');
+  root.querySelector('.fun-ui-empty-state').querySelector('button').fire();
+  assert.equal(root.querySelector('.fun-book-search').value, '');
+  assert.equal(root.querySelectorAll('.fun-ticket').length, 1);
+  assert.ok(root.querySelector('.fun-ticket').classList.contains('fun-ui-card'));
+  root.findByText('珍藏').fire();
+  assert.match(root.querySelector('.fun-ui-empty-state').textContent, /还没有珍藏/);
+  root.querySelector('.fun-ui-empty-state').querySelector('button').fire();
+  assert.equal(root.querySelectorAll('.fun-ticket').length, 1);
+  assert.deepEqual(calls.map(({ method }) => method), ['list']);
+});
+
+test('珍藏柜地点筛选只影响展示柜，刷新保留地点与焦点', async () => {
+  const items = [{ name: '银杏书签', placeName: '公园', firstDay: '2026-11-15', times: 1, memories: [] },
+    { name: '鲸鱼挂件', placeName: '海洋馆', firstDay: '2026-11-16', times: 2, memories: [] }];
+  const data = { ok: true, total: 2, pieces: 3, places: 2, completePlaces: 0, items, byPlace: [], progress: [] };
+  const { root, calls, mounted } = await mountView('shelf', data);
+  const place = root.querySelector('select'); place.focus(); place.value = '海洋馆'; place.fire('change');
+  assert.equal(root.querySelectorAll('.fun-keepsake').length, 1);
+  assert.match(root.querySelector('.fun-shelf-cabinet').textContent, /鲸鱼挂件/);
+  assert.ok(root.querySelector('.fun-ui-badge'));
+  await mounted.refresh();
+  assert.equal(root.querySelector('select').value, '海洋馆');
+  assert.equal(document.activeElement, root.querySelector('select'));
+  root.querySelector('select').value = ''; root.querySelector('select').fire('change');
+  assert.equal(root.querySelectorAll('.fun-keepsake').length, 2);
+  assert.deepEqual(calls.map(({ method }) => method), ['list', 'list']);
 });
 
 registerOutingTests({ test, mountPanels, waitFor });

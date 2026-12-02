@@ -359,6 +359,146 @@ function feedback(box) {
   return node2;
 }
 
+// webui/shared/components.js
+var TONES = /* @__PURE__ */ new Set(["neutral", "accent", "warm", "open", "danger"]);
+var VARIANTS = /* @__PURE__ */ new Set(["primary", "secondary", "ghost", "danger"]);
+var toneClass = (tone) => `fun-ui-tone-${TONES.has(tone) ? tone : "neutral"}`;
+var factory = (doc) => doc ? (tag, props, ...children) => elIn(doc, tag, props, ...children) : el;
+var present = (value) => value !== null && value !== void 0 && value !== false && value !== "";
+function createBadge(text2, tone = "neutral", doc) {
+  return factory(doc)("span", { class: `fun-ui fun-ui-badge ${toneClass(tone)}`, text: text2 });
+}
+function createActionBar(buttons = [], doc) {
+  const node2 = factory(doc);
+  return node2("div", { class: "fun-ui fun-ui-action-bar" }, buttons.map((button2) => {
+    if (!button2 || typeof button2 !== "object") return null;
+    if (typeof button2.nodeType === "number" || typeof button2.tagName === "string") return button2;
+    const { label: label2, onClick, disabled = false, variant = "secondary", className = "", ariaLabel } = button2;
+    return node2("button", {
+      type: "button",
+      class: `fun-ui-button fun-ui-button-${VARIANTS.has(variant) ? variant : "secondary"}${className ? ` ${className}` : ""}`,
+      text: label2,
+      onclick: onClick,
+      disabled,
+      "aria-label": ariaLabel
+    });
+  }));
+}
+function createCard({ title, subtitle, badge: badge2, body, actions, className = "", doc } = {}) {
+  const node2 = factory(doc);
+  const actionBar = Array.isArray(actions) ? actions.length ? createActionBar(actions, doc) : null : actions;
+  return node2(
+    "section",
+    { class: `fun-ui fun-ui-card${className ? ` ${className}` : ""}` },
+    present(title) || present(subtitle) || present(badge2) ? node2(
+      "header",
+      { class: "fun-ui-card-header" },
+      present(title) || present(subtitle) ? node2(
+        "div",
+        { class: "fun-ui-card-heading" },
+        present(title) ? node2("h3", { class: "fun-ui-title", text: title }) : null,
+        present(subtitle) ? node2("p", { class: "fun-ui-subtitle", text: subtitle }) : null
+      ) : null,
+      typeof badge2 === "string" || typeof badge2 === "number" ? createBadge(badge2, "neutral", doc) : badge2
+    ) : null,
+    present(body) ? node2("div", { class: "fun-ui-card-body" }, body) : null,
+    present(actionBar) ? node2("div", { class: "fun-ui-card-actions" }, actionBar) : null
+  );
+}
+function createEmptyState({ icon: icon2, title, description, actionLabel, onAction, doc } = {}) {
+  const node2 = factory(doc);
+  return node2(
+    "div",
+    { class: "fun-ui fun-ui-empty-state" },
+    present(icon2) ? node2("div", { class: "fun-ui-empty-icon", "aria-hidden": "true" }, icon2) : null,
+    present(title) ? node2("h3", { class: "fun-ui-title", text: title }) : null,
+    present(description) ? node2("p", { class: "fun-ui-description", text: description }) : null,
+    present(actionLabel) && typeof onAction === "function" ? node2("button", { class: "fun-ui-button fun-ui-button-primary", type: "button", text: actionLabel, onclick: onAction }) : null
+  );
+}
+function createBanner(text2, tone = "neutral", doc) {
+  return factory(doc)("div", {
+    class: `fun-ui fun-ui-banner ${toneClass(tone)}`,
+    role: tone === "danger" ? "alert" : "status",
+    "aria-atomic": "true",
+    text: text2
+  });
+}
+
+// webui/shared/styles.js
+var SHARED_CSS = `
+.fun-ui {
+  color-scheme: var(--color-scheme, light dark);
+  --fun-ui-surface: var(--surface, light-dark(#fbfbfb, #242628));
+  --fun-ui-foreground: var(--foreground, light-dark(#1b1a1e, #eeeeef));
+  --fun-ui-muted: var(--muted-foreground, light-dark(#5c5c60, #b2b2b8));
+  --fun-ui-border: var(--border, light-dark(#e3e4e3, #45474a));
+  --fun-ui-accent: var(--accent, light-dark(#00865b, #62d4a3));
+  --fun-ui-accent-foreground: var(--accent-foreground, light-dark(#fff, #102b20));
+  --fun-ui-radius: var(--radius-sm, 6px);
+  --fun-ui-font: var(--sans, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+  --fun-ui-soft: color-mix(in srgb, var(--fun-ui-surface) 92%, var(--fun-ui-foreground));
+  --fun-ui-warm: color-mix(in srgb, #a45d1b 45%, var(--fun-ui-foreground));
+  --fun-ui-open: color-mix(in srgb, var(--fun-ui-accent) 68%, var(--fun-ui-foreground));
+  --fun-ui-danger: var(--destructive, light-dark(#b3261e, #ffb4ab));
+  font: 13px/1.6 var(--fun-ui-font);
+  color: var(--fun-ui-foreground);
+  overflow-wrap: anywhere;
+}
+.fun-ui, .fun-ui :where(*) { box-sizing: border-box; }
+.fun-ui[hidden], .fun-ui [hidden] { display: none !important; }
+.fun-ui .fun-ui-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
+.fun-ui .fun-ui-subtitle, .fun-ui .fun-ui-description { margin: 4px 0 0; color: var(--fun-ui-muted); }
+.fun-ui-muted { color: var(--fun-ui-muted); }
+.fun-ui .fun-ui-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 5px 9px; border: 1px solid var(--fun-ui-border); border-radius: var(--fun-ui-radius);
+  background: var(--fun-ui-surface); color: var(--fun-ui-foreground); font: inherit; cursor: pointer;
+}
+.fun-ui .fun-ui-button-primary { background: var(--fun-ui-accent); border-color: var(--fun-ui-accent); color: var(--fun-ui-accent-foreground); font-weight: 600; }
+.fun-ui .fun-ui-button-secondary { background: var(--fun-ui-soft); }
+.fun-ui .fun-ui-button-ghost { background: transparent; border-color: transparent; }
+.fun-ui .fun-ui-button-danger { background: color-mix(in srgb, var(--fun-ui-danger) 10%, var(--fun-ui-surface)); border-color: var(--fun-ui-danger); color: var(--fun-ui-danger); }
+.fun-ui .fun-ui-button:hover:not(:disabled) { border-color: var(--fun-ui-accent); filter: brightness(1.06); }
+.fun-ui .fun-ui-button:focus-visible { outline: 2px solid var(--fun-ui-accent); outline-offset: 2px; }
+.fun-ui .fun-ui-button:disabled { opacity: .55; cursor: default; filter: none; }
+.fun-ui-card { min-width: 0; padding: 14px; border: 1px solid var(--fun-ui-border); border-radius: var(--fun-ui-radius); background: var(--fun-ui-surface); }
+.fun-ui-card-header { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+.fun-ui-card-heading { min-width: 0; }
+.fun-ui-card-header + .fun-ui-card-body, .fun-ui-card-actions { margin-top: 10px; }
+.fun-ui-action-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fun-ui-tone-neutral { --fun-ui-tone: var(--fun-ui-muted); }
+.fun-ui-tone-accent { --fun-ui-tone: var(--fun-ui-accent); }
+.fun-ui-tone-warm { --fun-ui-tone: var(--fun-ui-warm); }
+.fun-ui-tone-open { --fun-ui-tone: var(--fun-ui-open); }
+.fun-ui-tone-danger { --fun-ui-tone: var(--fun-ui-danger); }
+.fun-ui-badge, .fun-ui-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--fun-ui-tone, var(--fun-ui-muted)) 35%, var(--fun-ui-border));
+  border-radius: var(--fun-ui-radius); font-size: 12px;
+  background: color-mix(in srgb, var(--fun-ui-tone, var(--fun-ui-muted)) 8%, var(--fun-ui-surface));
+  color: var(--fun-ui-tone, var(--fun-ui-muted));
+}
+.fun-ui-chip { border-radius: 999px; }
+.fun-ui-empty-state { padding: 22px 12px; text-align: center; border: 1px dashed var(--fun-ui-border); border-radius: var(--fun-ui-radius); background: var(--fun-ui-surface); }
+.fun-ui-empty-icon { margin-bottom: 8px; font-size: 22px; }
+.fun-ui-empty-state > .fun-ui-button { margin-top: 12px; }
+.fun-ui-banner, .fun-ui-toast {
+  padding: 9px 12px; border: 1px solid var(--fun-ui-border); border-left: 3px solid var(--fun-ui-tone, var(--fun-ui-accent));
+  border-radius: var(--fun-ui-radius); background: var(--fun-ui-soft); color: var(--fun-ui-foreground);
+}
+`;
+function injectSharedStyles(root) {
+  const existing = root.querySelector("style.fun-ui-style") ?? [...root.querySelectorAll("style")].find((node2) => node2.tagName?.toLowerCase() === "style");
+  if (existing) {
+    if (!existing.textContent.includes(SHARED_CSS)) existing.textContent = SHARED_CSS + existing.textContent;
+    return existing;
+  }
+  const style = elIn(root.ownerDocument, "style", { class: "fun-ui-style", text: SHARED_CSS });
+  root.appendChild(style);
+  return style;
+}
+
 // webui/stories.js
 var CSS = `
 .fun-stories{--fs-line:var(--border,#e3e4e3);--fs-ink:var(--foreground,#1b1a1e);--fs-dim:var(--muted-foreground,#5c5c60);--fs-card:var(--surface,#fbfbfb);--fs-soft:color-mix(in srgb,var(--fs-card) 93%,var(--fs-ink));--fs-accent:var(--accent,#00a870);--fs-error:var(--destructive,#b23b35);font:14px/1.65 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--fs-ink);padding:8px 4px 24px;overflow-wrap:anywhere}
@@ -451,6 +591,9 @@ var CSS = `
 }
 .fun-story-required-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--fs-error);flex:none}.fun-story-required-dot[hidden]{display:none!important}.fun-story-group-progress{white-space:nowrap}.fun-story-group-content{padding-top:2px}.fun-story-group-content .fun-story-grid{gap:12px 14px;margin:10px 0}.fun-story-group-content .fun-story-field{display:flex;flex-direction:column;gap:5px;font-size:12px}.fun-story-group-content :is(input,select){height:36px;border-radius:8px;padding:6px 10px}.fun-story-group-content textarea{border-radius:8px;padding:8px 10px}.fun-story-sticky-actions .fun-story-sticky-status{margin-left:auto;color:var(--fs-dim);font-size:11px}.fun-story-sticky-actions .fun-story-sticky-status:empty{display:none}
 @media(max-width:420px){.fun-stories{padding-inline:0}.fun-story-editor{padding:10px}.fun-story-body{padding:10px 11px}}
+.fun-stories .fun-story-pack{padding:0}
+.fun-story-pack>.fun-ui-card-body{display:contents}
+.fun-stories .fun-ui-badge{font-size:11px}
 `;
 function messageList(messages) {
   return messages?.length ? el("ul", {}, messages.map((message) => el("li", {}, String(message)))) : null;
@@ -1020,8 +1163,8 @@ function mountStories(ctx) {
     expanded = storage()?.getItem(storageKey) === "expanded";
   } catch {
   }
-  const box = el("div", { class: "fun-stories" });
-  root.replaceChildren(el("style", {}, CSS), box);
+  const box = el("div", { class: "fun-ui fun-stories" });
+  root.replaceChildren(el("style", {}, SHARED_CSS + CSS), box);
   let busy = false;
   let listRequest = 0;
   let lastPacks;
@@ -1469,8 +1612,8 @@ function mountStories(ctx) {
         "div",
         { class: "fun-story-row" },
         el("h4", {}, title),
-        el("span", { class: "fun-story-badge" }, pack.builtin ? "内置" : "自定义"),
-        el("span", { class: "fun-story-badge" }, pack.enabled ? "已启用" : "已停用"),
+        createBadge(pack.builtin ? "内置" : "自定义"),
+        createBadge(pack.enabled ? "已启用" : "已停用", pack.enabled ? "open" : "neutral"),
         pack.available === false ? el("span", { class: "fun-story-badge fun-story-unavailable" }, "暂不可用") : null
       ),
       el("p", { class: "fun-story-note" }, `${pack.placeName || pack.placeId || "未绑定地点"} · ${pack.nodeCount} 个节点 · 格式 v${pack.formatVersion ?? 1} · ${pack.revision}`),
@@ -1507,7 +1650,9 @@ function mountStories(ctx) {
       report.node,
       resultBox
     );
-    return el("article", { class: "fun-story-pack", "data-pack-id": pack.id }, cover, body);
+    const card = createCard({ className: "fun-story-pack", body: [cover, body] });
+    card.setAttribute("data-pack-id", pack.id);
+    return card;
   }
   function renderCards() {
     if (!lastData) return;
@@ -2331,7 +2476,7 @@ function illustration(kind = "home") {
 }
 
 // webui/story/styles.js
-var STYLES = `
+var STYLES = SHARED_CSS + `
 .sw{--sw-ink:var(--foreground,#243b38);--sw-muted:var(--muted-foreground,#6a7c76);--sw-line:var(--border,#dfe6df);--sw-paper:var(--surface,#fffefa);--sw-base:var(--background,#f6f7f0);--sw-green:var(--accent,#397568);--sw-green-strong:color-mix(in srgb,var(--sw-green) 58%,var(--sw-ink));--sw-soft:color-mix(in srgb,var(--sw-green) 7%,var(--sw-paper));--sw-warm:#b1844b;--sw-warm-strong:color-mix(in srgb,#8a581f 45%,var(--sw-ink));--sw-error:#b34a45;container-type:inline-size;color:var(--sw-ink);font:14px/1.7 var(--sans,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);max-width:1320px;margin:0 auto;padding:12px 10px 28px;isolation:isolate}
 .sw *{box-sizing:border-box}.sw [hidden]{display:none!important}.sw h1,.sw h2,.sw h3,.sw h4,.sw p{margin:0}.sw h2{font-size:20px;font-weight:650;letter-spacing:.02em;line-height:1.5}.sw h3{font-size:16px;font-weight:650}.sw h4{font-size:14px}.sw p{overflow-wrap:anywhere}.sw button,.sw input{font:inherit}.sw button{cursor:pointer}.sw button:disabled{cursor:default;opacity:.5}.sw button:focus-visible,.sw input:focus-visible,.sw summary:focus-visible{outline:3px solid color-mix(in srgb,var(--sw-green) 65%,white);outline-offset:3px}.sw small{font-size:12px}.sw svg{display:block;width:20px;height:20px;flex:none}.sw-muted{color:var(--sw-muted)}.sw-kicker{font-size:11px;font-weight:650;letter-spacing:.16em;color:var(--sw-muted)}.sw-top{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:4px 0 19px}.sw-brand{display:flex;gap:10px;align-items:center}.sw-logo{width:36px;height:36px;background:var(--sw-soft);border:1px solid var(--sw-line);border-radius:12px;display:grid;place-items:center;color:var(--sw-green)}.sw-brand strong{display:block;font-size:16px;letter-spacing:.04em;line-height:1.5}.sw-brand small{display:block;color:var(--sw-muted);font-size:11px}.sw-top-actions{display:flex;align-items:center;gap:10px}.sw-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--sw-green);margin-right:6px}.sw-tabs{display:flex;border-bottom:1px solid var(--sw-line);margin-bottom:22px;gap:22px;overflow:auto;scrollbar-width:none}.sw-tab{border:0;border-bottom:2px solid transparent;background:none;color:var(--sw-muted);display:flex;gap:6px;align-items:center;padding:7px 1px 12px;white-space:nowrap;font-size:13px}.sw-tab svg{width:16px;height:16px}.sw-tab[aria-current=page]{border-bottom-color:var(--sw-green);color:var(--sw-ink);font-weight:650}.sw-count{background:var(--sw-soft);color:var(--sw-muted);border-radius:5px;padding:0 5px;font-size:10px;margin-left:1px}
 .sw-btn{border:1px solid var(--sw-line);color:var(--sw-ink);background:var(--sw-paper);border-radius:9px;min-height:39px;padding:7px 13px;display:inline-flex;justify-content:center;align-items:center;gap:7px;font-size:12px;font-weight:550;transition:border-color .15s,background .15s;white-space:normal;text-align:center}.sw-btn svg{width:16px;height:16px}.sw-btn:hover:not(:disabled){border-color:var(--sw-green);background:var(--sw-soft)}.sw-btn-primary{background:var(--sw-green);border-color:var(--sw-green);color:var(--accent-foreground,#fff)}.sw-btn-primary:hover:not(:disabled){background:color-mix(in srgb,var(--sw-green) 88%,black);color:var(--accent-foreground,#fff)}.sw-btn-quiet{background:transparent;border-color:transparent;color:var(--sw-muted)}.sw-btn-small{font-size:11px;padding:4px 9px;min-height:30px}.sw-btn-danger{color:var(--sw-error)}.sw-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.sw-text-link{color:var(--sw-green);background:none;border:0;padding:0;font:inherit;font-size:12px;cursor:pointer}.sw-badge{display:inline-flex;align-items:center;gap:5px;max-width:100%;border-radius:5px;padding:2px 7px;font-size:11px;letter-spacing:.02em;line-height:1.7;background:var(--sw-soft);color:var(--sw-green-strong);border:1px solid color-mix(in srgb,var(--sw-green) 14%,var(--sw-line));overflow-wrap:anywhere}.sw-badge-warm{background:color-mix(in srgb,var(--sw-warm) 9%,var(--sw-paper));color:var(--sw-warm-strong);border-color:color-mix(in srgb,var(--sw-warm-strong) 38%,var(--sw-line))}.sw-section-head{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-bottom:12px}.sw-section-head h3{font-size:14px}.sw-section-head p{font-size:11px;color:var(--sw-muted)}.sw-lead{margin:0 0 20px}.sw-lead p{font-size:12px;color:var(--sw-muted);margin-top:4px}.sw-grid{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:20px}.sw-stack{display:flex;flex-direction:column;gap:20px;min-width:0}.sw-card{background:var(--sw-paper);border:1px solid var(--sw-line);border-radius:13px;overflow:hidden;min-width:0}.sw-card-pad{padding:18px}.sw-card p+p{margin-top:8px}.sw-card-note{font-size:12px;color:var(--sw-muted);line-height:1.8}.sw-card-title{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}.sw-card-title svg{color:var(--sw-green)}.sw-divider{border:0;border-top:1px solid var(--sw-line);margin:15px 0}.sw-empty{padding:30px 18px;text-align:center;border:1px dashed var(--sw-line);border-radius:12px;background:var(--sw-soft);color:var(--sw-muted)}.sw-empty svg{margin:0 auto 10px;width:29px;height:29px;opacity:.7}.sw-empty strong{display:block;color:var(--sw-ink);font-size:14px;margin-bottom:5px}.sw-empty p{font-size:12px}.sw-empty .sw-actions{justify-content:center;margin-top:13px}
@@ -2410,6 +2555,34 @@ var STYLES = `
 .sw-free-mode{display:grid;gap:8px;padding:0 22px 14px}
 .sw-free-mode .sw-mode{padding:11px 13px;border:1px solid var(--sw-line);border-radius:10px;background:var(--sw-soft)}
 .sw-free-mode .sw-note{margin:0}
+.sw{--fun-ui-surface:var(--sw-paper);--fun-ui-foreground:var(--sw-ink);--fun-ui-muted:var(--sw-muted);--fun-ui-border:var(--sw-line);--fun-ui-accent:var(--sw-green);--fun-ui-radius:12px}
+.sw .sw-start-guide{padding:18px;background:var(--sw-soft)}
+.sw-start-guide .sw-filter{margin:0 0 10px;flex-wrap:wrap}
+.sw .sw-start-guide .sw-mode{margin-top:14px;padding-top:14px;border-top:1px solid var(--sw-line)}
+.sw .sw-start-guide .sw-mode small{display:block;max-width:58ch}
+.sw .sw-start-guide .fun-ui-card-header{flex-wrap:wrap}
+.sw .sw-story-card{padding:0;overflow:hidden}
+.sw-story-card .sw-story-info{display:flex;flex-direction:column;gap:10px}
+.sw-story-card .sw-story-meta{margin:0;gap:6px;flex-wrap:wrap}
+.sw-story-card .sw-story-footer{margin-top:auto}
+.sw .sw-btn{min-height:36px}
+.sw .sw-filter .sw-btn[aria-pressed=true]{border-color:var(--sw-green);background:var(--sw-soft);font-weight:650}
+.sw-reading{overscroll-behavior:contain;scrollbar-gutter:stable}
+.sw-reading .sw-prose{max-width:68ch;line-height:1.95;white-space:pre-wrap;overflow-wrap:anywhere}
+.sw .sw-turn{padding:16px 0;border-bottom:1px solid var(--sw-line)}
+.sw-turn-speaker{display:block;margin-bottom:10px;color:var(--sw-muted)}
+.sw .sw-free-say{margin:0 0 14px;padding:10px 14px;border-left:3px solid var(--sw-green);border-radius:0 10px 10px 0;background:var(--sw-soft);white-space:pre-wrap}
+.sw-free-say strong{font-size:12px;color:var(--sw-green-strong)}
+.sw-narration>.sw-kicker{display:block;margin-bottom:6px}
+.sw .sw-event-history>li{padding:14px 0;border-bottom:1px solid var(--sw-line)}
+.sw .sw-play-action{border-top:2px solid var(--sw-line)}
+.sw .sw-choices{gap:10px}
+.sw .sw-play-strip{border-block:1px solid var(--sw-line)}
+.sw .sw-host-settings{padding:16px;background:var(--sw-soft)}
+.sw-host-settings[open]>summary{margin-bottom:14px}
+.sw-host-settings>.sw-note{margin-bottom:12px}
+.sw .sw-trash{margin-top:24px;border-top:1px solid var(--sw-line);padding-top:14px}
+@container(max-width:520px){.sw .sw-start-guide{padding:14px}.sw-start-guide .sw-mode{gap:12px}.sw-story-grid{grid-template-columns:minmax(0,1fr)}.sw .sw-free-say{padding:9px 11px}}
 `;
 
 // webui/story/panel.js
@@ -2431,7 +2604,12 @@ function node(tag, attrs, ...children) {
 }
 var text = (value, fallback = "") => typeof value === "string" || typeof value === "number" ? String(value) : fallback;
 var list = (value) => Array.isArray(value) ? value : [];
-var badge = (label2, warm2 = false) => node("span", { class: `sw-badge${warm2 ? " sw-badge-warm" : ""}` }, label2);
+var badge = (label2, warm2 = false) => {
+  const element = createBadge(label2, warm2 ? "warm" : "accent");
+  element.classList.add("sw-badge");
+  if (warm2) element.classList.add("sw-badge-warm");
+  return element;
+};
 var actionRow = (...children) => node("div", { class: "sw-actions" }, children);
 var note = (message) => node("p", { class: "sw-note" }, message);
 var sectionHead = (title, suffix) => node("div", { class: "sw-section-head" }, node("h3", {}, title), suffix);
@@ -2440,7 +2618,7 @@ function button(label2, handler, options = {}) {
     "button",
     {
       type: "button",
-      class: `sw-btn ${options.primary ? "sw-btn-primary " : ""}${options.quiet ? "sw-btn-quiet " : ""}${options.small ? "sw-btn-small " : ""}${options.danger ? "sw-btn-danger " : ""}${options.block ? "sw-btn-block " : ""}`,
+      class: `fun-ui-button fun-ui-button-${options.danger ? "danger" : options.primary ? "primary" : options.quiet ? "ghost" : "secondary"} sw-btn ${options.primary ? "sw-btn-primary " : ""}${options.quiet ? "sw-btn-quiet " : ""}${options.small ? "sw-btn-small " : ""}${options.danger ? "sw-btn-danger " : ""}${options.block ? "sw-btn-block " : ""}`,
       onclick: handler,
       disabled: options.disabled,
       "data-focus": options.key,
@@ -2492,14 +2670,15 @@ function mountPanel(root, ctx) {
   let freeNoticeAcknowledged = false;
   let memoryFilter = "all";
   let autoPreset = true;
+  let participationFilter = "all";
   let batchSteps = 1;
   let immersive = false;
   let drawerOpen = false;
   let playScroll = { key: "", top: 0, atBottom: true };
   let localNotice = "";
   let localError = "";
-  const openDetails = /* @__PURE__ */ new Set(["free-stories"]);
-  const shell2 = node("section", { class: "sw", "aria-label": "故事工坊" });
+  const openDetails = /* @__PURE__ */ new Set(["option-stories"]);
+  const shell2 = node("section", { class: "fun-ui sw", "aria-label": "故事工坊" });
   const style = node("style", { text: STYLES });
   const top = node("header", { class: "sw-top" });
   const nav = node("nav", { class: "sw-tabs", "aria-label": "故事世界导航" });
@@ -2557,6 +2736,7 @@ function mountPanel(root, ctx) {
   }
   function trackedDetails(key, summary, ...content) {
     const element = node("details", { class: "sw-details", open: openDetails.has(key), "data-details": key }, summary, content);
+    element.open = openDetails.has(key);
     element.addEventListener("toggle", () => {
       if (element.open) openDetails.add(key);
       else openDetails.delete(key);
@@ -2571,7 +2751,7 @@ function mountPanel(root, ctx) {
   }
   async function startStory(story) {
     if (!controller || !canAct(controller.state)) return;
-    const wantsAuto = autoPreset;
+    const wantsAuto = autoPreset && controller.state.snapshot?.autonomy.available;
     await controller.mutate("start", { packId: story.id, revision: story.revision });
     if (disposed || ctx.signal?.aborted) return;
     if (controller.state.snapshot?.trip) {
@@ -2600,13 +2780,16 @@ function mountPanel(root, ctx) {
     ));
   }
   function empty(title, message, action) {
-    return node("div", { class: "sw-empty" }, icon("book"), node("strong", {}, title), node("p", {}, message), action ? actionRow(action) : null);
+    const element = createEmptyState({ icon: icon("book"), title, description: message });
+    element.classList.add("sw-empty");
+    if (action) element.append(actionRow(action));
+    return element;
   }
   function storyCard(story, state, compact = false) {
     const snapshot = state.snapshot;
     const playable = story.available;
     const blockedByTrip = Boolean(snapshot.trip) || Boolean(conflict(snapshot));
-    const card = node("article", { class: "sw-card sw-story-card" });
+    const card = createCard({ className: "sw-card sw-story-card" });
     card.append(scene(null, text(story.placeName, "故事地点"), "", { location: story.locationArt, tag: t.storyEnabled }));
     const info = node(
       "div",
@@ -2624,7 +2807,8 @@ function mountPanel(root, ctx) {
       { class: "sw-story-meta" },
       badge(text(story.placeName, "地点待配置")),
       story.style ? badge(text(story.style), true) : null,
-      story.mode === "free" ? badge("自由模式", true) : null,
+      badge(story.mode === "free" ? "自由叙事" : "选项式 · 即开即玩"),
+      badge(story.participation === "duo" ? "双人 · 两席决定" : story.participation === "group" ? "多人" : "单人"),
       badge(t.storyCustom, true)
     ));
     if (story.metadata) info.append(
@@ -2711,22 +2895,34 @@ function mountPanel(root, ctx) {
   function stories(state) {
     const snapshot = state.snapshot;
     const all = list(snapshot.catalog);
-    const freeStories = all.filter((story) => story.mode === "free" || story.formatVersion === 3);
-    const optionStories = all.filter((story) => !freeStories.includes(story));
-    const intro = node("div", { class: "sw-lead" }, node("h2", {}, t.storyCatalogTitle), node("p", {}, t.storyCatalogIntro));
-    const preset = node(
-      "section",
-      { class: "sw-card sw-card-pad" },
+    const matches = all.filter((story) => participationFilter === "all" || (story.participation ?? "solo") === participationFilter);
+    const freeStories = matches.filter((story) => story.mode === "free" || story.formatVersion === 3);
+    const optionStories = matches.filter((story) => !freeStories.includes(story));
+    const intro = node("div", { class: "sw-lead" }, node("h2", {}, "选一篇，就能开演"), node("p", {}, "先选单人或双人，再点故事上的「出发」。第一次推荐选项故事，跟着按钮就能玩。"));
+    const preset = createCard({ title: "01 · 选个顺手的玩法", badge: badge("宿主直接带玩"), className: "sw-start-guide", body: [
+      node(
+        "div",
+        { class: "sw-filter", role: "group", "aria-label": "故事参与方式" },
+        [["all", "全部故事"], ["solo", "单人"], ["duo", "双人"]].map(([id, label2]) => button(
+          label2,
+          () => {
+            participationFilter = id;
+            render();
+          },
+          { small: true, pressed: participationFilter === id, key: `participation-${id}` }
+        ))
+      ),
+      note("单人：跟着选项走。双人：你和鱼各有一席，共同选择按故事规则推进。"),
       node(
         "div",
         { class: "sw-mode" },
-        node("div", {}, node("strong", {}, "这次，想让鱼自己游玩吗？"), node("small", {}, "默认让鱼自己往下走；出发后你随时可以接管。")),
+        node("div", {}, node("strong", {}, "鱼自己玩（宿主接口）"), node("small", {}, "默认开启；关掉后由你跟着选项玩，开演后也能随时接管。")),
         node("button", {
           type: "button",
           class: "sw-switch",
           role: "switch",
           "aria-label": "出发后开启鱼自己游玩",
-          "aria-checked": String(autoPreset),
+          "aria-checked": String(autoPreset && snapshot.autonomy.available),
           disabled: !snapshot.autonomy.available || Boolean(snapshot.trip),
           "data-focus": "auto-preset",
           onclick: () => {
@@ -2735,8 +2931,8 @@ function mountPanel(root, ctx) {
           }
         })
       ),
-      note(snapshot.autonomy.available ? "可以随时接管。关闭窗口、切走页面或遇到错误时会暂停。" : text(snapshot.autonomy.reason, "自主游玩暂不可用，手动玩法不受影响。"))
-    );
+      note(snapshot.autonomy.available ? "无需填写外部主持地址或密钥。关闭窗口、切走页面或遇到错误时会暂停。" : text(snapshot.autonomy.reason, "自主游玩暂不可用，手动玩法不受影响。"))
+    ] });
     const freeNotice = snapshot.showFreeDefault && !freeNoticeAcknowledged ? node(
       "div",
       { class: "sw-notice", role: "status" },
@@ -2766,12 +2962,34 @@ function mountPanel(root, ctx) {
       "div",
       { class: "sw-stack" },
       intro,
-      freeFold ?? (all.length ? null : empty(t.storyEmptyTitle, t.storyEmptyBody)),
-      freeNotice,
       snapshot.trip ? button("继续这趟故事", () => navigate("play"), { primary: true, key: "stories-continue" }) : null,
       preset,
-      partyEditor(snapshot),
+      node("div", { class: "sw-section-head" }, node("h3", {}, "02 · 选一篇故事"), badge(`${matches.length} 篇可浏览`)),
       optionFold,
+      freeFold,
+      !matches.length ? empty(
+        all.length ? "还没有这种参与方式的故事" : t.storyEmptyTitle,
+        all.length ? "切回全部故事看看，也可以编写自己的故事。" : t.storyEmptyBody,
+        all.length ? button("查看全部故事", () => {
+          participationFilter = "all";
+          render();
+        }, { key: "participation-reset" }) : null
+      ) : null,
+      freeNotice,
+      partyEditor(snapshot),
+      trackedDetails(
+        "story-host-help",
+        node("summary", {}, "高级主持设置"),
+        note("宿主直接带玩即可开演。使用自己的外部文本主持时，在独立设置面板填写地址、模型与加密密钥。"),
+        button("打开高级主持设置", () => {
+          navigate("settings");
+          const details = main.querySelector(".sw-host-settings");
+          if (details) {
+            details.open = true;
+            details.querySelector("summary")?.focus();
+          }
+        }, { small: true, key: "advanced-host" })
+      ),
       trackedDetails(
         "story-authoring",
         node("summary", {}, t.storyWrite),
@@ -2809,10 +3027,10 @@ function mountPanel(root, ctx) {
   function freeLogEntry(entry) {
     return node(
       "li",
-      {},
-      node("small", {}, text(entry.who || entry.from, "这一回合")),
-      list(entry.actions).length ? list(entry.actions).map(({ who, say }) => node("p", { class: "sw-free-say" }, who + "：" + say)) : entry.say ? node("p", { class: "sw-free-say" }, "「" + entry.say + "」") : null,
-      node("p", { class: "sw-prose" }, text(entry.narration)),
+      { class: "sw-turn" },
+      node("small", { class: "sw-turn-speaker" }, text(entry.who || entry.from, "这一回合")),
+      list(entry.actions).length ? list(entry.actions).map(({ who, say }) => node("blockquote", { class: "sw-free-say" }, node("strong", {}, text(who)), node("p", {}, text(say)))) : entry.say ? node("blockquote", { class: "sw-free-say" }, text(entry.say)) : null,
+      node("div", { class: "sw-narration" }, node("span", { class: "sw-kicker" }, "旁白 / 场景"), node("p", { class: "sw-prose" }, text(entry.narration))),
       entry.unstructured ? note("本回合由纯文本接住。") : null
     );
   }
@@ -3467,9 +3685,8 @@ function mountPanel(root, ctx) {
         button("彻底删除", () => void purgeTrash(entry), { small: true, quiet: true, danger: true, key: `purge-${entry.id}` })
       )
     )) : [note("回收站是空的。")];
-    return node(
-      "details",
-      { class: "sw-details sw-trash" },
+    const container = trackedDetails(
+      "memory-trash",
       node("summary", {}, `回收站（${trash.length}）`),
       node(
         "div",
@@ -3479,6 +3696,8 @@ function mountPanel(root, ctx) {
         trash.length ? actionRow(button("清空回收站", () => void emptyTrash(), { small: true, quiet: true, danger: true, key: "empty-trash" })) : null
       )
     );
+    container.classList.add("sw-trash");
+    return container;
   }
   function memories(state) {
     const items = list(state.snapshot.memories);
@@ -3972,8 +4191,10 @@ function mountPanel(root, ctx) {
       workflowBox
     );
     const dmModeCard = node(
-      "section",
-      { class: "sw-card sw-card-pad" },
+      "details",
+      { class: "sw-details sw-host-settings", "data-focus": "advanced-host-settings" },
+      node("summary", {}, "高级主持设置"),
+      note("默认使用宿主主持。外部文本主持的密钥仅通过独立面板加密保存（Windows DPAPI），已保存的密钥不会回显。"),
       node("label", { class: "sw-setting-field" }, t.settingsDmMode, dmMode),
       dmFieldsMount
     );
@@ -4314,7 +4535,7 @@ var HOME_STYLES = `
   color:var(--f-ink,#1b1a1e);max-width:1040px;margin:0 auto;padding:4px 2px 22px}
 .fhm *{box-sizing:border-box}
 .fhm{min-width:0;container:fhm/inline-size}
-.fhm-head{padding:2px 2px 13px}
+.fhm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 2px 18px}
 .fhm-kicker{margin:0;font-size:10.5px;letter-spacing:.08em;color:var(--f-dim,#6b6b70)}
 .fhm-title{margin:3px 0 0;font-size:21px;line-height:1.25;font-weight:650;letter-spacing:.01em}
 .fhm-sub{margin:5px 0 0;font-size:12.5px;line-height:1.6;color:var(--f-dim,#6b6b70)}
@@ -4334,7 +4555,7 @@ var HOME_STYLES = `
 .fhm-char-fallback:after{content:'🐟';position:absolute;inset:0;display:grid;place-items:center;font-size:clamp(18px,4vw,34px);filter:grayscale(.35)}
 
 .fhm-stage-wrap{min-width:0}
-.fhm-stage{position:relative;aspect-ratio:16/9;max-height:640px;min-height:280px;border:1px solid var(--f-line,#e3e4e3);border-radius:20px;overflow:hidden;background:var(--f-soft,#f3efe9);isolation:isolate}
+.fhm-stage{position:relative;aspect-ratio:16/9;max-height:680px;min-height:320px;border:1px solid var(--f-line,#e3e4e3);border-radius:20px;overflow:hidden;background:var(--f-soft,#f3efe9);isolation:isolate;box-shadow:0 12px 36px color-mix(in srgb,var(--f-ink) 8%,transparent)}
 .fhm-stage:focus-visible{outline:2px solid var(--f-accent,#00a870);outline-offset:2px}
 .fhm-default-art{position:absolute;inset:0;z-index:0;display:block;pointer-events:none}
 .fhm-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;z-index:0;display:block}
@@ -4369,7 +4590,8 @@ var HOME_STYLES = `
 .fhm-stage[data-scene="cozy"] .fhm-painting{left:40%;top:11%;width:12%;height:12%;max-height:12%;padding:3px;box-sizing:border-box;
   border:2px solid color-mix(in srgb,var(--f-warm) 55%,var(--f-line));background:var(--f-card);box-shadow:0 3px 9px color-mix(in srgb,var(--f-ink) 18%,transparent)}
 .fhm-stage[data-scene="cozy"][data-room-size="narrow"] .fhm-painting{left:49%;top:14%;width:16%}
-.fhm-away-note{margin:7px 2px 0;padding:7px 10px;border-radius:10px;background:var(--f-card);color:var(--f-dim);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.fhm-away-note{margin:12px 0 0;background:var(--f-card);color:var(--f-dim);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.fhm-away-note .fun-ui-banner{background:var(--f-card);color:var(--f-ink);border-radius:12px}
 
 .fhm-char{position:absolute;z-index:2;max-width:46%;object-fit:contain;object-position:bottom center;transform:translateX(-50%);transform-origin:50% 100%;
   filter:none;transition:none;animation:fhm-char-in 180ms ease-out both,fhm-char-breathe 5.2s ease-in-out 180ms infinite}
@@ -4386,7 +4608,7 @@ var HOME_STYLES = `
   background:color-mix(in srgb,var(--f-card,#fbfbfb) 88%,transparent);color:var(--f-ink,#1b1a1e);backdrop-filter:blur(4px)}
 .fhm-place{position:absolute;right:16px;top:18px;margin:0;z-index:3;padding:5px 10px;border-radius:999px;font-size:11.5px;
   background:color-mix(in srgb,var(--f-card,#fbfbfb) 86%,transparent);color:var(--f-dim,#6b6b70);max-width:29%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fhm-place[data-out="1"]{background:var(--f-card,#fbfbfb);color:var(--f-status-out,#8c4f1f);white-space:normal;overflow-wrap:anywhere;border-radius:12px}
+.fhm-place[data-out="1"]{background:var(--f-card,#fbfbfb);color:var(--f-status-out,#8c4f1f);white-space:normal;overflow-wrap:anywhere;border-radius:12px;border:1px solid currentColor;box-shadow:0 4px 12px #0002;font-weight:650}
 .fhm-note{position:absolute;left:16px;bottom:14px;max-width:calc(100% - 32px);width:fit-content;margin:0;z-index:3;padding:5px 10px;border-radius:10px;font-size:12px;line-height:1.5;overflow-wrap:anywhere;
   background:color-mix(in srgb,var(--f-card,#fbfbfb) 86%,transparent);color:var(--f-ink,#1b1a1e)}
 .fhm-spot{position:absolute;z-index:4;width:26px;height:26px;border-radius:50%;transform:translate(-50%,-50%);
@@ -4466,7 +4688,7 @@ var HOME_STYLES = `
   border:1px solid var(--f-line,#e3e4e3);background:var(--f-card,#fbfbfb);color:var(--f-ink,#1b1a1e)}
 .fhm-actions button:hover{border-color:var(--f-accent,#00a870)}
 .fhm-actions button:focus-visible{outline:2px solid var(--f-accent,#00a870);outline-offset:2px}
-.fhm-tools{min-width:0;margin:3px 2px 0;border-top:1px solid var(--f-line,#e3e4e3)}
+.fhm-tools{min-width:0;margin:14px 0 0;padding:0 16px;border:1px solid var(--f-line,#e3e4e3);border-radius:var(--fun-ui-radius,12px);background:var(--f-card)}
 .fhm-tools-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 1px;list-style:none;cursor:pointer;color:var(--f-dim,#6b6b70);font-size:12px}
 .fhm-tools-summary::-webkit-details-marker{display:none}
 .fhm-tools-summary::after{content:'+';font-size:17px;font-weight:400;line-height:1}
@@ -4607,7 +4829,7 @@ function mountHome(ctx) {
   const document2 = root.ownerDocument ?? globalThis.document;
   const section = el2(document2, "section", { class: "fun fhm", "aria-label": "鱼的家" });
   const style = el2(document2, "style");
-  style.textContent = HOME_STYLES;
+  style.textContent = SHARED_CSS + HOME_STYLES;
   section.append(style);
   root.replaceChildren(section);
   let disposed = false;
@@ -5066,11 +5288,11 @@ function mountHome(ctx) {
       "div",
       { class: "fhm-stage-wrap" },
       stage,
-      away ? el2(document2, "p", {
-        class: "fhm-away-note",
-        role: "status",
-        text: `她去「${snapshot.trip.placeName}」逛着了，屋里这会儿空着；去「自己去逛」看看`
-      }) : null,
+      away ? el2(document2, "div", { class: "fhm-away-note" }, createBanner(
+        `她去「${snapshot.trip.placeName}」逛着了，屋里这会儿空着；去「自己去逛」看看`,
+        "warm",
+        document2
+      )) : null,
       artNoteNode
     );
   }
@@ -5100,7 +5322,7 @@ function mountHome(ctx) {
     const row = el2(
       document2,
       "div",
-      { class: "fhm-actions" },
+      { class: "fhm-actions", role: "group", "aria-label": "房间布置工具" },
       el2(document2, "button", {
         type: "button",
         text: view.editing ? "收起布置" : "布置房间",
@@ -5119,7 +5341,8 @@ function mountHome(ctx) {
           }
           render();
         }
-      })
+      }),
+      el2(document2, "span", { class: "fhm-fine", text: "背景 · 画架 · 姿势素材" })
     );
     return row;
   }
@@ -5789,7 +6012,14 @@ function mountHome(ctx) {
       document2,
       "header",
       { class: "fhm-head" },
-      el2(document2, "h2", { class: "fhm-title", text: "鱼的家" })
+      el2(
+        document2,
+        "div",
+        {},
+        el2(document2, "h2", { class: "fhm-title", text: "鱼的家" }),
+        el2(document2, "p", { class: "fhm-sub", text: "留一盏灯，陪她慢慢过今天。" })
+      ),
+      snapshot ? createBadge(snapshot.trip?.mode === "out" ? "出门逛逛" : "此刻的房间", "neutral", document2) : null
     );
     if (!snapshot) {
       const message = loadError?.message ?? "房间暂时读不出来。";
@@ -5830,11 +6060,11 @@ function mountHome(ctx) {
       "details",
       { class: "fhm-tools" },
       el2(document2, "summary", { class: "fhm-tools-summary", text: "布置与回忆" }),
-      renderPlan(),
-      renderSnapshots(),
-      renderPending(),
       renderActions(),
       renderDress(),
+      renderSnapshots(),
+      renderPlan(),
+      renderPending(),
       el2(document2, "p", { class: "fhm-foot", text: "出门在『自己去逛』，故事在『故事手账』" })
     );
     tools.open = view.toolsOpen;
@@ -6217,7 +6447,7 @@ var STYLES2 = `
   --fpl-primary: color-mix(in srgb, var(--fpl-accent) 60%, #000);
   --fpl-primary-ink: #fff;
   --fpl-soft: color-mix(in srgb, var(--fpl-accent) 7%, var(--fpl-card));
-  --fpl-round: 12px;
+  --fpl-round: var(--fun-ui-radius, 12px);
   color: var(--fpl-ink);
   font: 14px/1.6 var(--sans, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);
   padding: 8px 4px 24px;
@@ -6265,6 +6495,12 @@ var STYLES2 = `
 .fpl fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .fpl legend { padding: 0; margin: 0 0 8px; font-weight: 650; }
 .fpl .fpl-tile { width: 100%; height: 100%; padding: 13px; display: grid; align-content: start; gap: 6px; text-align: start; border-radius: var(--fpl-round); }
+.fpl-tile .fpl-thumb { width: 100%; aspect-ratio: 16 / 9; margin-bottom: 6px; }
+.fpl-create { max-width: 780px; }
+.fpl-more { border: 1px solid var(--fpl-line); border-radius: var(--fpl-round); background: var(--fpl-card); }
+.fpl-more>summary { padding: 14px 16px; color: var(--fpl-ink); font-weight: 600; }
+.fpl-more[open] { display: grid; gap: 12px; padding-bottom: 12px; }
+.fpl-more .fpl-formgroup { margin: 0 12px; background: var(--fpl-soft); }
 .fpl-tile strong { font-size: 15px; }
 .fpl-tile p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .fpl-chip { border: 1px solid var(--fpl-line); background: var(--fpl-soft); border-radius: 999px; padding: 0 8px; font-size: 12px; }
@@ -6456,7 +6692,7 @@ function mountPlaces(ctx) {
   }, { class: "fpl-primary" });
   const heading2 = node2("div", { class: "fpl-heading" }, node2("h2", {}, "把喜欢的地方，记在这里。"), addPlace);
   section.append(
-    node2("style", {}, STYLES2),
+    node2("style", {}, SHARED_CSS + STYLES2),
     node2(
       "header",
       { class: "fpl-header" },
@@ -6598,13 +6834,20 @@ function mountPlaces(ctx) {
   function thumbnail(place) {
     const badges = [place.playable ? "可玩场所" : "只是地点", kindLabel(place)];
     if (isHome(place)) badges.unshift("住所");
-    return node2(
+    const thumb = node2(
+      "div",
+      { class: "fpl-thumb", "aria-hidden": "true" },
+      node2("span", { class: "fpl-thumb-empty" }, place.cover ? "封面加载中" : "暂无封面")
+    );
+    const tile = node2(
       "button",
       { type: "button", class: "fpl-tile", onclick: () => open(place.id) },
+      thumb,
       node2("strong", {}, place.name),
-      row(badges.map(chip)),
+      row(badges.map((label2) => createBadge(label2, "neutral", document2))),
       place.desc ? note2(place.desc) : note2("还没有地点描写")
     );
+    return { place, thumb, rowNode: tile };
   }
   function listRow(place) {
     const badges = [];
@@ -6618,7 +6861,7 @@ function mountPlaces(ctx) {
       list2(place.relations).length ? `${list2(place.relations).length} 条关联` : null
     ].filter(Boolean);
     const thumb = node2("div", { class: "fpl-thumb", "aria-hidden": "true" });
-    if (!place.cover) thumb.append(node2("span", { class: "fpl-thumb-empty" }, "暂无封面"));
+    thumb.append(node2("span", { class: "fpl-thumb-empty" }, place.cover ? "封面加载中" : "暂无封面"));
     const rowNode = node2(
       "article",
       { class: "fpl-listrow", "data-place-id": place.id },
@@ -6630,7 +6873,7 @@ function mountPlaces(ctx) {
           "div",
           { class: "fpl-listrow-head" },
           button2(place.name, () => open(place.id), { class: "fpl-name" }),
-          ...badges.map(([text2, tone]) => node2("span", { class: `fpl-badge${tone ? ` ${tone}` : ""}` }, text2))
+          ...badges.map(([text2, tone]) => createBadge(text2, tone || "neutral", document2))
         ),
         place.desc ? node2("p", { class: "fpl-listrow-desc" }, place.desc) : note2("还没有地点描写"),
         node2("div", { class: "fpl-listrow-meta" }, meta.map((item) => node2("span", {}, item)))
@@ -6657,11 +6900,15 @@ function mountPlaces(ctx) {
         }
         coverCache.set(place.id, url);
       }
-      if (!live() || !url) return;
+      if (!live()) return;
+      if (!url) {
+        thumb.replaceChildren(node2("span", { class: "fpl-thumb-empty" }, "暂无封面"));
+        return;
+      }
       const picture = node2("img", { src: url, alt: `${place.name}的封面`, decoding: "async", loading: "lazy" });
       picture.addEventListener("error", () => {
         coverCache.delete(place.id);
-        picture.remove();
+        thumb.replaceChildren(node2("span", { class: "fpl-thumb-empty" }, "暂无封面"));
       }, { once: true });
       thumb.replaceChildren(picture);
     };
@@ -6725,9 +6972,19 @@ function mountPlaces(ctx) {
       const matches = places().filter((place) => quickMatch(place, browseFilter.quick) && (!browseFilter.kind || categoryValue(place) === browseFilter.kind) && (!query || [place.name, place.desc, ...list2(place.aliases), ...list2(place.tags)].some((text2) => String(text2 ?? "").toLocaleLowerCase().includes(query))));
       const filtered = browseFilter.quick || browseFilter.kind || browseFilter.text.trim();
       count.textContent = filtered ? `${matches.length} 处地点（共 ${places().length} 处）` : `${matches.length} 处地点 · 按分类浏览`;
-      const rows = matches.map(listRow);
-      listResults.replaceChildren(...matches.length ? rows.map((entry) => entry.rowNode) : [node2("p", { class: "fpl-empty" }, "没有符合条件的地点。")]);
-      tileResults.replaceChildren(...matches.length ? matches.map(thumbnail) : [node2("p", { class: "fpl-empty" }, "没有符合条件的地点。")]);
+      const empty = () => createEmptyState({
+        doc: document2,
+        title: "没有符合条件的地点。",
+        description: filtered ? "试试清除筛选，或者把喜欢的新地方加进来。" : "从一处喜欢的地方开始，写下名字和一句介绍就好。",
+        actionLabel: filtered ? "清除筛选" : "添加地点",
+        onAction: () => {
+          browseFilter = { text: "", kind: "", quick: "" };
+          go(filtered ? "browse" : "create");
+        }
+      });
+      const rows = matches.map(browseMode === "grid" ? thumbnail : listRow);
+      listResults.replaceChildren(...browseMode === "list" ? rows.length ? rows.map((entry) => entry.rowNode) : [empty()] : []);
+      tileResults.replaceChildren(...browseMode === "grid" ? rows.length ? rows.map((entry) => entry.rowNode) : [empty()] : []);
       paintView();
       hydrateCovers(rows);
     };
@@ -6981,7 +7238,12 @@ function mountPlaces(ctx) {
     const name = node2("input", { value: place?.name || "", required: true, maxlength: 40 });
     const aliases = node2("input", { value: list2(place?.aliases).join("、") });
     const kind = node2("input", { value: place?.kind || "", placeholder: "例如：附近", maxlength: 40, ...locked ? { readonly: "" } : {} });
-    const desc = node2("textarea", { rows: 4, maxlength: 400 }, place?.desc || "");
+    const desc = node2("textarea", {
+      rows: place ? 4 : 2,
+      maxlength: 400,
+      required: !place,
+      placeholder: "例如：一间临河的小书店，窗边总有阳光。"
+    }, place?.desc || "");
     const tags = node2("input", { value: list2(place?.tags).join("、") });
     const scene = node2("input", { value: place?.scene || "", maxlength: 40, ...locked ? { readonly: "" } : {} });
     const open2 = node2("input", { value: place?.hours?.open || "09:00", placeholder: "HH:MM", maxlength: 5 });
@@ -7028,6 +7290,7 @@ function mountPlaces(ctx) {
     const headTitle = node2("h4", {});
     const headNote = node2("small", {});
     const body = node2("div", { class: "fpl-stack" }, node2("div", { class: "fpl-grouphead" }, headTitle, headNote));
+    const more = node2("details", { class: "fpl-more" }, node2("summary", {}, "更多细节（可选）"));
     const savebar = node2("div", { class: "fpl-savebar" });
     const groupPanel = (index, ...content) => {
       const panel = node2("section", { class: "fpl-formgroup fpl-stack", "data-group": String(index) }, ...content);
@@ -7057,7 +7320,7 @@ function mountPlaces(ctx) {
     const initial = JSON.stringify(editorValues(place));
     const dirty = () => JSON.stringify(editorValues(place, controls())) !== initial;
     function paint() {
-      for (const [index, panel] of panels.entries()) panel.hidden = index !== group;
+      for (const [index, panel] of panels.entries()) panel.hidden = Boolean(place) && index !== group;
       headTitle.textContent = GROUPS[group][0];
       headNote.textContent = GROUPS[group][1];
       statusText.textContent = dirty() ? "有未保存的修改" : "还没有改动";
@@ -7070,15 +7333,17 @@ function mountPlaces(ctx) {
     const form = node2("form", { class: "fpl-stack", onsubmit: (event) => {
       event.preventDefault();
       const relationValues = relationRows.map(({ target, annotation }) => ({ placeId: target.value, note: annotation.value.trim() }));
-      if (!name.value.trim() || relationValues.some((rel) => !rel.note || !rel.placeId)) {
+      if (!name.value.trim() || !place && !desc.value.trim() || relationValues.some((rel) => !rel.note || !rel.placeId)) {
         group = name.value.trim() ? 3 : 0;
         paint();
-        tell("请补全地点名称和关联说明。", true);
+        if (!place) more.open = true;
+        tell("请补全地点名称、一句话介绍和已添加的关联说明。", true);
         return;
       }
       if (new Set(relationValues.map((item) => item.placeId)).size !== relationValues.length) {
         group = 3;
         paint();
+        if (!place) more.open = true;
         tell("请为每个关联地点保留一条说明。", true);
         return;
       }
@@ -7120,8 +7385,8 @@ function mountPlaces(ctx) {
     body.append(
       groupPanel(
         0,
-        node2("div", { class: "fpl-grid" }, field("名字", name), field("别名", aliases, "用顿号或逗号分隔。"), field("分类", kind, locked ? "预设分类由内置定义决定。" : null), field("标签", tags, "用顿号或逗号分隔。")),
-        field("描写", desc, "只写空间与陈设，别写她在干什么。"),
+        node2("div", { class: "fpl-grid" }, place ? field("名字", name) : null, field("别名", aliases, "用顿号或逗号分隔。"), field("分类", kind, locked ? "预设分类由内置定义决定。" : null), field("标签", tags, "用顿号或逗号分隔。")),
+        place ? field("描写", desc, "只写空间与陈设，别写她在干什么。") : null,
         field("场景名（可选）", scene, locked ? "预设的场景名由内置素材决定。" : "素材库里的正名；不知道就留空。"),
         locked ? note2("这是预设地点：改名、描写、时间、能逛的、纪念品这些会存成覆盖层，预设本身不动；分类和场景名由内置定义决定。") : null
       ),
@@ -7145,6 +7410,21 @@ function mountPlaces(ctx) {
         row(addButton)
       )
     );
+    if (!place) {
+      for (const panel of panels) {
+        panel.remove();
+        more.append(panel);
+      }
+      body.replaceChildren(node2(
+        "section",
+        { class: "fpl-formgroup fpl-stack" },
+        field("地点名称（必填）", name),
+        field("一句话介绍（必填）", desc, "写写这里的空间与陈设。")
+      ), more);
+      form.addEventListener("invalid", () => {
+        more.open = true;
+      }, true);
+    }
     for (const control of [name, aliases, tags, desc, scene, kind, open2, close, crowd, outfit, areas, souvenirs, photoSpots, randomEvents, foodVerb, foodItems, style]) {
       control.addEventListener?.("input", paint);
       control.addEventListener?.("change", paint);
@@ -7168,7 +7448,7 @@ function mountPlaces(ctx) {
     form.append(body, savebar);
     const wrapper = node2(
       "div",
-      { class: "fpl-editor" },
+      { class: place ? "fpl-editor" : "fpl-create fpl-stack" },
       node2(
         "div",
         { class: "fpl-stack" },
@@ -7176,10 +7456,10 @@ function mountPlaces(ctx) {
           "div",
           { class: "fpl-editnav-meta" },
           node2("h3", { tabindex: -1 }, place ? `编辑地点：${place.name}` : "添加地点"),
-          note2(place ? `${place.preset ? "预设地点" : "自己的地点"} · ${place.playable ? "可玩场所" : "只是地点"}` : "填名字就能存；填了「能逛的」才算可玩场所。"),
+          note2(place ? `${place.preset ? "预设地点" : "自己的地点"} · ${place.playable ? "可玩场所" : "只是地点"}` : "先记下名字和一句介绍。想带她来逛，再到「更多细节」填写「能逛的」。"),
           place?.preset ? note2("改的是覆盖层：只存你真改过的字段，预设本身不动；分类和场景名由内置定义决定。") : null
         ),
-        nav
+        place ? nav : null
       ),
       form
     );
@@ -7389,155 +7669,33 @@ function mountPlaces(ctx) {
   return { refresh, dispose };
 }
 
-// webui/shared/styles.js
-var SHARED_CSS = `
-.fun-ui {
-  color-scheme: var(--color-scheme, light dark);
-  --fun-ui-surface: var(--surface, light-dark(#fbfbfb, #242628));
-  --fun-ui-foreground: var(--foreground, light-dark(#1b1a1e, #eeeeef));
-  --fun-ui-muted: var(--muted-foreground, light-dark(#5c5c60, #b2b2b8));
-  --fun-ui-border: var(--border, light-dark(#e3e4e3, #45474a));
-  --fun-ui-accent: var(--accent, light-dark(#00865b, #62d4a3));
-  --fun-ui-accent-foreground: var(--accent-foreground, light-dark(#fff, #102b20));
-  --fun-ui-radius: var(--radius-sm, 6px);
-  --fun-ui-font: var(--sans, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
-  --fun-ui-soft: color-mix(in srgb, var(--fun-ui-surface) 92%, var(--fun-ui-foreground));
-  --fun-ui-warm: color-mix(in srgb, #a45d1b 45%, var(--fun-ui-foreground));
-  --fun-ui-open: color-mix(in srgb, var(--fun-ui-accent) 68%, var(--fun-ui-foreground));
-  --fun-ui-danger: var(--destructive, light-dark(#b3261e, #ffb4ab));
-  font: 13px/1.6 var(--fun-ui-font);
-  color: var(--fun-ui-foreground);
-  overflow-wrap: anywhere;
-}
-.fun-ui, .fun-ui :where(*) { box-sizing: border-box; }
-.fun-ui[hidden], .fun-ui [hidden] { display: none !important; }
-.fun-ui .fun-ui-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
-.fun-ui .fun-ui-subtitle, .fun-ui .fun-ui-description { margin: 4px 0 0; color: var(--fun-ui-muted); }
-.fun-ui-muted { color: var(--fun-ui-muted); }
-.fun-ui .fun-ui-button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  padding: 5px 9px; border: 1px solid var(--fun-ui-border); border-radius: var(--fun-ui-radius);
-  background: var(--fun-ui-surface); color: var(--fun-ui-foreground); font: inherit; cursor: pointer;
-}
-.fun-ui .fun-ui-button-primary { background: var(--fun-ui-accent); border-color: var(--fun-ui-accent); color: var(--fun-ui-accent-foreground); font-weight: 600; }
-.fun-ui .fun-ui-button-secondary { background: var(--fun-ui-soft); }
-.fun-ui .fun-ui-button-ghost { background: transparent; border-color: transparent; }
-.fun-ui .fun-ui-button-danger { background: color-mix(in srgb, var(--fun-ui-danger) 10%, var(--fun-ui-surface)); border-color: var(--fun-ui-danger); color: var(--fun-ui-danger); }
-.fun-ui .fun-ui-button:hover:not(:disabled) { border-color: var(--fun-ui-accent); filter: brightness(1.06); }
-.fun-ui .fun-ui-button:focus-visible { outline: 2px solid var(--fun-ui-accent); outline-offset: 2px; }
-.fun-ui .fun-ui-button:disabled { opacity: .55; cursor: default; filter: none; }
-.fun-ui-card { min-width: 0; padding: 14px; border: 1px solid var(--fun-ui-border); border-radius: var(--fun-ui-radius); background: var(--fun-ui-surface); }
-.fun-ui-card-header { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
-.fun-ui-card-heading { min-width: 0; }
-.fun-ui-card-header + .fun-ui-card-body, .fun-ui-card-actions { margin-top: 10px; }
-.fun-ui-action-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.fun-ui-tone-neutral { --fun-ui-tone: var(--fun-ui-muted); }
-.fun-ui-tone-accent { --fun-ui-tone: var(--fun-ui-accent); }
-.fun-ui-tone-warm { --fun-ui-tone: var(--fun-ui-warm); }
-.fun-ui-tone-open { --fun-ui-tone: var(--fun-ui-open); }
-.fun-ui-tone-danger { --fun-ui-tone: var(--fun-ui-danger); }
-.fun-ui-badge, .fun-ui-chip {
-  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, var(--fun-ui-tone, var(--fun-ui-muted)) 35%, var(--fun-ui-border));
-  border-radius: var(--fun-ui-radius); font-size: 12px;
-  background: color-mix(in srgb, var(--fun-ui-tone, var(--fun-ui-muted)) 8%, var(--fun-ui-surface));
-  color: var(--fun-ui-tone, var(--fun-ui-muted));
-}
-.fun-ui-chip { border-radius: 999px; }
-.fun-ui-empty-state { padding: 22px 12px; text-align: center; border: 1px dashed var(--fun-ui-border); border-radius: var(--fun-ui-radius); background: var(--fun-ui-surface); }
-.fun-ui-empty-icon { margin-bottom: 8px; font-size: 22px; }
-.fun-ui-empty-state > .fun-ui-button { margin-top: 12px; }
-.fun-ui-banner, .fun-ui-toast {
-  padding: 9px 12px; border: 1px solid var(--fun-ui-border); border-left: 3px solid var(--fun-ui-tone, var(--fun-ui-accent));
-  border-radius: var(--fun-ui-radius); background: var(--fun-ui-soft); color: var(--fun-ui-foreground);
-}
-`;
-function injectSharedStyles(root) {
-  const existing = root.querySelector("style.fun-ui-style") ?? [...root.querySelectorAll("style")].find((node2) => node2.tagName?.toLowerCase() === "style");
-  if (existing) {
-    if (!existing.textContent.includes(SHARED_CSS)) existing.textContent = SHARED_CSS + existing.textContent;
-    return existing;
-  }
-  const style = elIn(root.ownerDocument, "style", { class: "fun-ui-style", text: SHARED_CSS });
-  root.appendChild(style);
-  return style;
-}
-
-// webui/shared/components.js
-var TONES = /* @__PURE__ */ new Set(["neutral", "accent", "warm", "open", "danger"]);
-var VARIANTS = /* @__PURE__ */ new Set(["primary", "secondary", "ghost", "danger"]);
-var toneClass = (tone) => `fun-ui-tone-${TONES.has(tone) ? tone : "neutral"}`;
-var factory = (doc) => doc ? (tag, props, ...children) => elIn(doc, tag, props, ...children) : el;
-var present = (value) => value !== null && value !== void 0 && value !== false && value !== "";
-function createBadge(text2, tone = "neutral", doc) {
-  return factory(doc)("span", { class: `fun-ui fun-ui-badge ${toneClass(tone)}`, text: text2 });
-}
-function createActionBar(buttons = [], doc) {
-  const node2 = factory(doc);
-  return node2("div", { class: "fun-ui fun-ui-action-bar" }, buttons.map((button2) => {
-    if (!button2 || typeof button2 !== "object") return null;
-    if (typeof button2.nodeType === "number" || typeof button2.tagName === "string") return button2;
-    const { label: label2, onClick, disabled = false, variant = "secondary", className = "", ariaLabel } = button2;
-    return node2("button", {
-      type: "button",
-      class: `fun-ui-button fun-ui-button-${VARIANTS.has(variant) ? variant : "secondary"}${className ? ` ${className}` : ""}`,
-      text: label2,
-      onclick: onClick,
-      disabled,
-      "aria-label": ariaLabel
-    });
-  }));
-}
-function createCard({ title, subtitle, badge: badge2, body, actions, className = "", doc } = {}) {
-  const node2 = factory(doc);
-  const actionBar = Array.isArray(actions) ? actions.length ? createActionBar(actions, doc) : null : actions;
-  return node2(
-    "section",
-    { class: `fun-ui fun-ui-card${className ? ` ${className}` : ""}` },
-    present(title) || present(subtitle) || present(badge2) ? node2(
-      "header",
-      { class: "fun-ui-card-header" },
-      present(title) || present(subtitle) ? node2(
-        "div",
-        { class: "fun-ui-card-heading" },
-        present(title) ? node2("h3", { class: "fun-ui-title", text: title }) : null,
-        present(subtitle) ? node2("p", { class: "fun-ui-subtitle", text: subtitle }) : null
-      ) : null,
-      typeof badge2 === "string" || typeof badge2 === "number" ? createBadge(badge2, "neutral", doc) : badge2
-    ) : null,
-    present(body) ? node2("div", { class: "fun-ui-card-body" }, body) : null,
-    present(actionBar) ? node2("div", { class: "fun-ui-card-actions" }, actionBar) : null
-  );
-}
-function createEmptyState({ icon: icon2, title, description, actionLabel, onAction, doc } = {}) {
-  const node2 = factory(doc);
-  return node2(
-    "div",
-    { class: "fun-ui fun-ui-empty-state" },
-    present(icon2) ? node2("div", { class: "fun-ui-empty-icon", "aria-hidden": "true" }, icon2) : null,
-    present(title) ? node2("h3", { class: "fun-ui-title", text: title }) : null,
-    present(description) ? node2("p", { class: "fun-ui-description", text: description }) : null,
-    present(actionLabel) && typeof onAction === "function" ? node2("button", { class: "fun-ui-button fun-ui-button-primary", type: "button", text: actionLabel, onclick: onAction }) : null
-  );
-}
-function createBanner(text2, tone = "neutral", doc) {
-  return factory(doc)("div", {
-    class: `fun-ui fun-ui-banner ${toneClass(tone)}`,
-    role: tone === "danger" ? "alert" : "status",
-    "aria-atomic": "true",
-    text: text2
-  });
-}
-
 // webui/webui.js
 var CSS2 = `
 .fun{--f-line:var(--border,#e3e4e3);--f-ink:var(--foreground,#1b1a1e);--f-dim:var(--muted-foreground,#5c5c60);--f-card:var(--surface,#fbfbfb);--f-soft:color-mix(in srgb,var(--surface,#fbfbfb) 92%,var(--foreground,#1b1a1e));--f-accent:var(--accent,#00a870);--f-warm:#e0862f;--f-mint:#00a870;--f-link:color-mix(in srgb,var(--f-accent) 58%,var(--f-ink));--f-status-open:color-mix(in srgb,var(--f-accent) 68%,var(--f-ink));--f-status-out:color-mix(in srgb,#a45d1b 68%,var(--f-ink));font:13px/1.6 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--f-ink);padding:4px 2px 24px}
 .fun *{box-sizing:border-box}
-.fun-panel-tabs{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--border,#e3e4e3);margin:0 0 14px;padding:0 2px;overflow-x:auto;scrollbar-width:thin}
+.fun-panel-tabs{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border,#e3e4e3);margin:0 0 22px;padding:8px 2px;overflow-x:auto;scrollbar-width:thin}
  .fun-panel-tabs button{flex:0 0 auto;min-height:38px;padding:6px 13px;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;color:var(--muted-foreground,#5c5c60);font:600 13px/1.4 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);cursor:pointer;white-space:nowrap}
  .fun-panel-tabs button:hover{color:var(--foreground,#1b1a1e);background:color-mix(in srgb,var(--accent,#00a870) 8%,transparent)}
  .fun-panel-tabs button[aria-selected="true"]{color:var(--foreground,#1b1a1e);border-bottom-color:var(--accent,#00a870);background:color-mix(in srgb,var(--accent,#00a870) 10%,transparent);font-weight:700}
  .fun-panel-tabs button:focus-visible{outline:2px solid var(--accent,#00a870);outline-offset:-2px}
+.fun-onboarding{margin:6px 0 22px;border:1px solid var(--fun-ui-border);border-radius:12px;background:var(--fun-ui-surface)}
+.fun-onboarding>summary{padding:12px 16px;cursor:pointer;font-weight:650}
+.fun-onboarding>summary:focus-visible{outline:2px solid var(--fun-ui-accent);outline-offset:2px}
+.fun-onboarding .fun-ui-card{border:0;background:transparent;padding:0 16px 16px}
+.fun-onboarding a{text-decoration:none;min-height:36px}
+.fun-onboarding .fun-ui-card-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fun-outing-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--f-line)}
+.fun-outing-controls .fun-bar{flex:1 1 360px;margin:0}
+.fun-outing-controls select{flex:1;min-width:120px;width:auto}
+.fun .fun-notify{display:flex;align-items:center;gap:8px;font-size:12px}
+.fun .fun-notify input{width:18px;height:18px;min-height:18px;accent-color:var(--f-accent)}
+.fun-live-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.fun-live-summary h3{font-size:22px;line-height:1.4}
+.fun-live .fun-progress{height:10px;margin:16px 0}
+.fun-live .fun-ui-banner{margin-top:12px}
+.fun-live .fun-ui-empty-state{background:transparent;border:0;padding:10px 0 18px}
+.fun .fun-card-closed{opacity:1}
+.fun .fun-card-state{padding:2px 8px;border-radius:999px;border:1px solid currentColor}
  .fun-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .fun input,.fun select,.fun button{font:inherit;color:inherit;background:var(--f-card);border:1px solid var(--f-line);border-radius:var(--radius-sm,6px);padding:5px 9px;outline:none}
 .fun input:focus,.fun select:focus{border-color:var(--f-accent)}
@@ -7800,6 +7958,26 @@ var CSS2 = `
 @media(prefers-reduced-motion:reduce){
   .fun *,.fpl *,.sw *{transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }
+.fun-memories{--fun-ui-surface:var(--f-paper);--fun-ui-foreground:var(--f-ink);--fun-ui-muted:var(--f-muted,var(--muted-foreground,#5c5c60));--fun-ui-border:var(--f-line);--fun-ui-accent:var(--f-accent);--fun-ui-radius:12px}
+.fun-memories .fun-memory-overview{margin:16px 0;background:var(--f-soft)}
+.fun-memories .fun-memory-overview .fun-stats{margin:0;border:0;padding:0;background:transparent}
+.fun-memories .fun-album-filters{padding:14px;border:1px solid var(--f-line);border-radius:12px;background:var(--f-paper);align-items:center}
+.fun-memories .fun-memory-filter-field{display:grid;gap:5px;min-width:0;font-size:12px;color:var(--fun-ui-muted)}
+.fun-memories .fun-memory-filter-field>input,.fun-memories .fun-memory-filter-field>select{width:100%;min-width:0;min-height:38px}
+.fun-memories .fun-memory-filter-field:first-child{grid-column:1/-1}
+.fun-memories .fun-book-results{margin-top:18px}
+.fun-memories .fun-date{border-left:3px solid var(--f-accent);padding-left:10px}
+.fun-memories .fun-ticket{padding:16px;margin-block:12px}
+.fun-memories .fun-trip-actions{flex-wrap:wrap}
+.fun-memories .fun-empty{margin:18px 0}
+.fun-memories .fun-empty .fun-ui-empty-icon{display:grid;place-items:center}
+.fun-memories .fun-memory-outing{display:inline-flex;margin-top:12px;text-decoration:none}
+.fun-memories .fun-shelf-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0}
+.fun-memories .fun-shelf-filters select{min-height:38px;max-width:100%}
+.fun-memories .fun-keepsake .fun-keepsake-records{border:0;border-radius:0;border-top:1px solid var(--f-line);background:var(--f-soft);padding:12px 14px;text-align:left}
+.fun-memories .fun-progress-card{margin:0}
+.fun-memories .fun-progress-card .fun-ui-card-body{margin-top:0}
+@media(max-width:520px){.fun-memories .fun-album-filters{grid-template-columns:minmax(0,1fr)}.fun-memories .fun-ticket{padding:12px}.fun-memories .fun-trip-actions>button{min-height:36px}}
 @media(prefers-contrast:more){
   .fun,.fpl,.sw{--f-line:currentColor}
 }
@@ -8043,7 +8221,8 @@ function mountPlaces2(ctx) {
         el("div", { class: "fun-draft-actions" }, draftAction("resume", "继续逛"), draftAction("closeDraft", "按已有记录回家"))
       ));
     }
-    const actionHub = el("section", { class: `fun-live${!data.session ? " fun-live-idle" : ""}`, "aria-label": "让她去逛" });
+    const actionHub = createCard({ className: `fun-live${!data.session ? " fun-live-idle" : ""}` });
+    actionHub.setAttribute("aria-label", "让她去逛");
     body.appendChild(actionHub);
     if (data.session) {
       const s = data.session;
@@ -8054,7 +8233,18 @@ function mountPlaces2(ctx) {
       actionHub.appendChild(el(
         "div",
         null,
-        el("h3", { text: `正在${s.placeName}逛` }),
+        el(
+          "div",
+          { class: "fun-live-summary" },
+          el("h3", { text: `正在${s.placeName}逛` }),
+          createBadge(`已逛 ${progress} 处`, "open")
+        ),
+        s.venueAreaCount > 0 ? el("progress", {
+          class: "fun-progress",
+          max: s.venueAreaCount,
+          value: Math.min(s.visited.length, s.venueAreaCount),
+          "aria-label": `已逛 ${progress} 处`
+        }) : null,
         el(
           "div",
           { class: "fun-meta" },
@@ -8062,19 +8252,29 @@ function mountPlaces2(ctx) {
           s.stale ? el("span", { class: "fun-stale", text: " · 这一趟挂得有点久了" }) : null
         ),
         el("div", { class: "fun-meta", text: `逛过：${s.visited.length ? s.visited.map((v) => v.area).join("、") : "还没逛到哪儿"}` }),
-        s.souvenirs.length ? el("div", { class: "fun-chips" }, s.souvenirs.map((x) => el("span", { class: "fun-chip fun-chip-on", text: `买了 ${x}` }))) : null,
-        s.photos.length ? el("div", { class: "fun-chips" }, s.photos.map((x) => el("span", { class: "fun-chip", text: `📷 ${x}` }))) : null,
+        el(
+          "div",
+          { class: "fun-chips" },
+          createBadge(`已买 ${s.souvenirs.length} 件`, "accent"),
+          createBadge(`拍照 ${s.photos.length} 张`)
+        ),
+        s.souvenirs.length ? el("div", { class: "fun-chips" }, s.souvenirs.map((x) => createBadge(`买了 ${x}`, "accent"))) : null,
+        s.photos.length ? el("div", { class: "fun-chips" }, s.photos.map((x) => createBadge(`📷 ${x}`))) : null,
         s.ate && s.ate.length ? el("div", { class: "fun-chips" }, s.ate.map((x) => el("span", { class: "fun-chip fun-chip-ate", text: `${x.verb}了 ${x.item}` }))) : null,
         s.events.length ? el("ul", { class: "fun-list" }, s.events.slice(-3).map((e) => el("li", { text: e }))) : null,
         venue ? el("div", { class: "fun-meta", text: leftText }) : null
       ));
     } else if (!draft) {
-      actionHub.appendChild(el(
-        "div",
-        null,
-        el("h3", { text: "这会儿没在逛" }),
-        el("div", { class: "fun-meta", text: `现在 ${data.nowHm} · ${data.total} 处地方里 ${data.openCount} 处开着` })
-      ));
+      actionHub.appendChild(createEmptyState({
+        icon: "☀",
+        title: "这会儿没在逛",
+        description: `现在 ${data.nowHm} · ${data.total} 处地方里 ${data.openCount} 处开着。选一个喜欢的地方，从第一次出门开始。`,
+        actionLabel: "挑一个地方",
+        onAction: () => {
+          input.focus();
+          input.scrollIntoView?.({ block: "nearest" });
+        }
+      }));
     }
     const availablePlaces = data.places.filter((place) => place.state !== "closed");
     const plan = data.outing;
@@ -8110,32 +8310,39 @@ function mountPlaces2(ctx) {
       null,
       el(
         "div",
-        { class: "fun-bar" },
-        placeSelect,
-        stepSelect,
-        el("button", {
-          type: "button",
-          "aria-label": goLabel,
-          "data-focus-key": "outing-go",
-          disabled: blocked || !availablePlaces.some((place) => place.id === outingPlace) ? "disabled" : null,
-          onclick: () => {
-            void goOuting();
-          }
-        }, outingAction === "outingGo" ? "正在逛…" : goLabel)
+        { class: "fun-outing-controls" },
+        el(
+          "div",
+          { class: "fun-bar" },
+          placeSelect,
+          stepSelect,
+          el("button", {
+            type: "button",
+            "aria-label": goLabel,
+            "data-focus-key": "outing-go",
+            disabled: blocked || !availablePlaces.some((place) => place.id === outingPlace) ? "disabled" : null,
+            onclick: () => {
+              void goOuting();
+            }
+          }, outingAction === "outingGo" ? "正在逛…" : goLabel)
+        ),
+        el(
+          "label",
+          { class: "fun-notify" },
+          el("input", {
+            type: "checkbox",
+            "aria-label": "通知她聊一聊",
+            checked: outingNotify ? "checked" : null,
+            "data-focus-key": "outing-notify",
+            disabled: outingAction ? "disabled" : null,
+            onchange: (event) => {
+              outingNotify = event.currentTarget.checked;
+            }
+          }),
+          " 通知她聊一聊"
+        )
       ),
-      el(
-        "label",
-        { class: "fun-meta" },
-        el("input", {
-          type: "checkbox",
-          "aria-label": "通知她聊一聊",
-          checked: outingNotify ? "checked" : null,
-          onchange: (event) => {
-            outingNotify = event.currentTarget.checked;
-          }
-        }),
-        " 通知她聊一聊"
-      ),
+      data.session ? createBanner("想回家时，在聊天里告诉她「回家吧」。这一趟会按已有记录收好。") : null,
       el("div", { class: "fun-meta", text: plan?.reason || (data.session ? "继续当前地点，1–8 处；不会换地方、代选、购买或拍照。" : "确认地点和步数后点击出发：1 步只进门，2–8 步在同一地点批量逛。不会代选、购买或拍照。") })
     ));
     if (notice) body.appendChild(el("div", {
@@ -8168,7 +8375,7 @@ function mountPlaces2(ctx) {
     ));
     const filterBar = el("div", { class: "fun-filters", role: "group", "aria-label": "地点快捷筛选" });
     const filterButtons = [];
-    for (const label2 of ["全部", "现在开着", "室内", "户外", "夜游", "我的地点"]) {
+    for (const label2 of ["全部", "现在开着", "常去", "室内", "户外", "夜游", "我的地点"]) {
       const button2 = el("button", { type: "button", "aria-pressed": String(quickFilter === label2), onclick: () => {
         quickFilter = label2;
         for (const item of filterButtons) item.button.setAttribute("aria-pressed", String(item.label === label2));
@@ -8248,6 +8455,7 @@ function mountPlaces2(ctx) {
         const tags = p.tags ?? [];
         if (quickFilter === "现在开着") return p.state !== "closed";
         if (quickFilter === "我的地点") return p.userVenue;
+        if (quickFilter === "常去") return p.visitCount >= 2;
         if (quickFilter === "室内") return tags.some((tag) => tag.includes("室内"));
         if (quickFilter === "户外") return tags.some((tag) => /户外|室外/.test(tag));
         if (quickFilter === "夜游") return tags.some((tag) => /夜/.test(tag));
@@ -8271,7 +8479,21 @@ function mountPlaces2(ctx) {
       section(kw || quickFilter !== "全部" ? `筛选结果 · 开着的（${open.length}）` : `开着的（${open.length}）`, open);
       section("已经关了", closed);
       if (!matched.length) {
-        listBox.appendChild(el("div", { class: "fun-empty", text: kw ? `没有匹配「${keyword}」的地方，试试其他筛选。` : "这个筛选下还没有地方，换一项看看。" }));
+        const empty = createEmptyState({
+          title: "没有符合条件的地方",
+          description: kw ? `没有匹配「${keyword}」的地方，试试其他筛选。` : "这个筛选下还没有地方，换一项看看。",
+          actionLabel: "查看全部地方",
+          onAction: () => {
+            keyword = "";
+            quickFilter = "全部";
+            input.value = "";
+            for (const item of filterButtons) item.button.setAttribute("aria-pressed", String(item.label === "全部"));
+            renderList();
+            input.focus();
+          }
+        });
+        empty.classList.add("fun-empty");
+        listBox.appendChild(empty);
       }
     }
     const card = (p, recommended = false) => {
@@ -8507,10 +8729,21 @@ function mountPlaces2(ctx) {
   }, 6e4);
   return { refresh: load };
 }
+function memoryEmpty(ctx, title, description) {
+  const empty = createEmptyState({ title, description });
+  empty.classList.add("fun-empty");
+  empty.appendChild(el("a", {
+    class: "fun-ui-button fun-ui-button-primary fun-memory-outing",
+    href: `#/provider/${encodeURIComponent(ctx.pageId || "world:fun")}/outing`,
+    text: "前往「自己去逛」"
+  }));
+  return empty;
+}
 function mountBook(ctx) {
   const root = ctx.root;
   root.replaceChildren();
   const box = shell(root);
+  box.classList.add("fun-ui", "fun-memories");
   const body = el("div");
   box.appendChild(body);
   let bookTab = "all";
@@ -8527,18 +8760,18 @@ function mountBook(ctx) {
     const restoreFocus = rememberFocus(body);
     currentData = data;
     body.replaceChildren(heading("那些一起出门的日子。", "每一趟都留在这里，想起时再翻一翻。"));
-    if (data.session) body.appendChild(el(
-      "div",
-      { class: "fun-live" },
-      el("h3", { text: "正在逛 · " + data.session.placeName }),
-      el("div", { class: "fun-trip-sum", text: data.session.summary })
-    ));
-    else if (data.draft) body.appendChild(el(
-      "div",
-      { class: "fun-live" },
-      el("h3", { text: "未完行程 · " + data.draft.placeName }),
-      el("div", { class: "fun-trip-sum", text: "这趟还没有收进手账，回到出游面板即可继续。" })
-    ));
+    if (data.session) body.appendChild(createCard({
+      className: "fun-live",
+      title: "正在逛 · " + data.session.placeName,
+      badge: createBadge("进行中", "open"),
+      body: data.session.summary
+    }));
+    else if (data.draft) body.appendChild(createCard({
+      className: "fun-live",
+      title: "未完行程 · " + data.draft.placeName,
+      badge: createBadge("等待继续", "warm"),
+      body: "这趟还没有收进手账，回到「自己去逛」即可继续。"
+    }));
     const tabs = el("nav", { class: "fun-tabs", "aria-label": "纪念册分类" });
     for (const [id, label2] of [["all", "全部行程"], ["kept", "珍藏"]]) tabs.appendChild(el("button", {
       type: "button",
@@ -8550,11 +8783,11 @@ function mountBook(ctx) {
     }, label2));
     if (!data.total && !(data.keepsakeCount > 0)) {
       body.appendChild(tabs);
-      body.appendChild(el("div", { class: "fun-empty", text: "纪念册还是空的——她收一次摊，这里就有一趟。" }));
+      body.appendChild(memoryEmpty(ctx, "纪念册还是空的", data.session || data.draft ? "这趟行程还在路上，回到「自己去逛」继续，回家收摊后就会收进手账。" : "去「自己去逛」选个地方，逛一逛再回家，第一趟行程就会留在这里。"));
       restoreFocus();
       return;
     }
-    body.appendChild(el(
+    body.appendChild(createCard({ className: "fun-memory-overview", body: el(
       "div",
       { class: "fun-stats" },
       stat(data.totalRecent ?? data.total, "近期行程"),
@@ -8562,7 +8795,7 @@ function mountBook(ctx) {
       stat(data.visitedAreaCount, "处逛过"),
       stat(data.souvenirCount, "件纪念品"),
       stat(data.photoCount, "张照片")
-    ));
+    ) }));
     if (data.mostVisited?.length) body.appendChild(el(
       "details",
       { class: "fun-visited-history" },
@@ -8589,7 +8822,20 @@ function mountBook(ctx) {
       days.map((day) => el("option", { value: day, text: day === "unknown" ? "日期不详" : day }))
     );
     date2.value = bookDate;
-    main.appendChild(el("div", { class: "fun-album-filters" }, search, place, date2));
+    const reset = el("button", { type: "button", class: "fun-ui-button fun-ui-button-ghost", text: "清除筛选", onclick: () => {
+      bookKeyword = bookPlace = bookDate = "";
+      search.value = place.value = date2.value = "";
+      renderResults();
+      search.focus();
+    } });
+    main.appendChild(el(
+      "div",
+      { class: "fun-album-filters" },
+      el("label", { class: "fun-memory-filter-field" }, "搜索回忆", search),
+      el("label", { class: "fun-memory-filter-field" }, "地点", place),
+      el("label", { class: "fun-memory-filter-field" }, "日期", date2),
+      reset
+    ));
     const results = el("div", { class: "fun-book-results" });
     main.appendChild(results);
     const allTrips = data.trips ?? [];
@@ -8635,9 +8881,8 @@ function mountBook(ctx) {
             render(currentData ?? data);
           }
         };
-        const card = el(
-          "article",
-          { class: "fun-trip fun-ticket", "data-trip-id": trip.id },
+        const card = createCard({ className: "fun-trip fun-ticket" });
+        card.append(
           el(
             "div",
             { class: "fun-ticket-date" },
@@ -8652,7 +8897,8 @@ function mountBook(ctx) {
               "div",
               { class: "fun-trip-head" },
               el("span", { class: "fun-trip-name", text: trip.placeName }),
-              trip.auto ? el("span", { class: "fun-trip-auto", text: "自己出门" }) : null,
+              trip.auto ? createBadge("自己出门", "open") : null,
+              trip.kept ? createBadge("已珍藏", "warm") : null,
               el("span", { class: "fun-trip-when", text: (() => {
                 const enteredHm = trip.enteredHm || "时间不详";
                 const leftHm = trip.leftHm || "时间不详";
@@ -8676,6 +8922,7 @@ function mountBook(ctx) {
             )
           )
         );
+        card.setAttribute("data-trip-id", trip.id);
         if (open) card.querySelector(".fun-ticket-main").appendChild(tripDetails(trip));
         parent.appendChild(card);
       };
@@ -8687,7 +8934,21 @@ function mountBook(ctx) {
         }
         appendTrip(trip, results);
       }
-      if (!trips.length) results.appendChild(el("div", { class: "fun-empty", text: bookKeyword || bookPlace || bookDate ? "没有匹配的行程，试试其他地点、日期或搜索词。" : bookTab === "kept" ? "还没有珍藏的行程。" : "还没有可回看的行程。" }));
+      if (!trips.length) {
+        const filtered = Boolean(keyword || bookPlace || bookDate);
+        const empty = filtered || bookTab === "kept" ? createEmptyState({
+          title: filtered ? "没有匹配的行程" : "还没有珍藏的行程。",
+          description: filtered ? "试试其他地点、日期或搜索词。" : "在全部行程中点「珍藏」，就能把喜欢的日子留在这里。",
+          actionLabel: filtered ? "清除筛选" : "查看全部行程",
+          onAction: () => {
+            bookTab = "all";
+            bookKeyword = bookPlace = bookDate = "";
+            render(currentData);
+          }
+        }) : memoryEmpty(ctx, "还没有可回看的行程。", "前往「自己去逛」完成一趟行程，再来翻翻手账。");
+        empty.classList.add("fun-empty");
+        results.appendChild(empty);
+      }
     };
     search.addEventListener("input", () => {
       bookKeyword = search.value;
@@ -8735,10 +8996,12 @@ function mountShelf(ctx) {
   const root = ctx.root;
   root.replaceChildren();
   const box = shell(root);
+  box.classList.add("fun-ui", "fun-memories");
   const body = el("div");
   box.appendChild(body);
   const status = feedback(box);
   let currentData = null;
+  let shelfPlace = "";
   body.appendChild(el("div", { class: "fun-loading", role: "status", text: "正在整理纪念品架…" }));
   const stat = (n, label2) => el(
     "div",
@@ -8761,37 +9024,62 @@ function mountShelf(ctx) {
       itemIcon(it.name),
       el("strong", { text: it.name }),
       el("span", { class: "fun-keepsake-place", text: `${it.placeName || "未记地点"}${it.firstDay ? ` · ${it.firstDay}` : ""}` }),
-      el("span", { class: "fun-keepsake-count", text: it.times > 1 ? `收藏 ${it.times} 次` : "收藏 1 次" })
+      createBadge(it.times > 1 ? `收藏 ${it.times} 次` : "收藏 1 次", "warm")
     ),
-    it.archivedCount ? el("div", { class: "fun-note", text: `${it.archivedCount} 次收藏仅保留账本，详细行程已不在近期记录中。` }) : null,
-    ...(it.memories ?? []).map((m) => el(
-      "div",
-      { class: "fun-trip-sum" },
-      el("div", { text: `${m.day || "日期不详"} · ${m.summary}` }),
-      m.note ? el("div", { text: `你记的：${m.note}` }) : null,
-      m.id ? memoryTrip(m.id) : null
-    ))
+    createCard({ className: "fun-keepsake-records", body: [
+      it.archivedCount ? el("div", { class: "fun-note", text: `${it.archivedCount} 次收藏仅保留账本，详细行程已不在近期记录中。` }) : null,
+      ...(it.memories ?? []).map((m) => el(
+        "div",
+        { class: "fun-trip-sum" },
+        el("div", { text: `${m.day || "日期不详"} · ${m.summary}` }),
+        m.note ? el("div", { text: `你记的：${m.note}` }) : null,
+        m.id ? memoryTrip(m.id) : null
+      ))
+    ] })
   );
   const render = (data) => {
+    const restoreFocus = rememberFocus(body);
     currentData = data;
     body.replaceChildren(heading("带回来的小东西。", "一件纪念品，连着一处地方，也连着那一天。"));
     if (!data.total) {
-      body.appendChild(el("div", { class: "fun-empty", text: "架子上还什么都没有——她买过纪念品，这里就有了。" }));
+      body.appendChild(memoryEmpty(ctx, "架子上还什么都没有", "去「自己去逛」带回一件纪念品，这里会记录它来自哪里、连着哪一天。"));
     }
-    body.appendChild(el(
+    body.appendChild(createCard({ className: "fun-memory-overview", body: el(
       "div",
       { class: "fun-stats" },
       stat(data.total, "样东西"),
       stat(data.pieces, "件"),
       stat(data.places, "处地方"),
       stat(data.completePlaces, "处逛遍")
-    ));
+    ) }));
     body.appendChild(el("div", { class: "fun-note", text: "收藏账本长期保留；详细行程可查看最近 40 趟与珍藏行程。进度按当前场所清单统计，移除或改名不删除旧回忆。" }));
     const keepsakes = shelfKeepsakes(data);
     const shelves = (data.byPlace ?? []).filter((group) => (group.items ?? []).length);
     if (keepsakes.length) {
       body.appendChild(el("div", { class: "fun-sec", text: "展示柜" }));
-      body.appendChild(el("div", { class: "fun-shelf-cabinet" }, keepsakes.map(keepsakeCard)));
+      const places = [...new Set(keepsakes.map((item) => item.placeName || "未记地点"))];
+      if (!places.includes(shelfPlace)) shelfPlace = "";
+      const place = el(
+        "select",
+        { "aria-label": "按地点筛选纪念品", "data-focus-key": "shelf-place" },
+        el("option", { value: "", text: "所有地点" }),
+        places.map((name) => el("option", { value: name, text: name }))
+      );
+      place.value = shelfPlace;
+      const cabinet = el("div", { class: "fun-shelf-cabinet" });
+      const count = el("span", { role: "status", class: "fun-note" });
+      const paintCabinet = () => {
+        const visible = keepsakes.filter((item) => !shelfPlace || (item.placeName || "未记地点") === shelfPlace);
+        cabinet.replaceChildren(...visible.map(keepsakeCard));
+        count.textContent = `${visible.length} 样纪念品`;
+      };
+      place.addEventListener("change", () => {
+        shelfPlace = place.value;
+        paintCabinet();
+      });
+      body.appendChild(el("div", { class: "fun-shelf-filters" }, el("label", {}, "纪念品地点 ", place), count));
+      body.appendChild(cabinet);
+      paintCabinet();
       if (shelves.length) body.appendChild(el(
         "div",
         { class: "fun-chips fun-shelf-places" },
@@ -8808,9 +9096,7 @@ function mountShelf(ctx) {
       ));
       body.appendChild(el("div", { class: "fun-progress-grid" }, visited.map((p) => {
         const left = p.areas.left.length;
-        return el(
-          "div",
-          { class: "fun-trip fun-progress-card" },
+        return createCard({ className: "fun-trip fun-progress-card", body: [
           el(
             "div",
             { class: "fun-trip-head" },
@@ -8821,9 +9107,10 @@ function mountShelf(ctx) {
           el("div", { class: "fun-meta", text: `逛过 ${pct(p.areas)}${p.souvenirs.total ? ` · 纪念品 ${pct(p.souvenirs)}` : ""}${p.photos.total ? ` · 拍过 ${pct(p.photos)}` : ""}` }),
           p.phases?.length ? el("div", { class: "fun-note fun-visited-phases", text: `去过的时段：${p.phases.join("、")}` }) : null,
           left ? el("div", { class: "fun-trip-sum", text: `还差：${p.areas.left.slice(0, 6).join("、")}${left > 6 ? ` 等 ${left} 处` : ""}` }) : el("div", { class: "fun-trip-sum", text: "这一处已经逛遍了。" })
-        );
+        ] });
       })));
     }
+    restoreFocus();
   };
   const load = async () => {
     try {
@@ -8957,13 +9244,60 @@ function mountHomePanel(ctx) {
   injectSharedStyles(ctx.root);
   return mounted;
 }
+function withOnboarding(mount) {
+  return (ctx) => {
+    const doc = ctx.root.ownerDocument;
+    const node2 = (tag, attrs, ...children) => elIn(doc, tag, attrs, ...children);
+    const key = "fun-onboarding-dismissed-v1";
+    let dismissed = false;
+    const remember = (value) => {
+      try {
+        (doc.defaultView?.localStorage ?? globalThis.localStorage)?.setItem(key, value ? "1" : "0");
+      } catch {
+      }
+    };
+    try {
+      dismissed = (doc.defaultView?.localStorage ?? globalThis.localStorage)?.getItem(key) === "1";
+    } catch {
+    }
+    const guide = node2("details", { class: "fun-ui fun-onboarding" });
+    guide.open = !dismissed;
+    const summary = node2("summary", { text: "新手快速开始" });
+    const jump = (label2, panel) => node2("a", {
+      class: "fun-ui-button fun-ui-button-secondary",
+      href: `#/provider/${encodeURIComponent(ctx.pageId || "world:fun")}/${panel}`,
+      text: label2
+    });
+    guide.append(summary, createCard({
+      doc,
+      subtitle: "「家」陪她过日常，「自己去逛」带她出门，「故事手账」一起演故事，「回忆手账」收藏走过的时光。",
+      actions: node2(
+        "div",
+        { class: "fun-ui-action-bar" },
+        jump("先去逛逛", "outing"),
+        jump("看看她在家干嘛", "home"),
+        node2("button", { type: "button", class: "fun-ui-button fun-ui-button-ghost", text: "收起引导", onclick: () => {
+          guide.open = false;
+          remember(true);
+          summary.focus();
+        } })
+      )
+    }));
+    guide.addEventListener("toggle", () => remember(!guide.open));
+    const content = node2("div", { class: "fun-panel-content" });
+    ctx.root.replaceChildren(guide, content);
+    const mounted = mount({ ...ctx, root: content });
+    ctx.root.prepend(node2("style", { text: SHARED_CSS + CSS2 }));
+    return mounted;
+  };
+}
 var testMounts = { home: mountHome, places: mountPlaces2, locations: mountPlaces, story: mountFishStory, stories: mountStories, book: mountBook, shelf: mountShelf };
 var webui_default = {
   panels: {
-    home: { mount: mountHomePanel },
-    outing: { mount: mountOuting },
-    story: { mount: mountStoryJournal },
-    journal: { mount: mountJournal }
+    home: { mount: withOnboarding(mountHomePanel) },
+    outing: { mount: withOnboarding(mountOuting) },
+    story: { mount: withOnboarding(mountStoryJournal) },
+    journal: { mount: withOnboarding(mountJournal) }
   }
 };
 export {

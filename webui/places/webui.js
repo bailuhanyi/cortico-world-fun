@@ -1,6 +1,8 @@
 import { dom, hasSafeImage, list, pictureData, styleDescription } from './helpers.js';
 import { createMigrationView } from './migration.js';
 import { STYLES } from './styles.js';
+import { SHARED_CSS } from '../shared/styles.js';
+import { createBadge, createEmptyState } from '../shared/components.js';
 import { createArtworkStore, RESOURCE_SLOTS } from '../story/resources.js';
 
 const split = (value) => [...new Set(value.split(/[\n，、,；;]+/u).map((item) => item.trim()).filter(Boolean))];
@@ -59,7 +61,7 @@ export function mountPlaces(ctx) {
   const shell = node('div', { class: 'fpl-shell' }, rail, main);
   const addPlace = button('添加地点', () => { tell(); go('create'); }, { class: 'fpl-primary' });
   const heading = node('div', { class: 'fpl-heading' }, node('h2', {}, '把喜欢的地方，记在这里。'), addPlace);
-  section.append(node('style', {}, STYLES),
+  section.append(node('style', {}, SHARED_CSS + STYLES),
     node('header', { class: 'fpl-header' },
       node('p', { class: 'fpl-kicker' }, '从0开始的肥鱼大冒险 · 把喜欢的地方，记在这里。'),
       heading, note('管理地点、游玩内容、封面与关联。')),
@@ -188,8 +190,12 @@ export function mountPlaces(ctx) {
   function thumbnail(place) {
     const badges = [place.playable ? '可玩场所' : '只是地点', kindLabel(place)];
     if (isHome(place)) badges.unshift('住所');
-    return node('button', { type: 'button', class: 'fpl-tile', onclick: () => open(place.id) },
-      node('strong', {}, place.name), row(badges.map(chip)), place.desc ? note(place.desc) : note('还没有地点描写'));
+    const thumb = node('div', { class: 'fpl-thumb', 'aria-hidden': 'true' },
+      node('span', { class: 'fpl-thumb-empty' }, place.cover ? '封面加载中' : '暂无封面'));
+    const tile = node('button', { type: 'button', class: 'fpl-tile', onclick: () => open(place.id) },
+      thumb, node('strong', {}, place.name), row(badges.map((label) => createBadge(label, 'neutral', document))),
+      place.desc ? note(place.desc) : note('还没有地点描写'));
+    return { place, thumb, rowNode: tile };
   }
   /**
    * 列表里的一行：封面缩略图 + 名字与徽章 + 描写 + 元信息 + 「编辑地点」。
@@ -207,13 +213,13 @@ export function mountPlaces(ctx) {
       list(place.relations).length ? `${list(place.relations).length} 条关联` : null,
     ].filter(Boolean);
     const thumb = node('div', { class: 'fpl-thumb', 'aria-hidden': 'true' });
-    if (!place.cover) thumb.append(node('span', { class: 'fpl-thumb-empty' }, '暂无封面'));
+    thumb.append(node('span', { class: 'fpl-thumb-empty' }, place.cover ? '封面加载中' : '暂无封面'));
     const rowNode = node('article', { class: 'fpl-listrow', 'data-place-id': place.id },
       thumb,
       node('div', { class: 'fpl-listrow-main' },
         node('div', { class: 'fpl-listrow-head' },
           button(place.name, () => open(place.id), { class: 'fpl-name' }),
-          ...badges.map(([text, tone]) => node('span', { class: `fpl-badge${tone ? ` ${tone}` : ''}` }, text))),
+          ...badges.map(([text, tone]) => createBadge(text, tone || 'neutral', document))),
         place.desc ? node('p', { class: 'fpl-listrow-desc' }, place.desc) : note('还没有地点描写'),
         node('div', { class: 'fpl-listrow-meta' }, meta.map((item) => node('span', {}, item)))),
       button('编辑地点', () => { detail = place; detailId = place.id; go('edit'); }, { class: 'fpl-edit' }));
@@ -232,9 +238,12 @@ export function mountPlaces(ctx) {
         } catch { url = null; }
         coverCache.set(place.id, url);
       }
-      if (!live() || !url) return;
+      if (!live()) return;
+      if (!url) { thumb.replaceChildren(node('span', { class: 'fpl-thumb-empty' }, '暂无封面')); return; }
       const picture = node('img', { src: url, alt: `${place.name}的封面`, decoding: 'async', loading: 'lazy' });
-      picture.addEventListener('error', () => { coverCache.delete(place.id); picture.remove(); }, { once: true });
+      picture.addEventListener('error', () => {
+        coverCache.delete(place.id); thumb.replaceChildren(node('span', { class: 'fpl-thumb-empty' }, '暂无封面'));
+      }, { once: true });
       thumb.replaceChildren(picture);
     };
     for (const entry of targets.slice(0, 12)) void load(entry);
@@ -294,9 +303,14 @@ export function mountPlaces(ctx) {
         && (!query || [place.name, place.desc, ...list(place.aliases), ...list(place.tags)].some((text) => String(text ?? '').toLocaleLowerCase().includes(query))));
       const filtered = browseFilter.quick || browseFilter.kind || browseFilter.text.trim();
       count.textContent = filtered ? `${matches.length} 处地点（共 ${places().length} 处）` : `${matches.length} 处地点 · 按分类浏览`;
-      const rows = matches.map(listRow);
-      listResults.replaceChildren(...(matches.length ? rows.map((entry) => entry.rowNode) : [node('p', { class: 'fpl-empty' }, '没有符合条件的地点。')]));
-      tileResults.replaceChildren(...(matches.length ? matches.map(thumbnail) : [node('p', { class: 'fpl-empty' }, '没有符合条件的地点。')]));
+      const empty = () => createEmptyState({ doc: document, title: '没有符合条件的地点。',
+        description: filtered ? '试试清除筛选，或者把喜欢的新地方加进来。' : '从一处喜欢的地方开始，写下名字和一句介绍就好。',
+        actionLabel: filtered ? '清除筛选' : '添加地点', onAction: () => {
+          browseFilter = { text: '', kind: '', quick: '' }; go(filtered ? 'browse' : 'create');
+        } });
+      const rows = matches.map(browseMode === 'grid' ? thumbnail : listRow);
+      listResults.replaceChildren(...(browseMode === 'list' ? (rows.length ? rows.map((entry) => entry.rowNode) : [empty()]) : []));
+      tileResults.replaceChildren(...(browseMode === 'grid' ? (rows.length ? rows.map((entry) => entry.rowNode) : [empty()]) : []));
       paintView();
       hydrateCovers(rows);
     };
@@ -440,7 +454,8 @@ export function mountPlaces(ctx) {
     const name = node('input', { value: place?.name || '', required: true, maxlength: 40 });
     const aliases = node('input', { value: list(place?.aliases).join('、') });
     const kind = node('input', { value: place?.kind || '', placeholder: '例如：附近', maxlength: 40, ...(locked ? { readonly: '' } : {}) });
-    const desc = node('textarea', { rows: 4, maxlength: 400 }, place?.desc || '');
+    const desc = node('textarea', { rows: place ? 4 : 2, maxlength: 400, required: !place,
+      placeholder: '例如：一间临河的小书店，窗边总有阳光。' }, place?.desc || '');
     const tags = node('input', { value: list(place?.tags).join('、') });
     const scene = node('input', { value: place?.scene || '', maxlength: 40, ...(locked ? { readonly: '' } : {}) });
     const open = node('input', { value: place?.hours?.open || '09:00', placeholder: 'HH:MM', maxlength: 5 });
@@ -482,6 +497,7 @@ export function mountPlaces(ctx) {
     const headTitle = node('h4', {});
     const headNote = node('small', {});
     const body = node('div', { class: 'fpl-stack' }, node('div', { class: 'fpl-grouphead' }, headTitle, headNote));
+    const more = node('details', { class: 'fpl-more' }, node('summary', {}, '更多细节（可选）'));
     const savebar = node('div', { class: 'fpl-savebar' });
     const groupPanel = (index, ...content) => {
       const panel = node('section', { class: 'fpl-formgroup fpl-stack', 'data-group': String(index) }, ...content);
@@ -494,7 +510,7 @@ export function mountPlaces(ctx) {
     const initial = JSON.stringify(editorValues(place));
     const dirty = () => JSON.stringify(editorValues(place, controls())) !== initial;
     function paint() {
-      for (const [index, panel] of panels.entries()) panel.hidden = index !== group;
+      for (const [index, panel] of panels.entries()) panel.hidden = Boolean(place) && index !== group;
       headTitle.textContent = GROUPS[group][0];
       headNote.textContent = GROUPS[group][1];
       statusText.textContent = dirty() ? '有未保存的修改' : '还没有改动';
@@ -505,13 +521,15 @@ export function mountPlaces(ctx) {
     const form = node('form', { class: 'fpl-stack', onsubmit: (event) => {
       event.preventDefault();
       const relationValues = relationRows.map(({ target, annotation }) => ({ placeId: target.value, note: annotation.value.trim() }));
-      if (!name.value.trim() || relationValues.some((rel) => !rel.note || !rel.placeId)) {
+      if (!name.value.trim() || (!place && !desc.value.trim()) || relationValues.some((rel) => !rel.note || !rel.placeId)) {
         group = name.value.trim() ? 3 : 0; paint();
-        tell('请补全地点名称和关联说明。', true);
+        if (!place) more.open = true;
+        tell('请补全地点名称、一句话介绍和已添加的关联说明。', true);
         return;
       }
       if (new Set(relationValues.map((item) => item.placeId)).size !== relationValues.length) {
         group = 3; paint();
+        if (!place) more.open = true;
         tell('请为每个关联地点保留一条说明。', true);
         return;
       }
@@ -543,8 +561,8 @@ export function mountPlaces(ctx) {
 
     body.append(
       groupPanel(0,
-        node('div', { class: 'fpl-grid' }, field('名字', name), field('别名', aliases, '用顿号或逗号分隔。'), field('分类', kind, locked ? '预设分类由内置定义决定。' : null), field('标签', tags, '用顿号或逗号分隔。')),
-        field('描写', desc, '只写空间与陈设，别写她在干什么。'),
+        node('div', { class: 'fpl-grid' }, place ? field('名字', name) : null, field('别名', aliases, '用顿号或逗号分隔。'), field('分类', kind, locked ? '预设分类由内置定义决定。' : null), field('标签', tags, '用顿号或逗号分隔。')),
+        place ? field('描写', desc, '只写空间与陈设，别写她在干什么。') : null,
         field('场景名（可选）', scene, locked ? '预设的场景名由内置素材决定。' : '素材库里的正名；不知道就留空。'),
         locked ? note('这是预设地点：改名、描写、时间、能逛的、纪念品这些会存成覆盖层，预设本身不动；分类和场景名由内置定义决定。') : null),
       groupPanel(1,
@@ -561,6 +579,13 @@ export function mountPlaces(ctx) {
         relations, row(addButton)),
     );
 
+    if (!place) {
+      for (const panel of panels) { panel.remove(); more.append(panel); }
+      body.replaceChildren(node('section', { class: 'fpl-formgroup fpl-stack' },
+        field('地点名称（必填）', name), field('一句话介绍（必填）', desc, '写写这里的空间与陈设。')), more);
+      form.addEventListener('invalid', () => { more.open = true; }, true);
+    }
+
     for (const control of [name, aliases, tags, desc, scene, kind, open, close, crowd, outfit, areas, souvenirs, photoSpots, randomEvents, foodVerb, foodItems, style]) {
       control.addEventListener?.('input', paint);
       control.addEventListener?.('change', paint);
@@ -573,12 +598,12 @@ export function mountPlaces(ctx) {
         button('取消编辑', () => go(place ? 'detail' : 'browse'))));
     form.append(body, savebar);
 
-    const wrapper = node('div', { class: 'fpl-editor' },
+    const wrapper = node('div', { class: place ? 'fpl-editor' : 'fpl-create fpl-stack' },
       node('div', { class: 'fpl-stack' },
         node('div', { class: 'fpl-editnav-meta' }, node('h3', { tabindex: -1 }, place ? `编辑地点：${place.name}` : '添加地点'),
-          note(place ? `${place.preset ? '预设地点' : '自己的地点'} · ${place.playable ? '可玩场所' : '只是地点'}` : '填名字就能存；填了「能逛的」才算可玩场所。'),
+          note(place ? `${place.preset ? '预设地点' : '自己的地点'} · ${place.playable ? '可玩场所' : '只是地点'}` : '先记下名字和一句介绍。想带她来逛，再到「更多细节」填写「能逛的」。'),
           place?.preset ? note('改的是覆盖层：只存你真改过的字段，预设本身不动；分类和场景名由内置定义决定。') : null),
-        nav),
+        place ? nav : null),
       form);
     paint();
     return wrapper;

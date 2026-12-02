@@ -2,6 +2,8 @@
 import { storyText } from './ui-text.js';
 import { venueArtwork } from './artwork.js';
 import { el } from './dom.js';
+import { createCard, createBadge } from './shared/components.js';
+import { SHARED_CSS } from './shared/styles.js';
 const CSS = `
 .fun-stories{--fs-line:var(--border,#e3e4e3);--fs-ink:var(--foreground,#1b1a1e);--fs-dim:var(--muted-foreground,#5c5c60);--fs-card:var(--surface,#fbfbfb);--fs-soft:color-mix(in srgb,var(--fs-card) 93%,var(--fs-ink));--fs-accent:var(--accent,#00a870);--fs-error:var(--destructive,#b23b35);font:14px/1.65 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--fs-ink);padding:8px 4px 24px;overflow-wrap:anywhere}
 .fun-stories *{box-sizing:border-box}
@@ -93,6 +95,9 @@ const CSS = `
 }
 .fun-story-required-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--fs-error);flex:none}.fun-story-required-dot[hidden]{display:none!important}.fun-story-group-progress{white-space:nowrap}.fun-story-group-content{padding-top:2px}.fun-story-group-content .fun-story-grid{gap:12px 14px;margin:10px 0}.fun-story-group-content .fun-story-field{display:flex;flex-direction:column;gap:5px;font-size:12px}.fun-story-group-content :is(input,select){height:36px;border-radius:8px;padding:6px 10px}.fun-story-group-content textarea{border-radius:8px;padding:8px 10px}.fun-story-sticky-actions .fun-story-sticky-status{margin-left:auto;color:var(--fs-dim);font-size:11px}.fun-story-sticky-actions .fun-story-sticky-status:empty{display:none}
 @media(max-width:420px){.fun-stories{padding-inline:0}.fun-story-editor{padding:10px}.fun-story-body{padding:10px 11px}}
+.fun-stories .fun-story-pack{padding:0}
+.fun-story-pack>.fun-ui-card-body{display:contents}
+.fun-stories .fun-ui-badge{font-size:11px}
 `;
 
 function messageList(messages) {
@@ -487,8 +492,8 @@ export function mountStories(ctx) {
   const storage = () => root.ownerDocument?.defaultView?.localStorage ?? globalThis.localStorage;
   let expanded = false;
   try { expanded = storage()?.getItem(storageKey) === 'expanded'; } catch { /* Storage can be denied by the host. */ }
-  const box = el('div', { class: 'fun-stories' });
-  root.replaceChildren(el('style', {}, CSS), box);
+  const box = el('div', { class: 'fun-ui fun-stories' });
+  root.replaceChildren(el('style', {}, SHARED_CSS + CSS), box);
   let busy = false;
   let listRequest = 0;
   let lastPacks;
@@ -875,8 +880,8 @@ let authorMode = 'static';
     cover.innerHTML = venueArtwork(pack.placeId || '');
     const body = el('div', { class: 'fun-story-body' },
       el('div', { class: 'fun-story-row' }, el('h4', {}, title),
-        el('span', { class: 'fun-story-badge' }, pack.builtin ? '内置' : '自定义'),
-        el('span', { class: 'fun-story-badge' }, pack.enabled ? '已启用' : '已停用'),
+        createBadge(pack.builtin ? '内置' : '自定义'),
+        createBadge(pack.enabled ? '已启用' : '已停用', pack.enabled ? 'open' : 'neutral'),
         pack.available === false ? el('span', { class: 'fun-story-badge fun-story-unavailable' }, '暂不可用') : null),
       el('p', { class: 'fun-story-note' }, `${pack.placeName || pack.placeId || '未绑定地点'} · ${pack.nodeCount} 个节点 · 格式 v${pack.formatVersion ?? 1} · ${pack.revision}`),
       metadata ? el('p', { class: 'fun-story-note' }, `作者：${metadata.author} · 类型：${metadata.genre} · ${metadata.participation === 'duo' ? '双人' : '单人'} · 时长：${durationLabel}`) : el('p', { class: 'fun-story-note' }, `时长未知 · ${pack.nodeCount} 个节点不用于估算时长`),
@@ -895,7 +900,9 @@ let authorMode = 'static';
         });
       }), read('preview', '预览'), read('export', '导出 JSON'),
         packAction(toggle[1], 'toggle', () => mutate(...toggle)), remove), confirm, report.node, resultBox);
-    return el('article', { class: 'fun-story-pack', 'data-pack-id': pack.id }, cover, body);
+    const card = createCard({ className: 'fun-story-pack', body: [cover, body] });
+    card.setAttribute('data-pack-id', pack.id);
+    return card;
   }
 
   /** 按页签画作品卡；切换页签只重画列表，不动创作区里的草稿。 */

@@ -4,6 +4,7 @@ import { illustration, icon } from './artwork.js';
 import { STYLES } from './styles.js';
 import { mountStories } from '../stories.js';
 import { storyText } from '../ui-text.js';
+import { createCard, createBadge, createEmptyState } from '../shared/components.js';
 
 function node(tag, attrs, ...children) {
   const element = document.createElement(tag);
@@ -23,12 +24,17 @@ function node(tag, attrs, ...children) {
 }
 const text = (value, fallback = '') => typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
 const list = (value) => Array.isArray(value) ? value : [];
-const badge = (label, warm = false) => node('span', { class: `sw-badge${warm ? ' sw-badge-warm' : ''}` }, label);
+const badge = (label, warm = false) => {
+  const element = createBadge(label, warm ? 'warm' : 'accent');
+  element.classList.add('sw-badge');
+  if (warm) element.classList.add('sw-badge-warm');
+  return element;
+};
 const actionRow = (...children) => node('div', { class: 'sw-actions' }, children);
 const note = (message) => node('p', { class: 'sw-note' }, message);
 const sectionHead = (title, suffix) => node('div', { class: 'sw-section-head' }, node('h3', {}, title), suffix);
 function button(label, handler, options = {}) {
-  return node('button', { type: 'button', class: `sw-btn ${options.primary ? 'sw-btn-primary ' : ''}${options.quiet ? 'sw-btn-quiet ' : ''}${options.small ? 'sw-btn-small ' : ''}${options.danger ? 'sw-btn-danger ' : ''}${options.block ? 'sw-btn-block ' : ''}`,
+  return node('button', { type: 'button', class: `fun-ui-button fun-ui-button-${options.danger ? 'danger' : options.primary ? 'primary' : options.quiet ? 'ghost' : 'secondary'} sw-btn ${options.primary ? 'sw-btn-primary ' : ''}${options.quiet ? 'sw-btn-quiet ' : ''}${options.small ? 'sw-btn-small ' : ''}${options.danger ? 'sw-btn-danger ' : ''}${options.block ? 'sw-btn-block ' : ''}`,
     onclick: handler, disabled: options.disabled, 'data-focus': options.key, 'aria-label': options.ariaLabel, 'aria-pressed': options.pressed === undefined ? undefined : String(options.pressed) },
   options.icon ? icon(options.icon) : null, label);
 }
@@ -81,6 +87,7 @@ export function mountPanel(root, ctx) {
   let freeNoticeAcknowledged = false;
   let memoryFilter = 'all';
   let autoPreset = true;
+  let participationFilter = 'all';
   let batchSteps = 1;
   // 出游页的两种读法：默认对话式（钉住头尾、中间滚），顶栏可切到「沉浸」的一屏一幕。
   let immersive = false;
@@ -88,8 +95,8 @@ export function mountPanel(root, ctx) {
   let playScroll = { key: '', top: 0, atBottom: true };
   let localNotice = '';
   let localError = '';
-  const openDetails = new Set(['free-stories']);
-  const shell = node('section', { class: 'sw', 'aria-label': '故事工坊' });
+  const openDetails = new Set(['option-stories']);
+  const shell = node('section', { class: 'fun-ui sw', 'aria-label': '故事工坊' });
   const style = node('style', { text: STYLES });
   const top = node('header', { class: 'sw-top' });
   const nav = node('nav', { class: 'sw-tabs', 'aria-label': '故事世界导航' });
@@ -142,6 +149,7 @@ export function mountPanel(root, ctx) {
   }
   function trackedDetails(key, summary, ...content) {
     const element = node('details', { class: 'sw-details', open: openDetails.has(key), 'data-details': key }, summary, content);
+    element.open = openDetails.has(key);
     element.addEventListener('toggle', () => { if (element.open) openDetails.add(key); else openDetails.delete(key); });
     return element;
   }
@@ -153,7 +161,7 @@ export function mountPanel(root, ctx) {
   }
   async function startStory(story) {
     if (!controller || !canAct(controller.state)) return;
-    const wantsAuto = autoPreset;
+    const wantsAuto = autoPreset && controller.state.snapshot?.autonomy.available;
     await controller.mutate('start', { packId: story.id, revision: story.revision });
     if (disposed || ctx.signal?.aborted) return;
     if (controller.state.snapshot?.trip) {
@@ -175,14 +183,17 @@ export function mountPanel(root, ctx) {
       choice.reason ? node('p', { class: 'sw-note' }, `当时的想法：${text(choice.reason)}`) : null));
   }
   function empty(title, message, action) {
-    return node('div', { class: 'sw-empty' }, icon('book'), node('strong', {}, title), node('p', {}, message), action ? actionRow(action) : null);
+    const element = createEmptyState({ icon: icon('book'), title, description: message });
+    element.classList.add('sw-empty');
+    if (action) element.append(actionRow(action));
+    return element;
   }
 
   function storyCard(story, state, compact = false) {
     const snapshot = state.snapshot;
     const playable = story.available;
     const blockedByTrip = Boolean(snapshot.trip) || Boolean(conflict(snapshot));
-    const card = node('article', { class: 'sw-card sw-story-card' });
+    const card = createCard({ className: 'sw-card sw-story-card' });
     card.append(scene(null, text(story.placeName, '故事地点'), '', { location: story.locationArt, tag: t.storyEnabled }));
     const info = node('div', { class: 'sw-story-info' },
       node('h3', {}, text(story.title, '未命名故事')), node('p', {}, text(story.description, '从这个地方，开始一段新的经历。')));
@@ -190,7 +201,9 @@ export function mountPanel(root, ctx) {
       node('summary', {}, '看看这个地方'), node('p', { class: 'sw-card-note' }, text(story.placeDescription))));
     info.append(node('div', { class: 'sw-story-meta' },
       badge(text(story.placeName, '地点待配置')), story.style ? badge(text(story.style), true) : null,
-      story.mode === 'free' ? badge('自由模式', true) : null, badge(t.storyCustom, true)));
+      badge(story.mode === 'free' ? '自由叙事' : '选项式 · 即开即玩'),
+      badge(story.participation === 'duo' ? '双人 · 两席决定' : story.participation === 'group' ? '多人' : '单人'),
+      badge(t.storyCustom, true)));
     if (story.metadata) info.append(node('p', { class: 'sw-card-note' },
       `作者：${text(story.metadata.author)} · 版本：${text(story.metadata.release)} · 类型：${text(story.metadata.genre)} · ${story.participation === 'duo' ? '双人' : '单人'} · 时长：${story.durationMinutes == null ? '未知' : `${story.durationMinutes} 分钟`}`),
       list(story.metadata.requirements).length ? note(`能力要求：${story.metadata.requirements.join('；')}`) : note('能力要求：无额外要求'));
@@ -237,14 +250,20 @@ export function mountPanel(root, ctx) {
   function stories(state) {
     const snapshot = state.snapshot;
     const all = list(snapshot.catalog);
-    const freeStories = all.filter((story) => story.mode === 'free' || story.formatVersion === 3);
-    const optionStories = all.filter((story) => !freeStories.includes(story));
-    const intro = node('div', { class: 'sw-lead' }, node('h2', {}, t.storyCatalogTitle), node('p', {}, t.storyCatalogIntro));
-    const preset = node('section', { class: 'sw-card sw-card-pad' }, node('div', { class: 'sw-mode' },
-      node('div', {}, node('strong', {}, '这次，想让鱼自己游玩吗？'), node('small', {}, '默认让鱼自己往下走；出发后你随时可以接管。')),
-      node('button', { type: 'button', class: 'sw-switch', role: 'switch', 'aria-label': '出发后开启鱼自己游玩', 'aria-checked': String(autoPreset),
+    const matches = all.filter((story) => participationFilter === 'all' || (story.participation ?? 'solo') === participationFilter);
+    const freeStories = matches.filter((story) => story.mode === 'free' || story.formatVersion === 3);
+    const optionStories = matches.filter((story) => !freeStories.includes(story));
+    const intro = node('div', { class: 'sw-lead' }, node('h2', {}, '选一篇，就能开演'), node('p', {}, '先选单人或双人，再点故事上的「出发」。第一次推荐选项故事，跟着按钮就能玩。'));
+    const preset = createCard({ title: '01 · 选个顺手的玩法', badge: badge('宿主直接带玩'), className: 'sw-start-guide', body: [
+      node('div', { class: 'sw-filter', role: 'group', 'aria-label': '故事参与方式' },
+        [['all', '全部故事'], ['solo', '单人'], ['duo', '双人']].map(([id, label]) => button(label, () => { participationFilter = id; render(); },
+          { small: true, pressed: participationFilter === id, key: `participation-${id}` }))),
+      note('单人：跟着选项走。双人：你和鱼各有一席，共同选择按故事规则推进。'),
+      node('div', { class: 'sw-mode' },
+      node('div', {}, node('strong', {}, '鱼自己玩（宿主接口）'), node('small', {}, '默认开启；关掉后由你跟着选项玩，开演后也能随时接管。')),
+      node('button', { type: 'button', class: 'sw-switch', role: 'switch', 'aria-label': '出发后开启鱼自己游玩', 'aria-checked': String(autoPreset && snapshot.autonomy.available),
         disabled: !snapshot.autonomy.available || Boolean(snapshot.trip), 'data-focus': 'auto-preset', onclick: () => { autoPreset = !autoPreset; render(); } })),
-      note(snapshot.autonomy.available ? '可以随时接管。关闭窗口、切走页面或遇到错误时会暂停。' : text(snapshot.autonomy.reason, '自主游玩暂不可用，手动玩法不受影响。')));
+      note(snapshot.autonomy.available ? '无需填写外部主持地址或密钥。关闭窗口、切走页面或遇到错误时会暂停。' : text(snapshot.autonomy.reason, '自主游玩暂不可用，手动玩法不受影响。'))] });
     const freeNotice = snapshot.showFreeDefault && !freeNoticeAcknowledged
       ? node('div', { class: 'sw-notice', role: 'status' }, note('自由故事已默认开启，可在高级里关掉。'),
         button('知道了', async () => {
@@ -255,7 +274,6 @@ export function mountPanel(root, ctx) {
           } catch (error) { localError = error.message; }
           render();
         }, { small: true })) : null;
-    // 自由故事与选项故事各自一段，都能收起来；自由故事默认展开（首屏先看它们），选项故事默认收起。
     const freeFold = freeStories.length
       ? trackedDetails('free-stories', node('summary', {}, '自由故事'),
         node('div', { class: 'sw-story-grid', 'aria-label': '自由故事' }, freeStories.map((story) => storyCard(story, state))))
@@ -265,12 +283,23 @@ export function mountPanel(root, ctx) {
         node('div', { class: 'sw-story-grid', 'aria-label': '选项故事' }, optionStories.map((story) => storyCard(story, state))))
       : null;
     return node('div', { class: 'sw-stack' }, intro,
-      freeFold ?? (all.length ? null : empty(t.storyEmptyTitle, t.storyEmptyBody)),
-      freeNotice,
       snapshot.trip ? button('继续这趟故事', () => navigate('play'), { primary: true, key: 'stories-continue' }) : null,
       preset,
-      partyEditor(snapshot),
+      node('div', { class: 'sw-section-head' }, node('h3', {}, '02 · 选一篇故事'), badge(`${matches.length} 篇可浏览`)),
       optionFold,
+      freeFold,
+      !matches.length ? empty(all.length ? '还没有这种参与方式的故事' : t.storyEmptyTitle,
+        all.length ? '切回全部故事看看，也可以编写自己的故事。' : t.storyEmptyBody,
+        all.length ? button('查看全部故事', () => { participationFilter = 'all'; render(); }, { key: 'participation-reset' }) : null) : null,
+      freeNotice,
+      partyEditor(snapshot),
+      trackedDetails('story-host-help', node('summary', {}, '高级主持设置'),
+        note('宿主直接带玩即可开演。使用自己的外部文本主持时，在独立设置面板填写地址、模型与加密密钥。'),
+        button('打开高级主持设置', () => {
+          navigate('settings');
+          const details = main.querySelector('.sw-host-settings');
+          if (details) { details.open = true; details.querySelector('summary')?.focus(); }
+        }, { small: true, key: 'advanced-host' })),
       trackedDetails('story-authoring', node('summary', {}, t.storyWrite),
         note(t.storyAuthorHint), button(t.storyWrite, () => openAuthor(true), { size: 'small', key: 'stories-write' })));
   }
@@ -296,11 +325,11 @@ export function mountPanel(root, ctx) {
   }
 
   function freeLogEntry(entry) {
-    return node('li', {},
-      node('small', {}, text(entry.who || entry.from, '这一回合')),
-      list(entry.actions).length ? list(entry.actions).map(({ who, say }) => node('p', { class: 'sw-free-say' }, who + '：' + say))
-        : entry.say ? node('p', { class: 'sw-free-say' }, '「' + entry.say + '」') : null,
-      node('p', { class: 'sw-prose' }, text(entry.narration)),
+    return node('li', { class: 'sw-turn' },
+      node('small', { class: 'sw-turn-speaker' }, text(entry.who || entry.from, '这一回合')),
+      list(entry.actions).length ? list(entry.actions).map(({ who, say }) => node('blockquote', { class: 'sw-free-say' }, node('strong', {}, text(who)), node('p', {}, text(say))))
+        : entry.say ? node('blockquote', { class: 'sw-free-say' }, text(entry.say)) : null,
+      node('div', { class: 'sw-narration' }, node('span', { class: 'sw-kicker' }, '旁白 / 场景'), node('p', { class: 'sw-prose' }, text(entry.narration))),
       entry.unstructured ? note('本回合由纯文本接住。') : null);
   }
 
@@ -797,11 +826,12 @@ export function mountPanel(root, ctx) {
       actionRow(button('恢复', () => void restoreTrash(entry), { small: true, key: `restore-${entry.id}` }),
         button('彻底删除', () => void purgeTrash(entry), { small: true, quiet: true, danger: true, key: `purge-${entry.id}` }))))
       : [note('回收站是空的。')];
-    return node('details', { class: 'sw-details sw-trash' },
-      node('summary', {}, `回收站（${trash.length}）`),
+    const container = trackedDetails('memory-trash', node('summary', {}, `回收站（${trash.length}）`),
       node('div', { class: 'sw-card sw-card-pad sw-trash-body' }, node('p', { class: 'sw-card-note' }, '删掉的回忆先放这里；可以恢复，也可以彻底删除。纪念品架是独立账本，不跟着这一趟消失。'),
         node('div', { class: 'sw-trash-list' }, rows),
         trash.length ? actionRow(button('清空回收站', () => void emptyTrash(), { small: true, quiet: true, danger: true, key: 'empty-trash' })) : null));
+    container.classList.add('sw-trash');
+    return container;
   }
 
   function memories(state) {
@@ -845,12 +875,6 @@ export function mountPanel(root, ctx) {
     return fragment;
   }
 
-  /**
-   * 出游 → 设置 → 高级：只放这一台机器的凭据与专家选项。
-   *
-   * 故事长度、主持地址/模型、图片来源都在配置页；本地插画在地点册。
-   * 这里只剩：API Key（DPAPI）、直连 ComfyUI 的手动出图（仅直连来源）、自定义工作流。
-   */
   function buildAdvancedSettings() {
     const mask = '••••••••';
     const model = { saved: false, supported: true, loaded: false, busy: '', revision: 0,
@@ -1095,7 +1119,9 @@ export function mountPanel(root, ctx) {
       imageUrlField,
       node('div', { class: 'sw-settings-actions' }, actionRow(manualButton)),
       imageOutput, workflowBox);
-    const dmModeCard = node('section', { class: 'sw-card sw-card-pad' },
+    const dmModeCard = node('details', { class: 'sw-details sw-host-settings', 'data-focus': 'advanced-host-settings' },
+      node('summary', {}, '高级主持设置'),
+      note('默认使用宿主主持。外部文本主持的密钥仅通过独立面板加密保存（Windows DPAPI），已保存的密钥不会回显。'),
       node('label', { class: 'sw-setting-field' }, t.settingsDmMode, dmMode), dmFieldsMount);
     const imageModeCard = node('section', { class: 'sw-card sw-card-pad' },
       node('label', { class: 'sw-setting-field' }, t.settingsImageMode, imageMode), imageFieldsMount);
@@ -1138,10 +1164,6 @@ export function mountPanel(root, ctx) {
     finally { imageBusy = false; if (!disposed) render(); }
   }
 
-  /**
-   * 出游 → 设置 → 高级。故事长度、主持地址/模型、图片来源都在配置页；
-   * 本地插画在地点册；配图开关在顶栏。这里只留这一台机器的凭据与专家选项。
-   */
   function settings(state) {
     if (!advancedSettings) { advancedSettings = buildAdvancedSettings(); void advancedSettings.load(); }
     const images = state?.snapshot?.images ?? {};

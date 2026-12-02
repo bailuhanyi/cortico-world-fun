@@ -191,7 +191,7 @@ test('manual first mount reads status, renders real choices, stores no progress'
   mounted.dispose();
   assert.equal(root.childNodes.length, 0);
 });
-test('free stories fold open by default, option stories fold separately, authoring folded', async () => {
+test('quick start puts play modes and open choice stories before folded free stories and authoring', async () => {
   const initial = snapshot(); initial.trip = null; initial.showFreeDefault = true;
   initial.catalog.push(...Array.from({ length: 5 }, (_, index) => ({ ...initial.catalog[0],
     id: `free-${index}`, title: `自由故事 ${index}`, mode: 'free', formatVersion: 3 })));
@@ -199,19 +199,67 @@ test('free stories fold open by default, option stories fold separately, authori
   globalThis.document = h.env.document; globalThis.window = h.env.window;
   const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
   const free = root.querySelector('[data-details="free-stories"]');
-  assert.equal(free.open, true, '自由故事默认展开，也能收起');
+  assert.equal(free.open, false, '自由故事在次级折叠区，仍能展开');
   const featured = free.querySelector('[aria-label="自由故事"]');
   assert.equal(featured.querySelectorAll('.sw-story-card').length, 5, '自由故事全在这一段里');
   assert.match(featured.textContent, /自由故事 4/);
   assert.doesNotMatch(featured.textContent, /自建溪边故事/);
   const option = root.querySelector('[data-details="option-stories"]');
-  assert.equal(option.open, false, '选项故事默认收起');
+  assert.equal(option.open, true, '选项故事默认展开，即开即玩');
+  const content = root.querySelector('.sw-stack');
+  assert.ok(content.childNodes.indexOf(root.querySelector('.sw-start-guide')) < content.childNodes.indexOf(option));
+  assert.ok(content.childNodes.indexOf(option) < content.childNodes.indexOf(free));
+  assert.equal(root.querySelector('[data-details="story-host-help"]').open, false);
+  assert.match(root.querySelector('.sw-start-guide').textContent, /宿主直接带玩/);
   assert.match(option.textContent, /自建溪边故事/);
   assert.doesNotMatch(option.textContent, /自由故事已默认开启/);
   assert.equal(root.querySelector('[data-details="story-authoring"]').open, false);
   assert.match(root.textContent, /自由故事已默认开启/);
   assert.doesNotMatch(root.textContent, /更多故事/);
   mounted.dispose();
+});
+
+test('participation filters are read-only, keep folds and recover from an empty selection', async () => {
+  const initial = snapshot(); initial.trip = null;
+  initial.catalog.push({ ...initial.catalog[0], id: 'duo', title: '双人故事', participation: 'duo' });
+  const h = harness(null, initial);
+  globalThis.document = h.env.document; globalThis.window = h.env.window;
+  const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+  root.querySelector('[data-focus="participation-duo"]').click();
+  assert.equal(root.querySelectorAll('.sw-story-card').length, 1);
+  assert.match(root.querySelector('.sw-story-info').textContent, /双人故事/);
+  assert.equal(root.querySelector('[data-focus="participation-duo"]').getAttribute('aria-pressed'), 'true');
+  const options = root.querySelector('[data-details="option-stories"]');
+  options.open = false; options.dispatchEvent(new Event('toggle'));
+  root.querySelector('[data-focus="participation-solo"]').click();
+  assert.equal(root.querySelector('[data-details="option-stories"]').open, false);
+  assert.equal(root.querySelectorAll('.sw-story-card').length, 1);
+  h.current.catalog = h.current.catalog.filter((story) => story.id !== 'duo');
+  root.querySelector('[data-focus="participation-duo"]').click();
+  await mounted.refresh(); await flush();
+  assert.match(root.querySelector('.fun-ui-empty-state').textContent, /还没有这种参与方式/);
+  root.querySelector('[data-focus="participation-reset"]').click();
+  assert.equal(root.querySelectorAll('.sw-story-card').length, 1);
+  assert.deepEqual(h.calls.map(({ method }) => method), ['status', 'status']);
+  assert.equal(root.querySelector('[data-focus="settings-apiKey"]'), null);
+  mounted.dispose();
+});
+
+test('manual start and unavailable host autonomy never enable self-play', async () => {
+  for (const available of [true, false]) {
+    const initial = snapshot(); initial.trip = null; initial.autonomy.available = available;
+    const h = harness((method, _payload, current) => {
+      if (method === 'start') { current.trip = copy(snapshot().trip); return copy(current); }
+    }, initial);
+    globalThis.document = h.env.document; globalThis.window = h.env.window;
+    const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+    const preset = root.querySelector('[data-focus="auto-preset"]');
+    if (available) preset.click(); else assert.equal(preset.disabled, true);
+    assert.equal(root.querySelector('[data-focus="auto-preset"]').getAttribute('aria-checked'), 'false');
+    root.querySelector('[data-focus="start-letter"]').click(); await flush(); await flush();
+    assert.deepEqual(h.calls.filter(({ method }) => ['start', 'mode'].includes(method)).map(({ method }) => method), ['start']);
+    mounted.dispose();
+  }
 });
 
 test('fallback receipt remains visible with a status role after panel refresh and rerender', async () => {
@@ -477,6 +525,9 @@ test('回忆可以移到回收站，也能从回收站恢复', async () => {
   root.querySelector('[data-focus="nav-memories"]').click();
   assert.match(root.textContent, /移到回收站/);
   assert.match(root.textContent, /回收站（1）/);
+  const trash = root.querySelector('.sw-trash');
+  assert.equal(trash.open, false);
+  trash.open = true; trash.dispatchEvent(new Event('toggle'));
   globalThis.confirm = () => true;
   root.querySelector('[data-focus="delete-memory-1"]').click();
   await flush();
@@ -484,7 +535,32 @@ test('回忆可以移到回收站，也能从回收站恢复', async () => {
   root.querySelector('[data-focus="restore-trash-1"]').click();
   await flush();
   assert.ok(h.calls.some((call) => call.method === 'restoreMemory' && call.payload.trashId === 'trash-1'));
+  assert.equal(root.querySelector('.sw-trash').open, true, '恢复后保留管理区展开状态');
   delete globalThis.confirm;
+  mounted.dispose();
+});
+
+test('secondary trash management keeps purge and empty behind confirmation', async () => {
+  const initial = snapshot();
+  initial.trash = [{ id: 'trash-1', title: '旧故事', placeName: '江边', deletedAt: '2026-11-22T10:40:00+08:00' }];
+  const h = harness(null, initial);
+  let allow = false;
+  h.ctx.ui = { confirm: async () => allow };
+  globalThis.document = h.env.document; globalThis.window = h.env.window;
+  const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+  root.querySelector('[data-focus="nav-memories"]').click();
+  const trash = root.querySelector('.sw-trash');
+  assert.equal(trash.open, false);
+  trash.open = true; trash.dispatchEvent(new Event('toggle'));
+  root.querySelector('[data-focus="purge-trash-1"]').click(); await flush();
+  root.querySelector('[data-focus="empty-trash"]').click(); await flush();
+  assert.equal(h.calls.some(({ method }) => ['purgeMemory', 'emptyTrash'].includes(method)), false);
+  allow = true;
+  root.querySelector('[data-focus="purge-trash-1"]').click(); await flush();
+  assert.deepEqual(h.calls.find(({ method }) => method === 'purgeMemory').payload, { trashId: 'trash-1' });
+  root.querySelector('[data-focus="empty-trash"]').click(); await flush();
+  assert.equal(h.calls.filter(({ method }) => method === 'emptyTrash').length, 1);
+  assert.equal(root.querySelector('.sw-trash').open, true);
   mounted.dispose();
 });
 
@@ -723,6 +799,8 @@ test('settings page exposes selectors and direct-only controls only in their sel
 
 test('host-default DM omits the entire external credential group from the rendered settings', async () => {
   const h = await settingsHarness(null, { dmEnabled: false });
+  assert.equal(h.root.querySelector('.sw-host-settings').open, false, '高级主持设置默认折叠');
+  assert.ok(h.root.querySelector('.sw-host-settings').contains(h.control('dmMode')));
   assert.ok(h.control('dmMode'));
   for (const key of ['apiUrl', 'model', 'apiKey', 'test-dm', 'clear']) {
     assert.equal(h.root.querySelector(`[data-focus="settings-${key}"]`), null, `${key} is not rendered in host mode`);

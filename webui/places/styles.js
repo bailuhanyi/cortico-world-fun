@@ -9,7 +9,7 @@ export const STYLES = `
   --fpl-primary: color-mix(in srgb, var(--fpl-accent) 60%, #000);
   --fpl-primary-ink: #fff;
   --fpl-soft: color-mix(in srgb, var(--fpl-accent) 7%, var(--fpl-card));
-  --fpl-round: 12px;
+  --fpl-round: var(--fun-ui-radius, 12px);
   color: var(--fpl-ink);
   font: 14px/1.6 var(--sans, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);
   padding: 8px 4px 24px;
@@ -57,6 +57,12 @@ export const STYLES = `
 .fpl fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .fpl legend { padding: 0; margin: 0 0 8px; font-weight: 650; }
 .fpl .fpl-tile { width: 100%; height: 100%; padding: 13px; display: grid; align-content: start; gap: 6px; text-align: start; border-radius: var(--fpl-round); }
+.fpl-tile .fpl-thumb { width: 100%; aspect-ratio: 16 / 9; margin-bottom: 6px; }
+.fpl-create { max-width: 780px; }
+.fpl-more { border: 1px solid var(--fpl-line); border-radius: var(--fpl-round); background: var(--fpl-card); }
+.fpl-more>summary { padding: 14px 16px; color: var(--fpl-ink); font-weight: 600; }
+.fpl-more[open] { display: grid; gap: 12px; padding-bottom: 12px; }
+.fpl-more .fpl-formgroup { margin: 0 12px; background: var(--fpl-soft); }
 .fpl-tile strong { font-size: 15px; }
 .fpl-tile p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .fpl-chip { border: 1px solid var(--fpl-line); background: var(--fpl-soft); border-radius: 999px; padding: 0 8px; font-size: 12px; }

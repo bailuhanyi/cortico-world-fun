@@ -16,6 +16,8 @@ import { elIn } from '../dom.js';
 import { COZY_BACKGROUND_NARROW, COZY_BACKGROUND_WIDE } from './room-art.js';
 import { HOME_LAYOUT, positionOf } from './layout.js';
 import { HOME_STYLES } from './styles.js';
+import { SHARED_CSS } from '../shared/styles.js';
+import { createBadge, createBanner } from '../shared/components.js';
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const NARROW_ROOM_WIDTH = 560;
@@ -106,7 +108,7 @@ export function mountHome(ctx) {
   const document = root.ownerDocument ?? globalThis.document;
   const section = el(document, 'section', { class: 'fun fhm', 'aria-label': '鱼的家' });
   const style = el(document, 'style');
-  style.textContent = HOME_STYLES;
+  style.textContent = SHARED_CSS + HOME_STYLES;
   section.append(style);
   root.replaceChildren(section);
 
@@ -588,10 +590,8 @@ export function mountHome(ctx) {
     };
     refs.syncStageSize();
     return el(document, 'div', { class: 'fhm-stage-wrap' }, stage,
-      away ? el(document, 'p', {
-        class: 'fhm-away-note', role: 'status',
-        text: `她去「${snapshot.trip.placeName}」逛着了，屋里这会儿空着；去「自己去逛」看看`,
-      }) : null, artNoteNode);
+      away ? el(document, 'div', { class: 'fhm-away-note' }, createBanner(
+        `她去「${snapshot.trip.placeName}」逛着了，屋里这会儿空着；去「自己去逛」看看`, 'warm', document)) : null, artNoteNode);
   }
 
   function renderChips() {
@@ -615,7 +615,7 @@ export function mountHome(ctx) {
   }
 
   function renderActions() {
-    const row = el(document, 'div', { class: 'fhm-actions' },
+    const row = el(document, 'div', { class: 'fhm-actions', role: 'group', 'aria-label': '房间布置工具' },
       el(document, 'button', {
         type: 'button',
         text: view.editing ? '收起布置' : '布置房间',
@@ -634,7 +634,7 @@ export function mountHome(ctx) {
           }
           render();
         },
-      }));
+      }), el(document, 'span', { class: 'fhm-fine', text: '背景 · 画架 · 姿势素材' }));
     return row;
   }
 
@@ -1165,7 +1165,10 @@ export function mountHome(ctx) {
   function render() {
     if (disposed) return;
     const head = el(document, 'header', { class: 'fhm-head' },
-      el(document, 'h2', { class: 'fhm-title', text: '鱼的家' }));
+      el(document, 'div', {},
+        el(document, 'h2', { class: 'fhm-title', text: '鱼的家' }),
+        el(document, 'p', { class: 'fhm-sub', text: '留一盏灯，陪她慢慢过今天。' })),
+      snapshot ? createBadge(snapshot.trip?.mode === 'out' ? '出门逛逛' : '此刻的房间', 'neutral', document) : null);
 
     if (!snapshot) {
       const message = loadError?.message ?? '房间暂时读不出来。';
@@ -1198,7 +1201,7 @@ export function mountHome(ctx) {
     refs.syncPlacementInputs = null;
     const tools = el(document, 'details', { class: 'fhm-tools' },
       el(document, 'summary', { class: 'fhm-tools-summary', text: '布置与回忆' }),
-      renderPlan(), renderSnapshots(), renderPending(), renderActions(), renderDress(),
+      renderActions(), renderDress(), renderSnapshots(), renderPlan(), renderPending(),
       el(document, 'p', { class: 'fhm-foot', text: '出门在『自己去逛』，故事在『故事手账』' }));
     tools.open = view.toolsOpen;
     refs.tools = tools;

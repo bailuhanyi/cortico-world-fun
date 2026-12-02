@@ -2,7 +2,7 @@
 
 - **当前分支**：`0.9.0`（基于 `main` / `0.8.17` 候选基线 `56fc592`）
 - **项目目录**：`E:\deep seek\fun-world`
-- **当前阶段**：Phase 2（四大面板 UI 视觉与交互重做）
+- **当前阶段**：Phase 3（核心玩法加料与零依赖联动打磨）
 - **大屏项目 ID**：`fun-world-0.9.0`
 
 ## 👤 用户已拍板决策
@@ -15,6 +15,7 @@
 ## 🔧 工人/实现备注
 - Phase 1A（后端重构）：`src/world.js` 从 4,185 行拆解到 807 行，按领域拆出 `world-decls.js`、`outing-service.js`、`journal-service.js`、`story-runtime.js`、`place-service.js`、`home-service.js`、`world-utils.js`；`story-secrets.js` 保持未动，DPAPI 加密逻辑完整保留。
 - Phase 1B（前端底座）：新增 `webui/shared/`（主题 Token、通用样式与 5 类组件工厂），四大面板已接入公共样式并保持既有 DOM 选择器与全部测试通过。
+- Phase 2（四大面板翻新）：完成顶栏可收起新手引导横幅；「家」面板突出 2D 舞台与分组工具栏；「自己去逛」新增快捷筛选胶囊、进度卡优化与简化建地点表单；「故事手账」优先引导宿主带玩与选项故事，外部主持收进高级设置并完整保留独立面板 DPAPI 加密密钥机制；「回忆手账」接入共享卡片与空状态引导。
 
 ## 验证命令（在 `E:\deep seek\fun-world`）
 - `npm run build:webui`
