@@ -499,6 +499,239 @@ function injectSharedStyles(root) {
   return style;
 }
 
+// webui/shared/png-card.js
+var PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+var MAX_TEXT_BYTES = 512 * 1024;
+var encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+var decoder = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { fatal: true }) : null;
+var crcTable = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let bit = 0; bit < 8; bit++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+function crc32(bytes2) {
+  let crc = 4294967295;
+  for (const byte of bytes2) crc = crcTable[(crc ^ byte) & 255] ^ crc >>> 8;
+  return (crc ^ 4294967295) >>> 0;
+}
+function readU32(bytes2, offset) {
+  return (bytes2[offset] << 24 >>> 0 | bytes2[offset + 1] << 16 | bytes2[offset + 2] << 8 | bytes2[offset + 3]) >>> 0;
+}
+function writeU32(value) {
+  return new Uint8Array([value >>> 24 & 255, value >>> 16 & 255, value >>> 8 & 255, value & 255]);
+}
+function hasSignature(bytes2) {
+  return bytes2 instanceof Uint8Array && bytes2.length >= PNG_SIGNATURE.length && PNG_SIGNATURE.every((value, index) => bytes2[index] === value);
+}
+function chunk(type, data) {
+  const typeBytes = new Uint8Array(type.split("").map((char) => char.charCodeAt(0)));
+  const body = new Uint8Array(typeBytes.length + data.length);
+  body.set(typeBytes);
+  body.set(data, typeBytes.length);
+  const result = new Uint8Array(12 + data.length);
+  result.set(writeU32(data.length), 0);
+  result.set(body, 4);
+  result.set(writeU32(crc32(body)), 8 + data.length);
+  return result;
+}
+function textBytes(keyword, text2) {
+  if (typeof keyword !== "string" || !/^[\x20-\x7e]{1,79}$/u.test(keyword) || keyword.includes("=")) {
+    throw new TypeError("PNG tEXt keyword must be 1–79 printable Latin-1 characters.");
+  }
+  if (typeof text2 !== "string") throw new TypeError("PNG tEXt value must be a string.");
+  const key = new Uint8Array(keyword.split("").map((char) => char.charCodeAt(0)));
+  const value = encoder ? encoder.encode(text2) : new Uint8Array(unescape(encodeURIComponent(text2)).split("").map((char) => char.charCodeAt(0)));
+  if (value.length > MAX_TEXT_BYTES) throw new RangeError(`PNG card metadata exceeds ${MAX_TEXT_BYTES} bytes.`);
+  const data = new Uint8Array(key.length + 1 + value.length);
+  data.set(key);
+  data[key.length] = 0;
+  data.set(value, key.length + 1);
+  return data;
+}
+function encodePngTextChunk(pngUint8Array, keyword, text2) {
+  const png = pngUint8Array instanceof Uint8Array ? pngUint8Array : new Uint8Array(pngUint8Array ?? []);
+  if (!hasSignature(png)) throw new Error("Invalid PNG signature.");
+  const metadata = chunk("tEXt", textBytes(keyword, text2));
+  let offset = 8;
+  while (offset + 12 <= png.length) {
+    const length = readU32(png, offset);
+    const end = offset + 12 + length;
+    if (end > png.length) throw new Error("Truncated PNG chunk.");
+    const type = String.fromCharCode(...png.subarray(offset + 4, offset + 8));
+    if (type === "IEND") {
+      const result = new Uint8Array(png.length + metadata.length);
+      result.set(png.subarray(0, offset));
+      result.set(metadata, offset);
+      result.set(png.subarray(offset), offset + metadata.length);
+      return result;
+    }
+    offset = end;
+  }
+  throw new Error("PNG has no IEND chunk.");
+}
+function decodePngTextChunk(pngUint8Array, keyword) {
+  const png = pngUint8Array instanceof Uint8Array ? pngUint8Array : new Uint8Array(pngUint8Array ?? []);
+  if (!hasSignature(png)) return null;
+  let offset = 8;
+  while (offset + 12 <= png.length) {
+    const length = readU32(png, offset);
+    const end = offset + 12 + length;
+    if (end > png.length) throw new Error("Truncated PNG chunk.");
+    const typeBytes = png.subarray(offset + 4, offset + 8);
+    const type = String.fromCharCode(...typeBytes);
+    const body = png.subarray(offset + 4, offset + 8 + length);
+    const expected = readU32(png, offset + 8 + length);
+    if (crc32(body) !== expected) throw new Error(`PNG ${type} CRC mismatch.`);
+    if (type === "tEXt") {
+      const zero = png.indexOf(0, offset + 8);
+      if (zero >= 0 && zero < offset + 8 + length) {
+        const found = String.fromCharCode(...png.subarray(offset + 8, zero));
+        if (found === keyword) {
+          const value = png.subarray(zero + 1, offset + 8 + length);
+          if (value.length > MAX_TEXT_BYTES) throw new RangeError(`PNG card metadata exceeds ${MAX_TEXT_BYTES} bytes.`);
+          try {
+            return decoder ? decoder.decode(value) : decodeUtf8(value);
+          } catch {
+            throw new Error("PNG tEXt value is not valid UTF-8.");
+          }
+        }
+      }
+    }
+    offset = end;
+    if (type === "IEND") break;
+  }
+  return null;
+}
+function decodeUtf8(bytes2) {
+  let result = "";
+  for (let i = 0; i < bytes2.length; ) {
+    const first = bytes2[i++];
+    if (first < 128) result += String.fromCharCode(first);
+    else if (first < 224) result += String.fromCharCode((first & 31) << 6 | bytes2[i++] & 63);
+    else if (first < 240) result += String.fromCharCode((first & 15) << 12 | (bytes2[i++] & 63) << 6 | bytes2[i++] & 63);
+    else {
+      const code = (first & 7) << 18 | (bytes2[i++] & 63) << 12 | (bytes2[i++] & 63) << 6 | bytes2[i++] & 63;
+      result += String.fromCodePoint(code);
+    }
+  }
+  return result;
+}
+var MINIMAL_PNG = new Uint8Array([
+  137,
+  80,
+  78,
+  71,
+  13,
+  10,
+  26,
+  10,
+  0,
+  0,
+  0,
+  13,
+  73,
+  72,
+  68,
+  82,
+  0,
+  0,
+  0,
+  1,
+  0,
+  0,
+  0,
+  1,
+  8,
+  6,
+  0,
+  0,
+  0,
+  31,
+  21,
+  196,
+  137,
+  0,
+  0,
+  0,
+  13,
+  73,
+  68,
+  65,
+  84,
+  120,
+  156,
+  99,
+  248,
+  207,
+  192,
+  240,
+  31,
+  0,
+  5,
+  0,
+  1,
+  255,
+  137,
+  153,
+  61,
+  29,
+  0,
+  0,
+  0,
+  0,
+  73,
+  69,
+  78,
+  68,
+  174,
+  66,
+  96,
+  130
+]);
+function createCoverPng({ title = "", subtitle = "", color = "#00a870" } = {}) {
+  const doc = globalThis.document;
+  if (doc?.createElement) {
+    try {
+      const canvas = doc.createElement("canvas");
+      canvas.width = 900;
+      canvas.height = 500;
+      const context = canvas.getContext?.("2d");
+      if (context && typeof canvas.toDataURL === "function") {
+        context.fillStyle = color;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = "#ffffff";
+        context.font = "bold 48px sans-serif";
+        context.fillText(String(title).slice(0, 28), 54, 220);
+        context.font = "24px sans-serif";
+        context.fillText(String(subtitle).slice(0, 52), 56, 275);
+        const encoded = canvas.toDataURL("image/png").split(",")[1];
+        return base64ToBytes(encoded);
+      }
+    } catch {
+    }
+  }
+  return new Uint8Array(MINIMAL_PNG);
+}
+function base64ToBytes(value) {
+  if (typeof atob === "function") {
+    const binary = atob(value);
+    return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  }
+  return Uint8Array.from(Buffer.from(value, "base64"));
+}
+function bytesToBase64(bytes2) {
+  if (typeof btoa === "function") {
+    let binary = "";
+    for (const byte of bytes2) binary += String.fromCharCode(byte);
+    return btoa(binary);
+  }
+  return Buffer.from(bytes2).toString("base64");
+}
+
 // webui/stories.js
 var CSS = `
 .fun-stories{--fs-line:var(--border,#e3e4e3);--fs-ink:var(--foreground,#1b1a1e);--fs-dim:var(--muted-foreground,#5c5c60);--fs-card:var(--surface,#fbfbfb);--fs-soft:color-mix(in srgb,var(--fs-card) 93%,var(--fs-ink));--fs-accent:var(--accent,#00a870);--fs-error:var(--destructive,#b23b35);font:14px/1.65 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--fs-ink);padding:8px 4px 24px;overflow-wrap:anywhere}
@@ -1207,6 +1440,23 @@ function mountStories(ctx) {
     return node2;
   }
   const errorResult = (error) => ({ ok: false, error: error?.message ?? String(error) });
+  function downloadBytes(bytes2, filename, type = "application/octet-stream") {
+    const doc = root.ownerDocument;
+    if (typeof Blob !== "function" || !doc?.createElement) return false;
+    const href = globalThis.URL?.createObjectURL?.(new Blob([bytes2], { type }));
+    if (!href) return false;
+    const link = doc.createElement("a");
+    link.href = href;
+    link.download = filename;
+    link.click?.();
+    globalThis.URL.revokeObjectURL?.(href);
+    return true;
+  }
+  const cardBytes = (json, title) => encodePngTextChunk(
+    createCoverPng({ title, subtitle: "从0开始的肥鱼大冒险 · 故事卡" }),
+    "cortico-fun-story",
+    bytesToBase64(new TextEncoder().encode(json))
+  );
   function setBusy(value) {
     busy = value;
     for (const node2 of box.querySelectorAll(".fun-story-action")) node2.setAttribute("aria-disabled", String(value));
@@ -1395,9 +1645,9 @@ function mountStories(ctx) {
     modeNote.textContent = MODES.find(([id]) => id === mode)?.[2] ?? "";
     updateDirty();
   }
-  const jsonFile = el("input", { type: "file", accept: ".json,application/json", hidden: true, class: "fun-story-json-file", "aria-label": "选择故事包 JSON 文件" });
-  const jsonFileNote = el("p", { class: "fun-story-file-note", role: "status" }, "单个 .json 文件，≤ 32 KB；也可以直接粘贴到下面");
-  const jsonPick = button2("选择 JSON 文件…", () => jsonFile.click(), { class: "fun-story-file-btn" });
+  const jsonFile = el("input", { type: "file", accept: ".json,.png,application/json,image/png", hidden: true, class: "fun-story-json-file", "aria-label": "选择故事包 JSON 或 PNG 文件" });
+  const jsonFileNote = el("p", { class: "fun-story-file-note", role: "status" }, "单个 .json 或 PNG 故事卡，≤ 32 KB；也可以直接粘贴到下面");
+  const jsonPick = button2("选择 JSON / PNG 文件…", () => jsonFile.click(), { class: "fun-story-file-btn" });
   jsonFile.addEventListener("change", () => {
     const file = jsonFile.files?.[0];
     jsonFile.value = "";
@@ -1410,7 +1660,12 @@ function mountStories(ctx) {
     }
     void (async () => {
       try {
-        const text2 = String(await file.text()).replace(/^\uFEFF/, "");
+        let text2;
+        if (String(file.type).toLowerCase() === "image/png" || /\.png$/iu.test(file.name)) {
+          const encoded = decodePngTextChunk(new Uint8Array(await file.arrayBuffer()), "cortico-fun-story");
+          if (!encoded) throw new Error("这张 PNG 没有故事卡元数据。");
+          text2 = new TextDecoder().decode(base64ToBytes(encoded));
+        } else text2 = String(await file.text()).replace(/^\uFEFF/, "");
         JSON.parse(text2);
         draft.value = text2;
         jsonBaseline = "";
@@ -1423,7 +1678,7 @@ function mountStories(ctx) {
         updateDirty();
       } catch (error) {
         jsonFileNote.setAttribute("data-state", "error");
-        jsonFileNote.textContent = error instanceof SyntaxError ? "这个文件不是有效的 JSON，先确认导出的是故事包。" : "这个文件读不出来，换一个 .json 试试。";
+        jsonFileNote.textContent = error instanceof SyntaxError ? "这个文件不是有效的 JSON，先确认导出的是故事包。" : error?.message || "这个文件读不出来，换一个 .json 或 .png 试试。";
       }
     })();
   });
@@ -1545,6 +1800,11 @@ function mountStories(ctx) {
             const output = el("textarea", { class: "fun-story-export", rows: "6", readonly: "", spellcheck: "false" });
             output.value = result.json;
             resultBox.appendChild(el("label", { class: "fun-story-field" }, `导出的 JSON · ${title}`, output));
+            resultBox.appendChild(button2("导出故事卡 (PNG)", () => {
+              if (!downloadBytes(cardBytes(result.json, title), `${pack.id || "story-card"}.png`, "image/png")) {
+                report.set("当前环境不支持下载 PNG 故事卡。", { ok: false });
+              }
+            }));
           }
           resultBox.appendChild(button2("收起", () => {
             resultBox.replaceChildren();
@@ -6840,6 +7100,25 @@ function mountPlaces(ctx) {
   const root = ctx.root;
   const document2 = root.ownerDocument;
   const { node: node2, row, note: note2, button: button2, field, option, chip } = dom(document2);
+  const downloadBytes = (bytes2, filename, type = "application/octet-stream") => {
+    if (typeof Blob !== "function" || !document2?.createElement) return false;
+    const href = globalThis.URL?.createObjectURL?.(new Blob([bytes2], { type }));
+    if (!href) return false;
+    const link = document2.createElement("a");
+    link.href = href;
+    link.download = filename;
+    link.click?.();
+    globalThis.URL.revokeObjectURL?.(href);
+    return true;
+  };
+  const placeCardBytes = (place) => {
+    const bundle = { format: "little-world", version: 1, state: { version: 1, places: [place], homeId: null }, covers: {} };
+    return encodePngTextChunk(
+      createCoverPng({ title: place.name, subtitle: "从0开始的肥鱼大冒险 · 地点卡" }),
+      "cortico-fun-place",
+      bytesToBase64(new TextEncoder().encode(JSON.stringify(bundle)))
+    );
+  };
   const section = node2("section", { class: "fpl", "aria-label": "地点册" });
   const feedback3 = node2("div", { class: "fpl-feedback", role: "status" });
   const railFilters = node2("div", { class: "fpl-rail-list fpl-rail-filters", role: "group", "aria-label": "地点筛选" });
@@ -7126,6 +7405,40 @@ function mountPlaces(ctx) {
       }
       display();
     }, { class: "fpl-viewtoggle", "aria-pressed": "false" });
+    const importFile = node2("input", { type: "file", accept: ".json,.png,application/json,image/png", hidden: true, "aria-label": "导入地点 JSON 或 PNG 地点卡" });
+    const importButton = button2("导入地点卡", () => importFile.click(), { class: "fpl-import" });
+    importFile.addEventListener("change", () => {
+      const file = importFile.files?.[0];
+      importFile.value = "";
+      if (!file) return;
+      void run(async () => {
+        let parsed;
+        try {
+          if (String(file.type).toLowerCase() === "image/png" || /\.png$/iu.test(file.name)) {
+            const encoded = decodePngTextChunk(new Uint8Array(await file.arrayBuffer()), "cortico-fun-place");
+            if (!encoded) throw new Error("这张 PNG 没有地点卡元数据。");
+            parsed = JSON.parse(new TextDecoder().decode(base64ToBytes(encoded)));
+          } else parsed = JSON.parse(String(await file.text()).replace(/^\uFEFF/, ""));
+        } catch (error) {
+          throw new Error(error?.message || "地点卡文件无法读取。");
+        }
+        const imported = parsed?.format === "little-world" ? parsed.state?.places?.[0] : parsed?.place ?? parsed;
+        if (!imported || typeof imported !== "object" || !String(imported.name || "").trim()) throw new Error("地点卡缺少地点名称。");
+        const input = { ...imported };
+        delete input.id;
+        delete input.cover;
+        delete input.coverFocus;
+        delete input.kindLabel;
+        delete input.storyBound;
+        delete input.userPlace;
+        delete input.effectiveStyle;
+        delete input.isHome;
+        const result = await call("create", { input, revision: snapshot?.revision });
+        accept(result);
+        tell(`已导入地点「${imported.name}」。`);
+        render();
+      }, { write: true });
+    });
     const paintView = () => {
       const grid = browseMode === "grid";
       viewToggle.textContent = grid ? "卡片视图" : "列表视图";
@@ -7167,7 +7480,7 @@ function mountPlaces(ctx) {
       "section",
       { class: "fpl-stack" },
       node2("div", { class: "fpl-toolbar" }, node2("label", { class: "fpl-search" }, search), category),
-      node2("div", { class: "fpl-panehead" }, count, viewToggle),
+      node2("div", { class: "fpl-panehead" }, count, viewToggle, importButton, importFile),
       listResults,
       tileResults,
       node2("p", { class: "fpl-pane-hint" }, "有「能逛的」就是可玩场所，留空也能作为地点保留。")
@@ -7379,6 +7692,9 @@ function mountPlaces(ctx) {
       row(
         button2("编辑地点", () => go("edit"), { class: "fpl-primary" }),
         button2("编辑封面", () => go("cover")),
+        button2("导出地点卡 (PNG)", () => {
+          if (!downloadBytes(placeCardBytes(place), `${place.id || "place-card"}.png`, "image/png")) tell("当前环境不支持下载 PNG 地点卡。", true);
+        }),
         isHome(place) ? confirm("取消住所", `取消把「${place.name}」设为住所？`, () => submit("setHome", { id: null }, "已取消住所。", () => {
           detail = find(place.id) ?? detail;
           render();

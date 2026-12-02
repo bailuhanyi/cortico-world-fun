@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { FunWorld } from '../../src/world.js';
 import { hasSafeImage, pictureData, selectedMappings, styleDescription } from './helpers.js';
 import { mountPlaces } from './webui.js';
+import { decodePngTextChunk, encodePngTextChunk, createCoverPng, bytesToBase64, base64ToBytes } from '../shared/png-card.js';
 
 const oldPlaces = [{ sourceId: 'home', name: '旧家' }, { sourceId: 'river', name: '河畔' }];
 
@@ -181,6 +182,20 @@ test('窄屏结构：左栏仍是一组按钮，列表行带缩略图容器与�
 
 test('host-native locations module exports a mount function', () => {
   assert.equal(typeof mountPlaces, 'function');
+});
+
+test('地点册从 PNG 地点卡导入并创建地点', async (t) => {
+  const h = await mountLibrary(t);
+  const payload = { format: 'little-world', version: 1, state: { version: 1, places: [{ id: 'shared-id', name: 'PNG 河畔', desc: '卡片说明', categories: ['河边'] }], homeId: null }, covers: {} };
+  const png = encodePngTextChunk(createCoverPng({ title: payload.state.places[0].name }), 'cortico-fun-place', bytesToBase64(new TextEncoder().encode(JSON.stringify(payload))));
+  const fileInput = h.root.querySelectorAll('input').find((item) => item.getAttribute('aria-label')?.includes('导入地点 JSON'));
+  assert.ok(fileInput, '地点册应提供 JSON/PNG 导入器');
+  fileInput.files = [{ name: 'river.png', type: 'image/png', arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) }];
+  fileInput.dispatchEvent(new Event('change'));
+  await wait();
+  await h.settled();
+  assert.ok(h.calls.some(({ method, payload: args }) => method === 'create' && args.input.name === 'PNG 河畔'));
+  assert.equal(JSON.parse(new TextDecoder().decode(base64ToBytes(decodePngTextChunk(png, 'cortico-fun-place')))).state.places[0].name, 'PNG 河畔');
 });
 
 /* ------------------------------ 本地插画 ------------------------------ */

@@ -4,6 +4,7 @@ import { STYLES } from './styles.js';
 import { SHARED_CSS } from '../shared/styles.js';
 import { createBadge, createEmptyState } from '../shared/components.js';
 import { createArtworkStore, RESOURCE_SLOTS } from '../story/resources.js';
+import { base64ToBytes, bytesToBase64, createCoverPng, decodePngTextChunk, encodePngTextChunk } from '../shared/png-card.js';
 
 const split = (value) => [...new Set(value.split(/[\n，、,；;]+/u).map((item) => item.trim()).filter(Boolean))];
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -50,6 +51,18 @@ export function mountPlaces(ctx) {
   const root = ctx.root;
   const document = root.ownerDocument;
   const { node, row, note, button, field, option, chip } = dom(document);
+  const downloadBytes = (bytes, filename, type = 'application/octet-stream') => {
+    if (typeof Blob !== 'function' || !document?.createElement) return false;
+    const href = globalThis.URL?.createObjectURL?.(new Blob([bytes], { type }));
+    if (!href) return false;
+    const link = document.createElement('a'); link.href = href; link.download = filename; link.click?.();
+    globalThis.URL.revokeObjectURL?.(href); return true;
+  };
+  const placeCardBytes = (place) => {
+    const bundle = { format: 'little-world', version: 1, state: { version: 1, places: [place], homeId: null }, covers: {} };
+    return encodePngTextChunk(createCoverPng({ title: place.name, subtitle: '从0开始的肥鱼大冒险 · 地点卡' }),
+      'cortico-fun-place', bytesToBase64(new TextEncoder().encode(JSON.stringify(bundle))));
+  };
   const section = node('section', { class: 'fpl', 'aria-label': '地点册' });
   const feedback = node('div', { class: 'fpl-feedback', role: 'status' });
   const railFilters = node('div', { class: 'fpl-rail-list fpl-rail-filters', role: 'group', 'aria-label': '地点筛选' });
@@ -289,6 +302,29 @@ export function mountPlaces(ctx) {
       try { ctx.memo?.set('fpl-browse-view', browseMode); } catch { /* 记住选择失败不影响切换 */ }
       display();
     }, { class: 'fpl-viewtoggle', 'aria-pressed': 'false' });
+    const importFile = node('input', { type: 'file', accept: '.json,.png,application/json,image/png', hidden: true, 'aria-label': '导入地点 JSON 或 PNG 地点卡' });
+    const importButton = button('导入地点卡', () => importFile.click(), { class: 'fpl-import' });
+    importFile.addEventListener('change', () => {
+      const file = importFile.files?.[0]; importFile.value = '';
+      if (!file) return;
+      void run(async () => {
+        let parsed;
+        try {
+          if (String(file.type).toLowerCase() === 'image/png' || /\.png$/iu.test(file.name)) {
+            const encoded = decodePngTextChunk(new Uint8Array(await file.arrayBuffer()), 'cortico-fun-place');
+            if (!encoded) throw new Error('这张 PNG 没有地点卡元数据。');
+            parsed = JSON.parse(new TextDecoder().decode(base64ToBytes(encoded)));
+          } else parsed = JSON.parse(String(await file.text()).replace(/^\uFEFF/, ''));
+        } catch (error) { throw new Error(error?.message || '地点卡文件无法读取。'); }
+        const imported = parsed?.format === 'little-world' ? parsed.state?.places?.[0] : parsed?.place ?? parsed;
+        if (!imported || typeof imported !== 'object' || !String(imported.name || '').trim()) throw new Error('地点卡缺少地点名称。');
+        const input = { ...imported };
+        delete input.id; delete input.cover; delete input.coverFocus;
+        delete input.kindLabel; delete input.storyBound; delete input.userPlace; delete input.effectiveStyle; delete input.isHome;
+        const result = await call('create', { input, revision: snapshot?.revision });
+        accept(result); tell(`已导入地点「${imported.name}」。`); render();
+      }, { write: true });
+    });
     const paintView = () => {
       const grid = browseMode === 'grid';
       viewToggle.textContent = grid ? '卡片视图' : '列表视图';
@@ -319,7 +355,7 @@ export function mountPlaces(ctx) {
     display();
     return node('section', { class: 'fpl-stack' },
       node('div', { class: 'fpl-toolbar' }, node('label', { class: 'fpl-search' }, search), category),
-      node('div', { class: 'fpl-panehead' }, count, viewToggle),
+      node('div', { class: 'fpl-panehead' }, count, viewToggle, importButton, importFile),
       listResults, tileResults,
       node('p', { class: 'fpl-pane-hint' }, '有「能逛的」就是可玩场所，留空也能作为地点保留。'));
   }
@@ -442,6 +478,9 @@ export function mountPlaces(ctx) {
           food),
         note(`地点 ID：${place.id}`)),
       row(button('编辑地点', () => go('edit'), { class: 'fpl-primary' }), button('编辑封面', () => go('cover')),
+        button('导出地点卡 (PNG)', () => {
+          if (!downloadBytes(placeCardBytes(place), `${place.id || 'place-card'}.png`, 'image/png')) tell('当前环境不支持下载 PNG 地点卡。', true);
+        }),
         isHome(place) ? confirm('取消住所', `取消把「${place.name}」设为住所？`, () => submit('setHome', { id: null }, '已取消住所。', () => { detail = find(place.id) ?? detail; render(); }))
           : confirm('设为住所', `将「${place.name}」设为住所？当前出游位置会保持原样。`, () => submit('setHome', { id: place.id }, '已更新住所。', () => { detail = find(place.id) ?? detail; render(); })),
         !place.preset ? confirm('删除这处', `删除「${place.name}」？它会从地点表里移除，历史行程与回忆不受影响。`, () => submit('remove', { id: place.id }, '已删除地点。', () => { detail = undefined; detailId = undefined; go('browse'); })) : null,

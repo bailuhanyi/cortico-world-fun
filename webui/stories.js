@@ -4,6 +4,7 @@ import { venueArtwork } from './artwork.js';
 import { el } from './dom.js';
 import { createCard, createBadge } from './shared/components.js';
 import { SHARED_CSS } from './shared/styles.js';
+import { base64ToBytes, bytesToBase64, createCoverPng, decodePngTextChunk, encodePngTextChunk } from './shared/png-card.js';
 const CSS = `
 .fun-stories{--fs-line:var(--border,#e3e4e3);--fs-ink:var(--foreground,#1b1a1e);--fs-dim:var(--muted-foreground,#5c5c60);--fs-card:var(--surface,#fbfbfb);--fs-soft:color-mix(in srgb,var(--fs-card) 93%,var(--fs-ink));--fs-accent:var(--accent,#00a870);--fs-error:var(--destructive,#b23b35);font:14px/1.65 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--fs-ink);padding:8px 4px 24px;overflow-wrap:anywhere}
 .fun-stories *{box-sizing:border-box}
@@ -531,6 +532,18 @@ export function mountStories(ctx) {
   }
 
   const errorResult = (error) => ({ ok: false, error: error?.message ?? String(error) });
+  function downloadBytes(bytes, filename, type = 'application/octet-stream') {
+    const doc = root.ownerDocument;
+    if (typeof Blob !== 'function' || !doc?.createElement) return false;
+    const href = globalThis.URL?.createObjectURL?.(new Blob([bytes], { type }));
+    if (!href) return false;
+    const link = doc.createElement('a'); link.href = href; link.download = filename; link.click?.();
+    globalThis.URL.revokeObjectURL?.(href); return true;
+  }
+  const cardBytes = (json, title) => encodePngTextChunk(
+    createCoverPng({ title, subtitle: '从0开始的肥鱼大冒险 · 故事卡' }),
+    'cortico-fun-story', bytesToBase64(new TextEncoder().encode(json)),
+  );
   function setBusy(value) {
     busy = value;
     for (const node of box.querySelectorAll('.fun-story-action')) node.setAttribute('aria-disabled', String(value));
@@ -711,9 +724,9 @@ let authorMode = 'static';
     updateDirty();
   }
   // 选文件是导入的主路径：读成文本后仍走原有校验 / 导入，粘贴也保留。
-  const jsonFile = el('input', { type: 'file', accept: '.json,application/json', hidden: true, class: 'fun-story-json-file', 'aria-label': '选择故事包 JSON 文件' });
-  const jsonFileNote = el('p', { class: 'fun-story-file-note', role: 'status' }, '单个 .json 文件，≤ 32 KB；也可以直接粘贴到下面');
-  const jsonPick = button('选择 JSON 文件…', () => jsonFile.click(), { class: 'fun-story-file-btn' });
+  const jsonFile = el('input', { type: 'file', accept: '.json,.png,application/json,image/png', hidden: true, class: 'fun-story-json-file', 'aria-label': '选择故事包 JSON 或 PNG 文件' });
+  const jsonFileNote = el('p', { class: 'fun-story-file-note', role: 'status' }, '单个 .json 或 PNG 故事卡，≤ 32 KB；也可以直接粘贴到下面');
+  const jsonPick = button('选择 JSON / PNG 文件…', () => jsonFile.click(), { class: 'fun-story-file-btn' });
   jsonFile.addEventListener('change', () => {
     const file = jsonFile.files?.[0];
     jsonFile.value = '';
@@ -726,7 +739,12 @@ let authorMode = 'static';
     }
     void (async () => {
       try {
-        const text = String(await file.text()).replace(/^\uFEFF/, '');
+        let text;
+        if (String(file.type).toLowerCase() === 'image/png' || /\.png$/iu.test(file.name)) {
+          const encoded = decodePngTextChunk(new Uint8Array(await file.arrayBuffer()), 'cortico-fun-story');
+          if (!encoded) throw new Error('这张 PNG 没有故事卡元数据。');
+          text = new TextDecoder().decode(base64ToBytes(encoded));
+        } else text = String(await file.text()).replace(/^\uFEFF/, '');
         JSON.parse(text);
         draft.value = text;
         jsonBaseline = '';
@@ -741,7 +759,7 @@ let authorMode = 'static';
         jsonFileNote.setAttribute('data-state', 'error');
         jsonFileNote.textContent = error instanceof SyntaxError
           ? '这个文件不是有效的 JSON，先确认导出的是故事包。'
-          : '这个文件读不出来，换一个 .json 试试。';
+          : error?.message || '这个文件读不出来，换一个 .json 或 .png 试试。';
       }
     })();
   });
@@ -826,6 +844,11 @@ let authorMode = 'static';
             const output = el('textarea', { class: 'fun-story-export', rows: '6', readonly: '', spellcheck: 'false' });
             output.value = result.json;
             resultBox.appendChild(el('label', { class: 'fun-story-field' }, `导出的 JSON · ${title}`, output));
+            resultBox.appendChild(button('导出故事卡 (PNG)', () => {
+              if (!downloadBytes(cardBytes(result.json, title), `${pack.id || 'story-card'}.png`, 'image/png')) {
+                report.set('当前环境不支持下载 PNG 故事卡。', { ok: false });
+              }
+            }));
           }
           resultBox.appendChild(button('收起', () => {
             resultBox.replaceChildren();
