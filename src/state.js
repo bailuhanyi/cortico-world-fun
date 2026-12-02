@@ -257,6 +257,8 @@ function normalizeStoryRun(raw) {
   }).filter(Boolean);
   const free = normalizeFreeRun(raw.free, party);
   return { storyRun: { packId, revision, title, endingNodeId: text(raw.endingNodeId, 24) || null, seq, budget: storyBudget(raw.budget), dmBudget: dmBudget(raw.dmBudget),
+    ...(typeof raw.authorNote === 'string' && !/[\r\n]/.test(raw.authorNote) && text(raw.authorNote, 120)
+      ? { authorNote: text(raw.authorNote, 120) } : {}),
     ...(free ? { free } : {}),
     autoplay: raw.autoplay === true,
     freeCalls: Number.isSafeInteger(raw.freeCalls) && raw.freeCalls >= 0 ? Math.min(raw.freeCalls, AUTO_SEGMENTS * (FREE_TURN_CAP * 4 + 8)) : 0,

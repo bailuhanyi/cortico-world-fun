@@ -157,6 +157,26 @@ test('多人动作限长、合计、归属和党名单人设注入；日志容�
   assert.equal(normalized.log[0].say.length, 1500);
 });
 
+test('自由故事只把最近两轮命中的 lore 和非空导演备注送入主持资料', () => {
+  const setting = freePack().setting;
+  const free = { ...newFreeState(setting), log: [
+    { say: 'older clue', narration: 'old fog', from: 'owner' },
+    { say: 'the brass key', narration: 'a blue door', from: 'owner' },
+    { say: 'recent input', narration: 'lantern light', from: 'owner' },
+  ] };
+  const lorebook = [
+    { keys: ['older clue'], entry: 'stale entry' },
+    { keys: ['key'], entry: 'key entry' },
+    { keys: ['player input'], entry: 'new input entry' },
+    { keys: ['lantern'], entry: 'lantern entry' },
+  ];
+  const payload = freePromptPayload(setting, free, { say: 'I check the player input', lorebook, authorNote: 'Keep the mood quiet.' });
+  assert.deepEqual(payload.activeLore, ['key entry', 'new input entry']);
+  assert.equal(payload.authorNote, 'Keep the mood quiet.');
+  assert.equal('activeLore' in freePromptPayload(setting, free, { lorebook: [{ keys: ['never-seen'], entry: 'dormant' }] }), false, 'unmatched notes are not injected');
+  assert.equal('authorNote' in freePromptPayload(setting, free, { authorNote: '   ' }), false, 'empty notes cost no prompt space');
+});
+
 test('自由状态与连续回合读取按 party 归属，未知动作不自建白名单', () => {
   const party = [{ who: '阿枫', tag: '勇敢' }];
   const raw = { ...newFreeState({}), log: [{ turn: 1, narration: '有人经过。',

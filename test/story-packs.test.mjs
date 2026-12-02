@@ -7,6 +7,7 @@ import bridgeEchoSource from '../src/bridge-echo-solo.json' with { type: 'json' 
 import swappedPlaqueSource from '../src/swapped-plaque-riddle.json' with { type: 'json' };
 import {
   advanceStoryChoice,
+  activeStoryLore,
   normalizeStoryProgress,
   pickStory,
   storyAvailability,
@@ -118,6 +119,30 @@ test('canonical pack revisions are stable across object and JSON input', () => {
   assert.equal(first.pack.revision, second.pack.revision);
   assert.equal(first.pack.nodes.length, 3);
   assert.deepEqual(first.errors, []);
+});
+
+test('lorebook is optional, bounded, and activates at most two entries from recent text', () => {
+  const legacy = validateStoryPack(smallPack());
+  assert.equal(legacy.ok, true);
+  assert.equal('lorebook' in legacy.pack, false, 'legacy pack shape and revision stay compatible');
+
+  const authored = smallPack({ lorebook: [
+    { keys: ['Lantern', 'river'], entry: 'The lantern is unlit.' },
+    { keys: ['LETTER'], entry: 'The letter has a torn corner.' },
+    { keys: ['river'], entry: 'This is the third matching note.' },
+    { keys: ['never-match'], entry: 'This remains dormant.' },
+  ] });
+  const valid = validateStoryPack(authored);
+  assert.equal(valid.ok, true, valid.errors.join('; '));
+  assert.deepEqual(activeStoryLore(valid.pack, ['A lantern waits by the river.', 'The old letter is damp.']), [
+    'The lantern is unlit.', 'The letter has a torn corner.',
+  ]);
+  assert.deepEqual(activeStoryLore(valid.pack, ['nothing relevant']), []);
+
+  assert.equal(validateStoryPack(smallPack({ lorebook: Array.from({ length: 25 }, () => ({ keys: ['x'], entry: 'x' })) })).ok, false);
+  assert.equal(validateStoryPack(smallPack({ lorebook: [{ keys: Array(9).fill('x'), entry: 'x' }] })).ok, false);
+  assert.equal(validateStoryPack(smallPack({ lorebook: [{ keys: ['  '], entry: 'x' }] })).ok, false);
+  assert.equal(validateStoryPack(smallPack({ lorebook: [{ keys: ['x'], entry: 'x'.repeat(241) }] })).ok, false);
 });
 
 test('story node limits default to 16, accept custom values, and treat zero as unlimited', () => {

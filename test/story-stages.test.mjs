@@ -106,6 +106,46 @@ test('all six public queries preserve persisted bytes and hide unplayed outcomes
   assert.equal(legacy.story.durationMinutes, null);
 });
 
+test('director note is validated, persisted, returned in status, and can be cleared', async (t) => {
+  const r = await rig(t);
+  await installCreek(r);
+  let s = await start(r, 'creek-drift-letter');
+  const saved = ok(await r.rpc('setAuthorNote', { ...step(s), authorNote: 'Keep the scene hushed.' }));
+  assert.equal(saved.trip.authorNote, 'Keep the scene hushed.');
+  const persisted = JSON.parse(await readFile(r.world.stateFile(), 'utf8'));
+  assert.equal(persisted.session.storyRun.authorNote, 'Keep the scene hushed.');
+
+  assert.equal((await r.rpc('setAuthorNote', { ...step(saved), authorNote: 'x'.repeat(121) })).ok, false);
+  assert.equal((await r.rpc('setAuthorNote', { ...step(saved), authorNote: 'two\nlines' })).ok, false);
+  assert.equal((await r.rpc('setAuthorNote', { ...step(saved), stamp: 'stale', authorNote: 'ignored' })).ok, false);
+
+  s = ok(await r.rpc('setAuthorNote', { ...step(saved), authorNote: '' }));
+  assert.equal('authorNote' in s.trip, false);
+  const cleared = JSON.parse(await readFile(r.world.stateFile(), 'utf8'));
+  assert.equal('authorNote' in cleared.session.storyRun, false);
+});
+
+test('choice-story director note and matched lore reach the host brief without changing the system prompt', async (t) => {
+  const r = await rig(t);
+  await installCreek(r);
+  const pack = structuredClone(SAMPLE_STORY);
+  pack.id = 'creek-lore-check';
+  pack.title = '溪边的线索测试';
+  delete pack.revision;
+  pack.lorebook = [{ keys: ['第三块木板'], entry: '桥板潮湿，踩上去会轻轻作响。' }];
+  assert.equal(ok(await r.panel('stories', 'import', { json: JSON.stringify(pack) })).ok, true);
+  let s = await start(r, pack.id);
+  s = ok(await r.rpc('setAuthorNote', { ...step(s), authorNote: '保持克制、安静。' }));
+  s = ok(await r.rpc('move', step(s)));
+  await auto(r, s, 'follow');
+
+  const request = r.requests.at(-1);
+  assert.ok(request, 'fish decision should call the host');
+  const context = JSON.parse(request.brief.slice(request.brief.lastIndexOf('\n') + 1));
+  assert.deepEqual(context.activeLore, ['桥板潮湿，踩上去会轻轻作响。']);
+  assert.equal(context.authorNote, '保持克制、安静。');
+});
+
 test('reference audiences, actual node and choice gates stay separate across restart', async (t) => {
   const calls = [];
   const cognition = { request: async ({ brief }) => {

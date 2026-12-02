@@ -654,6 +654,26 @@ test('chat layout pins the current step and folds long history', async () => {
   mounted.dispose();
 });
 
+test('play stage exposes the one-line director note and free-story quick replies', async () => {
+  const initial = snapshot();
+  initial.trip.authorNote = 'Keep the scene hushed.';
+  initial.trip.mode = 'free';
+  initial.trip.step = 'say';
+  initial.trip.free = { turn: 1, maxTurns: 6, turnsLeft: 5, log: [], summary: '', facts: {}, flags: {}, counters: {}, ended: null };
+  const h = harness(null, initial); globalThis.document = h.env.document; globalThis.window = h.env.window;
+  const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+  root.querySelector('[data-focus="nav-play"]').click();
+
+  const note = root.querySelector('.sw-author-note-input');
+  assert.equal(note.value, 'Keep the scene hushed.');
+  assert.equal(note.getAttribute('maxlength'), '120');
+  const replies = root.querySelector('.sw-quick-replies').querySelectorAll('button');
+  assert.equal(replies.length, 3);
+  replies[1].click();
+  assert.equal(root.querySelector('.sw-free-input').value, '问她怎么看');
+  mounted.dispose();
+});
+
 test('a refresh that changes nothing keeps the reading scroll position', async () => {
   const h = harness(null, snapshot()); globalThis.document = h.env.document; globalThis.window = h.env.window;
   TinyElement.metrics = { scrollHeight: 1000, clientHeight: 300 };

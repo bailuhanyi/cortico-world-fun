@@ -140,6 +140,32 @@ function normalizeReferences(raw, nodes, errors) {
   });
 }
 
+function normalizeLorebook(raw, errors) {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length > 24) {
+    errors.push('lorebook: must be an array of at most 24 entries');
+    return [];
+  }
+  return raw.flatMap((item, index) => {
+    const path = `lorebook[${index}]`;
+    if (!isRecord(item)) { errors.push(`${path}: must be an object`); return []; }
+    addUnknownKeys(item, new Set(['keys', 'entry']), path, errors);
+    const keys = [];
+    if (!Array.isArray(item.keys) || item.keys.length < 1 || item.keys.length > 8) {
+      errors.push(`${path}.keys: needs 1 to 8 non-empty words`);
+    } else {
+      for (const [keyIndex, key] of item.keys.entries()) keys.push(textValue(key, `${path}.keys[${keyIndex}]`, 80, errors));
+    }
+    return [{ keys, entry: textValue(item.entry, `${path}.entry`, 240, errors) }];
+  });
+}
+
+export function activeStoryLore(pack, texts = []) {
+  const source = texts.filter((value) => typeof value === 'string').join('\n').toLowerCase();
+  return (pack?.lorebook ?? []).filter((item) => item.keys.some((key) => source.includes(key.toLowerCase())))
+    .slice(0, 2).map((item) => item.entry);
+}
+
 /** Only send unlocked references for this audience; never send the conditions or other text. */
 export function storyReferences(pack, outing, audience) {
   const progress = outing?.storyProgress?.find((entry) => entry.packId === pack?.id && entry.revision === pack?.revision);
@@ -166,8 +192,9 @@ export function validateStoryPack(raw, options = {}) {
   if (value.version === 3) return validateFreePack(value, errors);
   if (![1, 2].includes(value.version)) errors.push('version: must equal 1 or 2');
   const version = value.version;
-  const rootKeys = new Set(['version', 'id', 'title', 'description', 'placeId', 'start', 'nodes', ...(version === 2 ? ['metadata', 'references'] : [])]);
+  const rootKeys = new Set(['version', 'id', 'title', 'description', 'placeId', 'start', 'nodes', 'lorebook', ...(version === 2 ? ['metadata', 'references'] : [])]);
   addUnknownKeys(value, rootKeys, '$', errors);
+  const lorebook = normalizeLorebook(value.lorebook, errors);
   const id = validId(value.id, 'id', errors);
   let placeId;
   if (typeof value.placeId !== 'string' || !PLACE_ID_RE.test(value.placeId)) {
@@ -345,6 +372,7 @@ export function validateStoryPack(raw, options = {}) {
   const references = version === 2 ? normalizeReferences(value.references, nodes, errors) : [];
   if (errors.length) return { ok: false, pack: null, errors };
   const content = {
+    ...(lorebook !== undefined ? { lorebook } : {}),
     version,
     id,
     title,
@@ -511,7 +539,8 @@ function normalizeFreeMetadata(raw, errors) {
 
 /** version 3：只写设定与判定条件，不写节点、不写选项。 */
 function validateFreePack(value, errors) {
-  addUnknownKeys(value, new Set(['version', 'id', 'title', 'description', 'placeId', 'metadata', 'setting']), '$', errors);
+  addUnknownKeys(value, new Set(['version', 'id', 'title', 'description', 'placeId', 'metadata', 'setting', 'lorebook']), '$', errors);
+  const lorebook = normalizeLorebook(value.lorebook, errors);
   const id = validId(value.id, 'id', errors);
   const title = textValue(value.title, 'title', 80, errors);
   const description = textValue(value.description, 'description', 240, errors, { required: false });
@@ -521,7 +550,8 @@ function validateFreePack(value, errors) {
   const metadata = normalizeFreeMetadata(value.metadata, errors);
   const setting = normalizeFreeSetting(value.setting, errors);
   if (errors.length) return { ok: false, pack: null, errors };
-  const content = { version: 3, id, title, ...(description !== undefined ? { description } : {}), metadata, placeId, setting };
+  const content = { version: 3, id, title, ...(description !== undefined ? { description } : {}), metadata, placeId, setting,
+    ...(lorebook !== undefined ? { lorebook } : {}) };
   return { ok: true, pack: { ...content, revision: canonicalRevision(content) }, errors: [] };
 }
 

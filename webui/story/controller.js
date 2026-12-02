@@ -425,7 +425,7 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
     const job = (async () => {
       try {
         let payload = extra;
-        if (['move', 'resume', 'close', 'choose', 'say', 'rewind'].includes(method)) payload = { ...identityPayload(), ...extra };
+        if (['move', 'resume', 'close', 'choose', 'say', 'rewind', 'setAuthorNote'].includes(method)) payload = { ...identityPayload(), ...extra };
         if (method === 'start') payload = { ...extra, startStamp: state.snapshot.startStamp };
         const snapshot = await call(method, payload);
         if (!alive()) return;

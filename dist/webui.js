@@ -2195,7 +2195,7 @@ function createStoryController(ctx, onChange = () => {
     const job = (async () => {
       try {
         let payload = extra;
-        if (["move", "resume", "close", "choose", "say", "rewind"].includes(method)) payload = { ...identityPayload(), ...extra };
+        if (["move", "resume", "close", "choose", "say", "rewind", "setAuthorNote"].includes(method)) payload = { ...identityPayload(), ...extra };
         if (method === "start") payload = { ...extra, startStamp: state.snapshot.startStamp };
         const snapshot = await call(method, payload);
         if (!alive()) return;
@@ -2581,6 +2581,14 @@ var STYLES = SHARED_CSS + `
 .sw .sw-host-settings{padding:16px;background:var(--sw-soft)}
 .sw-host-settings[open]>summary{margin-bottom:14px}
 .sw-host-settings>.sw-note{margin-bottom:12px}
+.sw-author-note{display:flex;gap:8px;align-items:end;flex-wrap:wrap;padding:12px;border:1px solid var(--sw-line);border-radius:12px;background:var(--sw-paper)}
+.sw-author-note label{flex:1;min-width:min(220px,100%);display:grid;gap:5px;font-size:11px;color:var(--sw-muted)}
+.sw-author-note-input{width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--sw-line);border-radius:8px;padding:8px 10px;background:var(--sw-soft);color:var(--sw-ink);font:inherit}
+.sw-quick-replies,.sw-branch-switch{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}
+.sw-quick-replies .sw-btn{border-radius:99px;font-size:11px;min-height:32px;padding:5px 11px}
+.sw-branch-switch strong{flex-basis:100%;font-size:12px}.sw-branch-switch [aria-pressed=true]{border-color:var(--sw-green);color:var(--sw-green);background:var(--sw-soft)}
+.sw-branch-node{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0;font-size:12px}
+.sw-author-note-input:focus-visible,.sw-quick-replies .sw-btn:focus-visible,.sw-branch-switch .sw-btn:focus-visible{outline:2px solid var(--sw-green);outline-offset:2px}
 .sw .sw-trash{margin-top:24px;border-top:1px solid var(--sw-line);padding-top:14px}
 @container(max-width:520px){.sw .sw-start-guide{padding:14px}.sw-start-guide .sw-mode{gap:12px}.sw-story-grid{grid-template-columns:minmax(0,1fr)}.sw .sw-free-say{padding:9px 11px}}
 `;
@@ -2669,6 +2677,8 @@ function mountPanel(root, ctx) {
   let view = "stories";
   let freeNoticeAcknowledged = false;
   let memoryFilter = "all";
+  const selectedBranches = /* @__PURE__ */ new Map();
+  let noteDraft = { tripId: "", saved: "", value: "" };
   let autoPreset = true;
   let participationFilter = "all";
   let batchSteps = 1;
@@ -2760,14 +2770,83 @@ function mountPanel(root, ctx) {
       if (wantsAuto && !controller.state.error && controller.state.snapshot.trip.state === "active") await controller.setMode(true);
     }
   }
-  function timeline(items, empty2 = "还没有发生的片段。") {
+  function timeline(items, empty2 = "还没有发生的片段。", memory, state) {
     if (!list(items).length) return note(empty2);
     return node("ol", { class: "sw-route" }, list(items).map((item) => node(
       "li",
       {},
       item.area ? node("small", {}, text(item.area)) : null,
-      node("p", {}, text(item.text))
+      node("p", {}, text(item.text)),
+      memory && item.checkpointId ? replayButton(memory, item.checkpointId, state) : null
     )));
+  }
+  function replayButton(memory, checkpointId, state) {
+    return button("从此重演 / 开新分支", () => {
+      void controller.fork(memory.id, checkpointId).then((created) => {
+        if (created && !disposed) navigate("play");
+      });
+    }, { small: true, key: `replay-${memory.id}-${checkpointId}`, disabled: !canAct(state) || Boolean(state.snapshot.trip) });
+  }
+  function branchSwitcher(items) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const memory of items) {
+      if (!memory.packId) continue;
+      if (!groups.has(memory.packId)) groups.set(memory.packId, []);
+      groups.get(memory.packId).push(memory);
+    }
+    return node("div", { class: "sw-branch-groups" }, [...groups].filter(([, branches]) => branches.length > 1).map(([packId, branches]) => {
+      const selected = selectedBranches.get(packId);
+      const selectedId = branches.some((memory) => memory.id === selected) ? selected : branches[0].id;
+      selectedBranches.set(packId, selectedId);
+      return node(
+        "div",
+        { class: "sw-branch-switch", role: "group", "aria-label": `${branches[0].title}的分支切换` },
+        node("strong", {}, `${text(branches[0].title)} · 回看分支`),
+        branches.map((memory, index) => button(`${memory.canonical === false ? "分支" : "主线"} ${index + 1} · ${date(memory.endedAt)}`, () => {
+          selectedBranches.set(packId, memory.id);
+          render();
+        }, { small: true, pressed: memory.id === selectedId, key: `branch-${memory.id}` }))
+      );
+    }));
+  }
+  function authorNoteEditor(state, current) {
+    const saved = text(current.authorNote);
+    if (noteDraft.tripId !== current.id || noteDraft.saved !== saved) noteDraft = { tripId: current.id, saved, value: saved };
+    const disabled = !canAct(state) || current.state === "draft";
+    const input = node("input", {
+      type: "text",
+      maxlength: "120",
+      class: "sw-author-note-input",
+      "aria-label": "导演备注（氛围锚定）",
+      "data-focus": "author-note",
+      placeholder: "导演备注（氛围锚定）",
+      disabled
+    });
+    input.value = noteDraft.value;
+    input.addEventListener("input", () => {
+      noteDraft.value = input.value;
+    });
+    return node(
+      "div",
+      { class: "sw-author-note" },
+      node("label", {}, node("span", {}, "导演备注（氛围锚定）"), input),
+      button("保存", () => controller.mutate("setAuthorNote", { authorNote: input.value }), { small: true, key: "author-note-save", disabled }),
+      button("清空", () => {
+        noteDraft.value = "";
+        void controller.mutate("setAuthorNote", { authorNote: "" });
+      }, { small: true, quiet: true, key: "author-note-clear", disabled })
+    );
+  }
+  function quickReplies(input, disabled) {
+    return node(
+      "div",
+      { class: "sw-quick-replies", role: "group", "aria-label": "快捷动作" },
+      ["继续观察四周", "问她怎么看", "顺势收尾这一段"].map((say, index) => button(say, () => {
+        input.value = say;
+        input.focus();
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }, { small: true, key: `quick-reply-${index}`, disabled }))
+    );
   }
   function choiceRecords(items) {
     return list(items).map((choice) => node(
@@ -3046,8 +3125,8 @@ function mountPanel(root, ctx) {
   function play(state) {
     const current = state.snapshot?.trip;
     if (!current) return empty("故事还没有开始", "先选一篇故事，确认后再出发。已结束的行程可以在回忆里翻看。", button("去看看故事", () => navigate("stories"), { primary: true, icon: "arrow", key: "empty-play" }));
-    if (current.mode === "free") return immersive ? playFreeImmersive(state, current) : playFree(state, current);
-    return immersive ? playImmersive(state, current) : playChat(state, current);
+    const stage = current.mode === "free" ? immersive ? playFreeImmersive(state, current) : playFree(state, current) : immersive ? playImmersive(state, current) : playChat(state, current);
+    return node("div", { class: "sw-stack" }, authorNoteEditor(state, current), stage);
   }
   function pendingPicker(state, current, cls) {
     const pending = current.pending;
@@ -3316,6 +3395,7 @@ function mountPanel(root, ctx) {
     left.append(node(
       "div",
       { class: "sw-play-action sw-free-compose" },
+      quickReplies(input, !canAct(state) || isDraft || Boolean(free.ended) || capped || Boolean(current.blocked)),
       input,
       actionRow(send, freeRedoButton(state, input, free, current), free.canContinue ? button(
         `再来一段（自由）· 还能 ${text(free.segmentsLeft, 0)} 段`,
@@ -3571,6 +3651,7 @@ function mountPanel(root, ctx) {
     wrap.append(node(
       "div",
       { class: "sw-imm-compose" },
+      quickReplies(input, !canAct(state) || isDraft || Boolean(free.ended) || capped || Boolean(current.blocked)),
       input,
       actionRow(send, free.canContinue ? button(
         `再来一段（自由）· 还能 ${text(free.segmentsLeft, 0)} 段`,
@@ -3702,7 +3783,9 @@ function mountPanel(root, ctx) {
   function memories(state) {
     const items = list(state.snapshot.memories);
     const trash = list(state.snapshot.trash);
-    const filtered = items.filter((item) => memoryFilter === "all" || (memoryFilter === "complete" ? item.complete : !item.complete));
+    const candidates = items.filter((item) => memoryFilter === "all" || (memoryFilter === "complete" ? item.complete : !item.complete));
+    const switches = branchSwitcher(candidates);
+    const filtered = candidates.filter((item) => !selectedBranches.has(item.packId) || item.id === selectedBranches.get(item.packId) || candidates.filter((memory) => memory.packId === item.packId).length < 2);
     const fragment = node(
       "div",
       {},
@@ -3712,13 +3795,20 @@ function mountPanel(root, ctx) {
         render();
       } }, title)))
     );
+    fragment.append(switches);
     if (!filtered.length) {
       fragment.append(empty(items.length ? "这里暂时没有这样的回忆" : "纪念册的第一页，留给下一次出发", items.length ? "换一个筛选条件看看。" : "完成一趟短短的旅程，或中途回家，已经发生的片段都会留在这里。", button("看看故事", () => navigate("stories"), { icon: "arrow", primary: true, key: "memories-start" })));
       fragment.append(trashSection(trash));
       return fragment;
     }
     fragment.append(node("div", { class: "sw-memory-grid" }, filtered.map((memory) => {
-      const details = trackedDetails(`memory-${memory.id}`, node("summary", {}, icon("chevron"), "翻开这一页"), timeline(memory.timeline, "这趟没有记录到事件片段。"), choiceRecords(memory.choices));
+      const details = trackedDetails(
+        `memory-${memory.id}`,
+        node("summary", {}, icon("chevron"), "翻开这一页"),
+        timeline(memory.timeline, "这趟没有记录到事件片段。", memory, state),
+        choiceRecords(memory.choices),
+        list(memory.checkpoints).filter((checkpoint) => checkpoint.resumable && !list(memory.timeline).some((item) => item.checkpointId === checkpoint.id)).map((checkpoint) => node("div", { class: "sw-branch-node" }, node("span", {}, text(checkpoint.nodeId, "已发生的节点")), replayButton(memory, checkpoint.id, state)))
+      );
       details.classList.add("sw-memory-details");
       const actions = [];
       if (memory.summary) actions.push(button("复制事实摘要", async () => {

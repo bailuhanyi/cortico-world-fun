@@ -4,7 +4,7 @@ import { addMoment } from './journeys.js';
 import { StoryLibrary } from './story-library.js';
 import { readStoryQuery } from './story-read.js';
 import { randomUUID } from 'node:crypto';
-import { advanceStoryChoice, normalizeStoryProgress, storyReferences } from './story-packs.js';
+import { activeStoryLore, advanceStoryChoice, normalizeStoryProgress, storyReferences } from './story-packs.js';
 import { describeMemory, describePack, describeStoryTrip, freeStoryStamp, requestStoryDecision, STORY_ACTIONS, storyFailure, storyStamp, StoryAutonomy } from './story-panel.js';
 import { jointActor, jointCanVote, jointDecision, jointView } from './joint.js';
 import { continueFreeSegment, effectiveMaxTurns, freeCanContinue, freeCallsLimit, freeLinePayload, freePromptPayload, freeSummaryText, freeTurn, freeTurnsLeft, isFreePack, normalizeFreeActions, normalizeFreeState, normalizeStoryParty, requestFreeLine, requestFreeTurn } from './story-free.js';
@@ -286,7 +286,10 @@ export class StoryRuntime {
     const visits = (id) => this.#ctx.history(id)?.visitCount ?? 0;
     const completed = this.completedStoryIds();
     const trip = describeStoryTrip(outing, Boolean(state.draft), catalog, place(outing?.placeId), nowMin, visits(outing?.placeId), completed, this.#ctx.getConfig()?.funStoryFreeTurns, this.#ctx.getLanguage());
-    if (trip) trip.dmBudget = dmBudget(outing.storyRun.dmBudget);
+    if (trip) {
+      trip.dmBudget = dmBudget(outing.storyRun.dmBudget);
+      Object.assign(trip, this.storyTurnContext(outing));
+    }
     // 新的一屏 = 一次「要不要配图」的机会；同一个进度戳只准备一次，不会反复刷。
     if (autoImage) this.maybeAutoImageRequest(trip, outing);
     const pendingRoute = state.route && !['completed', 'cancelled'].includes(state.route.status) ? state.route : null;
@@ -302,7 +305,7 @@ export class StoryRuntime {
       startStamp: storyStamp([this.#storyEpoch, state.tripSeq, outing?.id, pendingRoute?.id]),
       catalog: catalog.filter(({ enabled }) => enabled)
         .map((row) => describePack(row, place(row.pack.placeId), nowMin, visits(row.pack.placeId), completed, { freeEnabled: this.#ctx.getConfig()?.funStoryFree === true })),
-      memories: this.#ctx.savedTrips().filter((saved) => saved.storyRun).map(describeMemory),
+      memories: this.#ctx.savedTrips().filter((saved) => saved.storyRun).map((saved) => this.storyMemory(saved)),
       trash: this.#ctx.trashView(),
       autoplay: outing?.storyRun?.autoplay === true,
       images: { ...this.#storyImages.status(this.#ctx.getConfig()?.funStoryImages === true),
@@ -335,6 +338,7 @@ export class StoryRuntime {
         nodeId: progress.find((entry) => entry.waitingChoiceId === saved.pendingChoice?.id)?.nodeId
           ?? progress.find((entry) => !entry.done)?.nodeId ?? storyRun.endingNodeId ?? 'start',
         budget: storyBudget(storyRun.budget),
+        ...(storyRun.authorNote ? { authorNote: storyRun.authorNote } : {}),
         progress, pendingChoice: saved.pendingChoice ? structuredClone(saved.pendingChoice) : null,
         ...(storyRun.free ? { free: structuredClone(storyRun.free) } : {}),
         events: [...(saved.events ?? [])], visited: (saved.visited ?? []).map((entry) => ({ ...entry })),
@@ -393,6 +397,9 @@ export class StoryRuntime {
         sourceCheckpointId: checkpoint.id, forkToken: payload.forkToken,
         participation: memory.storyRun.participation ?? row.pack.metadata?.participation ?? 'solo', canonical: false,
         resourceVersion: checkpoint.resourceVersion, checkpoints: [],
+        party: memory.storyRun.party ?? [],
+        ...(checkpoint.authorNote ? { authorNote: checkpoint.authorNote } : {}),
+        ...(checkpoint.free ? { free: structuredClone(checkpoint.free) } : {}),
       },
       timelineTruncated: false, timeline: (checkpoint.timeline ?? []).map((item) => ({ ...item })), leftDay: '', note: '', favorite: false,
       visited: (checkpoint.visited ?? []).map((item) => ({ ...item })), souvenirs: [], photos: [], ate: [],
@@ -658,7 +665,7 @@ export class StoryRuntime {
     // 共同决定里「缺的是鱼那一票」同样算鱼的回合。
     if (voter === 'fish') {
       const cognition = await this.storyCognition();
-      const decision = await requestStoryDecision(cognition, trip);
+      const decision = await requestStoryDecision(this.storyContextCognition(cognition, trip), trip);
       if (!decision.ok) return { text: decision.error || '鱼没有做出决定；可以再说一次或自己去面板选。', failed: true };
       return this.commitTextChoice(trip, pending, decision.optionId, '鱼自己决定', 'fish');
     }
@@ -717,7 +724,7 @@ export class StoryRuntime {
     if (typeof cognition?.request !== 'function') return { ok: false, error: '这句话没有正好对上任何一个选项，而当前没有可用的主持做映射；请让用户从选项里挑一个。' };
     let timer;
     try {
-      const task = Promise.resolve().then(() => cognition.request({
+      const task = Promise.resolve().then(() => this.storyContextCognition(cognition, trip, say).request({
         brief: '把玩家的原话映射到给定的选项上。只返回一行 JSON：{"optionId":"选项 ID","reason":"一句简短理由"}。'
           + '不要替玩家编造动作，不要选择列表以外的 ID；实在对不上时返回 {"optionId":"none","reason":"..."}。\n'
           + JSON.stringify({ event: pending.event, prompt: pending.prompt, options: pending.options.map(({ id, label }) => ({ id, label })), say }),
@@ -851,7 +858,8 @@ export class StoryRuntime {
     let lastError = '';
     let providerError = '';
     let narrationText = '';
-    const payload = freePromptPayload(setting, baseFree, { say, from, who, actions, party: storyRun.party, turn: baseFree.turn });
+    const payload = freePromptPayload(setting, baseFree, { say, from, who, actions, party: storyRun.party, turn: baseFree.turn,
+      lorebook: row.pack.lorebook, authorNote: storyRun.authorNote });
     for (let attempt = 0; attempt < 2 && !outcome; attempt += 1) {
       if (options.deadline && Date.now() >= options.deadline) { lastError = '批量自演已超时'; break; }
       if (options.autoGuard && !options.autoGuard()) { lastError = '自主授权或进度已变化'; break; }
@@ -910,6 +918,7 @@ export class StoryRuntime {
       id: randomUUID(), runId: nextRun.runId ?? trip.id, packId: nextRun.packId, revision: nextRun.revision,
       resourceVersion: nextRun.resourceVersion ?? 'legacy-unknown', seq: nextRun.seq,
       nodeId: `t${outcome.free.turn}`, budget: storyBudget(nextRun.budget), progress: [], pendingChoice: null,
+      ...(nextRun.authorNote ? { authorNote: nextRun.authorNote } : {}),
       events: [...((next.session ?? next.draft)?.events ?? [])], visited: ((next.session ?? next.draft)?.visited ?? []).map((entry) => ({ ...entry })),
       choices: [...((next.session ?? next.draft)?.choices ?? [])], timeline: [...((next.session ?? next.draft)?.timeline ?? [])].map((entry) => ({ ...entry })),
       free: outcome.free, at: this.#ctx.now(),
@@ -995,6 +1004,43 @@ export class StoryRuntime {
     return { ...trip, references: storyReferences(row?.pack, outing, audience) };
   }
 
+  storyTurnContext(outing, say = '') {
+    const run = outing?.storyRun;
+    const pack = this.#storyLibrary.catalog().find((row) => row.pack.id === run?.packId && row.pack.revision === run?.revision)?.pack;
+    const texts = run?.free ? (run.free.log ?? []).slice(-2).flatMap((entry) => [entry.say, entry.narration])
+      : (outing?.timeline ?? []).filter((item) => ['event', 'choice'].includes(item.kind)).slice(-4).map((item) => item.text);
+    const activeLore = activeStoryLore(pack, [...texts, say]);
+    return { ...(activeLore.length ? { activeLore } : {}), ...(run?.authorNote ? { authorNote: run.authorNote } : {}) };
+  }
+
+  storyContextCognition(cognition, trip, say = '') {
+    if (typeof cognition?.request !== 'function') return cognition;
+    const outing = this.#ctx.getState().session ?? this.#ctx.getState().draft;
+    const context = outing?.id === trip.id ? this.storyTurnContext(outing, say) : {};
+    if (!Object.keys(context).length) return cognition;
+    return { storyDmDirect: cognition.storyDmDirect === true, request: (request) => {
+      const split = request.brief.lastIndexOf('\n');
+      const data = JSON.parse(request.brief.slice(split + 1));
+      return cognition.request({ ...request, brief: request.brief.slice(0, split + 1) + JSON.stringify({ ...data, ...context }) });
+    } };
+  }
+
+  storyMemory(saved) {
+    const memory = describeMemory(saved);
+    const run = saved.storyRun;
+    const venue = this.#ctx.allPlaces().find((item) => item.id === saved.placeId);
+    const resourceVersion = venue ? storyStamp([venue.id, venue.name, venue.desc, venue.areas, venue.scene ?? '', venue.coverId ?? '']) : null;
+    const available = this.#storyLibrary.catalog().some((row) => row.pack.id === run.packId && row.pack.revision === run.revision);
+    const checkpoints = (run.checkpoints ?? []).filter((item) => available && item.revision === run.revision && item.resourceVersion === resourceVersion
+      && (item.free ? !item.free.ended : item.pendingChoice || !item.progress?.length || item.progress.some((entry) => !entry.done)));
+    memory.checkpoints = checkpoints.map((item) => ({ id: item.id, nodeId: item.nodeId, at: item.at, resumable: true }));
+    memory.timeline = (memory.timeline ?? []).map((item, index) => {
+      const checkpoint = checkpoints.filter((candidate) => candidate.timeline?.length === index + 1 && candidate.timeline.at(-1)?.text === item.text).at(-1);
+      return { ...item, ...(checkpoint ? { checkpointId: checkpoint.id } : {}) };
+    });
+    return memory;
+  }
+
   async proposeStoryDM(payload) {
     const prepared = await this.#ctx.serial(async () => {
       this.#ctx.ensureStarted();
@@ -1009,7 +1055,7 @@ export class StoryRuntime {
       next.session.storyRun.dmBudget = reservation.budget;
       try { await this.#ctx.commitState(next); }
       catch { this.#dm.cancel(); return storyFailure('主持额度未能保存；没有发起模型请求。'); }
-      return { ...reservation, trip: this.modelStoryTrip(trip, 'dm'), cognition, epoch: this.#storyEpoch };
+      return { ...reservation, trip: this.modelStoryTrip(trip, 'dm'), cognition: this.storyContextCognition(cognition, trip), epoch: this.#storyEpoch };
     });
     if (!prepared.ok) return prepared;
     if (prepared.replayed) return this.#ctx.serial(() => this.storyStatus(payload.token));
@@ -1027,7 +1073,7 @@ export class StoryRuntime {
       if (changed) await this.#ctx.commitState(next);
     });
     const fallback = prepared.cognition?.storyDmDirect === true ? {
-      cognition: this.#ctx.getHost()?.cognition,
+      cognition: this.storyContextCognition(this.#ctx.getHost()?.cognition, prepared.trip),
       canFallback: () => {
         if (!this.#ctx.isStarted() || this.#storyEpoch !== prepared.epoch || this.#ctx.getConfig()?.funStoryDM !== true) return false;
         const current = this.storyStatus(payload.token);
@@ -1455,6 +1501,29 @@ export class StoryRuntime {
     // 只读：不排进 #serial。一次主持调用最长 120 秒，若 status 也跟着排队，
     // 面板打开时会以「宿主请求超时」收场——它读的只是已经提交的那份状态。
     if (method === 'status' || method === 'dmStatus') return this.storyStatus(payload.token);
+    if (method === 'setAuthorNote') return this.#ctx.serial(async () => {
+      this.#ctx.ensureStarted();
+      const status = this.storyStatus();
+      if (!status.ok) return status;
+      if (!status.trip || status.trip.state !== 'active' || payload.tripId !== status.trip.id || payload.stamp !== status.trip.stamp) {
+        return storyFailure('故事进度已变化，请刷新后再保存导演备注。');
+      }
+      if (typeof payload.authorNote !== 'string' || payload.authorNote.length > 120 || /[\r\n]/.test(payload.authorNote)) {
+        return storyFailure('导演备注须为一行文字，最多 120 字。');
+      }
+      const next = this.#ctx.normalizeState();
+      const run = next.session.storyRun;
+      const authorNote = payload.authorNote.trim();
+      if ((run.authorNote ?? '') === authorNote) return status;
+      if (authorNote) run.authorNote = authorNote;
+      else delete run.authorNote;
+      run.seq = (run.seq ?? 0) + 1;
+      await this.#ctx.commitState(next);
+      this.#dm.cancel();
+      this.#autonomy.clear();
+      this.#textProposal = null;
+      return this.storyStatus();
+    });
     // 暂停只清租约、不写盘：同样不该等一次主持调用跑完，否则「停」要等两分钟。
     if (method === 'pause') {
       const status = this.storyStatus(payload.token, { autoImage: false });
@@ -1501,7 +1570,7 @@ export class StoryRuntime {
           this.#autonomy.finishLine(trip, payload.token, this.#ctx.now(), storyFailure('预算未保存。'), reserved.attemptId);
           throw error;
         }
-        return { ok: true, reserved, cognition, setting: row.pack.setting, free, party: run.party, trip };
+        return { ok: true, reserved, cognition: this.storyContextCognition(cognition, trip), setting: row.pack.setting, free, party: run.party, trip };
       });
       if (!prepared.ok) return prepared;
       const line = await requestFreeLine(prepared.cognition, freeLinePayload(prepared.setting, prepared.free, { turn: prepared.free.turn, party: prepared.party }), '',
@@ -1570,7 +1639,7 @@ export class StoryRuntime {
         this.#autonomy.finish(trip, payload.token, this.#ctx.now(), storyFailure('预算未保存。'), reserved.attemptId);
         throw error;
       }
-      return { ...reserved, cognition, trip: this.modelStoryTrip(trip, 'fish') };
+      return { ...reserved, cognition: this.storyContextCognition(cognition, trip), trip: this.modelStoryTrip(trip, 'fish') };
     });
     if (!prepared.ok) return storyFailure(prepared.error);
     const decision = await requestStoryDecision(prepared.cognition, prepared.trip,

@@ -14,6 +14,7 @@
  */
 
 import { AUTO_SEGMENTS } from './story-reliability.js';
+import { activeStoryLore } from './story-packs.js';
 
 const ID_RE = /^[a-z0-9_-]{1,24}$/;
 export const FREE_NARRATION_MIN = 12;
@@ -171,13 +172,16 @@ export function normalizeFreeState(raw, setting = {}, party = []) {
 }
 
 /** 每回合给主持的资料：canon 每次都注入，摘要 + 最近几条日志补上下文。 */
-export function freePromptPayload(setting, free, { say = '', from = '', who = '', actions = null, party = [], turn = 0 } = {}) {
+export function freePromptPayload(setting, free, { say = '', from = '', who = '', actions = null, party = [], turn = 0, lorebook, authorNote = '' } = {}) {
+  const activeLore = activeStoryLore({ lorebook }, [...(free.log ?? []).slice(-2).flatMap((entry) => [entry.say, entry.narration]), say]);
   const log = (free.log ?? []).slice(-6).map((entry) => ({ from: entry.from || '', ...(entry.who ? { who: entry.who } : {}),
     say: str(entry.say, FREE_GROUP_SAY_MAX), ...(entry.actions ? { actions: entry.actions } : {}), narration: entry.narration }));
   const beats = Array.isArray(setting.beats) ? setting.beats : [];
   const beat = beats.length ? beats[turn % beats.length] : '';
   const normalizedParty = normalizeStoryParty(party);
   return {
+    ...(activeLore.length ? { activeLore } : {}),
+    ...(str(authorNote, 120) ? { authorNote: str(authorNote, 120) } : {}),
     premise: setting.premise ?? '',
     canon: [...(setting.canon ?? [])],
     forbidden: [...(setting.forbidden ?? [])],

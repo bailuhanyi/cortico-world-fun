@@ -75,7 +75,8 @@ export function describeMemory(trip) {
     canonical: run.canonical !== false, packId: run.packId, placeName: trip.placeName, title: run.title, revision: run.revision,
     endedAt: trip.leftAt, complete: Boolean(run.endingNodeId), endingNodeId: run.endingNodeId, summary,
     checkpoints: (run.checkpoints ?? []).map((item) => ({ id: item.id, seq: item.seq, revision: item.revision, resourceVersion: item.resourceVersion, at: item.at,
-      resumable: Boolean(item.pendingChoice || !item.progress?.length || item.progress.some((entry) => !entry.done)) })),
+      nodeId: item.nodeId, ...(item.free ? { free: item.free } : {}),
+      resumable: Boolean(item.free ? !item.free.ended : item.pendingChoice || !item.progress?.length || item.progress.some((entry) => !entry.done)) })),
     timeline: trip.timeline, choices: trip.choices,
   };
 }
