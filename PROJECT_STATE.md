@@ -1,23 +1,22 @@
-# PROJECT_STATE · cortico-world-fun (0.9.0)
+# PROJECT_STATE · cortico-world-fun (0.9.0 已结项)
 
-- **当前分支**：`0.9.0`（基于 `main` / `0.8.17` 候选基线 `56fc592`）
+- **当前分支**：`0.9.0`（最新提交 `e7559fc`，基于 `main` / `0.8.17` 基线 `56fc592`）
 - **项目目录**：`E:\deep seek\fun-world`
-- **当前阶段**：Phase 3（核心玩法加料与零依赖联动打磨）
-- **大屏项目 ID**：`fun-world-0.9.0`
+- **当前状态**：`0.9.0` 整体优化与功能翻新已结项（用户确认结项），发布资料已补齐（CHANGELOG / README / 用户手册 / 市场简介 / PUBLISHING-0.9.0），全量 810 项测试、`verify`、`publish-check --online` 通过，已打包 `fun-world-release-0.9.0` 并装入本机 `E:\Coopanion`；**已合并 `main` 并打 `v0.9.0` 标签，npm 尚未发布**。
+- **大屏项目 ID**：`fun-world-0.9.0`（状态 `ended`）
 
 ## 👤 用户已拍板决策
-1. 开设 `0.9.0` 大翻新分支，按 **C（架构重构）→ A（四大面板视觉与交互重做）→ B（核心玩法加料）** 顺序推进。
-2. 四大面板（家 / 自己去逛 / 故事手账 / 回忆手账）全部翻新，兼顾本机日常体验与插件市场新用户开箱即用。
-3. 「家」的纪念品摆件与心愿单按**极简轻量版**重启（固定槽位摆纪念品 + 1 条当前小心愿，不影响旧布局导入）。
-4. 故事手账默认优先引导「宿主直接带玩 / 选项式即开即玩」，将外部文本主持收进次级/高级入口；**但因配置页面会明码显示，外部文本主持必须保留现行独立面板加密密钥（DPAPI）机制**，严禁改为明文配置项。
-5. 由主控按 Phase 1 → Phase 2 → Phase 3 逐段派单给梦之队 Codex 改代码与自审自查，主控每阶段验收通过后推进下一阶段，全部完成后统一汇报。
+1. 开设 `0.9.0` 大翻新分支，按 **C（架构重构）→ A（四大面板视觉与交互重做）→ B（核心玩法加料）** 顺序推进并完成。
+2. 四大面板（家 / 自己去逛 / 故事手账 / 回忆手账）全部翻新，去掉顶部「新手快速开始」横幅，保留面板内空状态引导，兼顾日常体验与市场新用户开箱即用。
+3. 「家」的纪念品摆件与心愿单采用**极简轻量版**（3 个固定展示槽位 + 1 条当前小心愿，出游对应地点回家后自动达成）。
+4. 故事手账默认优先引导「宿主直接带玩 / 选项式即开即玩」，外部文本主持收进折叠高级设置，并**严格保留独立面板的 DPAPI 加密密钥（`story-secrets.js`）机制**。
+5. 融合 SillyTavern 五大特性：故事包动态世界书 `lorebook`、1 行导演备注 `authorNote`、快捷动作胶囊、节点重演/平行分支切换 UI、PNG 故事卡/地点卡导入导出。
+6. 「鱼自己玩」在宿主未注入 `host.cognition` 时，改由纯 Coo 主对话通过 `host.pushEvent`（`fun_story_autoplay`）+ `fun_story_act` 连续演到结束，不走外部接口；「鱼的家」姿势同步通过 `ENV_PROMPT.md` 与 `fun_home_room` 描述引导主会话按需同步，保持跨插件隔离。
 
 ## 🔧 工人/实现备注
-- Phase 1A（后端重构）：`src/world.js` 从 4,185 行拆解到 807 行，按领域拆出 `world-decls.js`、`outing-service.js`、`journal-service.js`、`story-runtime.js`、`place-service.js`、`home-service.js`、`world-utils.js`；`story-secrets.js` 保持未动，DPAPI 加密逻辑完整保留。
-- Phase 1B（前端底座）：新增 `webui/shared/`（主题 Token、通用样式与 5 类组件工厂），四大面板已接入公共样式并保持既有 DOM 选择器与全部测试通过。
-- Phase 2（四大面板翻新）：完成顶栏可收起新手引导横幅；「家」面板突出 2D 舞台与分组工具栏；「自己去逛」新增快捷筛选胶囊、进度卡优化与简化建地点表单；「故事手账」优先引导宿主带玩与选项故事，外部主持收进高级设置并完整保留独立面板 DPAPI 加密密钥机制；「回忆手账」接入共享卡片与空状态引导。
-- Phase 3（玩法加料与 0.9.0 收口）：上线「家」3 个固定槽位纪念品摆件与极简 1 条小心愿（出游该地回家后自动达成）；新增地点熟客度标签（未踏足/初来乍到/常客/熟门熟路）与回家「今日明信片」摘要；「自己去逛」接入小心愿快捷出发条；「回忆手账」珍藏柜新增全图鉴探索进度条与零依赖「复制配图提示」入口；修复 `state.js` 持久化保留 `visitCount`/`familiarity`/`postcard` 与 `webui.js` `replaceChildren` 挂载兼容；版本号升至 `0.9.0` 并更新 `CHANGELOG.md`。
-- Phase 4（SillyTavern 特性融合）：已移除顶部「新手快速开始」横幅；上线故事包动态世界书 `lorebook`（关键词按轮注入最多 2 条）、1 行导演备注 `authorNote`（`setAuthorNote` 持久化）、故事舞台快捷动作胶囊、节点重演/平行分支切换 UI，以及纯本地零依赖的 PNG 故事卡/地点卡导入导出（`webui/shared/png-card.js`）。
+- 后端 `src/world.js` 已从 4,185 行拆解到 807 行（拆出 `world-decls.js`、`outing-service.js`、`journal-service.js`、`story-runtime.js`、`place-service.js`、`home-service.js`、`world-utils.js`）。
+- 前端新增 `webui/shared/`（`styles.js`、`components.js`、`png-card.js`）。
+- 本机 Coo 已安装：`E:\Coopanion\data\extensions\vendor\cortico-world-fun-0.9.0-local.20261202-210745.tgz`（回滚备份在 `E:\deep seek\.tmp\coo-fun-install-20261202-160547\`）。
 
 ## 验证命令（在 `E:\deep seek\fun-world`）
 - `npm run build:webui`
