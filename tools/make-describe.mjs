@@ -110,7 +110,8 @@ if (run) {
     }
     const json = serialize(file);
     if (process.argv.includes('--check')) {
-      const current = existsSync(DESCRIBE_PATH) ? readFileSync(DESCRIBE_PATH, 'utf8') : '';
+      // 与提示词模板同样归一 CRLF：core.autocrlf=true 的检出不应被误判为不一致。
+      const current = existsSync(DESCRIBE_PATH) ? readFileSync(DESCRIBE_PATH, 'utf8').replace(/\r\n/g, '\n') : '';
       if (current.trim() !== json.trim()) {
         console.error(`✗ ${relative(ROOT, DESCRIBE_PATH)} 与代码里的自描述不一致，重跑 node tools/make-describe.mjs`);
         process.exitCode = 1;

@@ -26,7 +26,7 @@
 |---|---|
 | `npm test`（完整权限） | **41 个测试文件、810/810 通过、0 失败 0 跳过** |
 | 沙箱内同一条 `npm test` | `test/story-config` 的「real DPAPI key survives restart」环境性失败；**放宽权限单跑该文件 12/12 通过**，与 0.8.16 的已知现象一致 |
-| `npm run verify` | 全绿；describe 仍 15 个工具、0 个事件 |
+| `npm run verify` | 全绿；`describe --check` 已改为 CRLF 容忍（`core.autocrlf=true` 的检出不再误判），describe 仍 15 个工具、0 个事件 |
 | `node tools/publish-check.mjs --online` | 26 项通过、0 失败、1 警告（缺 screenshots，本版按决定不补） |
 | `npm pack` | 65 个文件、1,960,063 B |
 | `node tools/verify-published.mjs --file …` | 通过：面板 bundle 可单文件加载、22 处预设场所、四个面板对得上服务端 |
@@ -37,7 +37,7 @@
 
 ```
 E:\deep seek\fun-world-release-0.9.0\cortico-world-fun-0.9.0.tgz
-65 文件 · 1,960,063 B · SHA-256 416B725FADF9F4CD9BE5528E9AF34EB1DD93562260B5005B032BDB80553DF7DE
+65 文件 · 1,960,303 B · SHA-256 105D1D64783383D47CC21A2D348FE62F4D1559DB6D9A3E98BCB3933C5032AB9F
 ```
 
 源码已提交并打标签 `v0.9.0`；`main` 已快进合并到 0.9.0。
