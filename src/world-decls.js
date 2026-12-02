@@ -76,7 +76,7 @@ export const FUN_TOOL_DECLS = [
       additionalProperties: false,
     },
   },
-  { name: 'fun_home_room', tags: ['read', 'write', 'snapshot'], description: '读取房间状态；可切换活动并写备注或今天计划，不会写入出游经历。', parameters: { type: 'object', properties: { activity: { type: 'string', description: '可选：idle / reading / watching / cards / gaming / painting / cooking / looking_outside / sleeping / chatting。' }, note: { type: 'string', description: '可选房间备注。' }, pose: { type: 'string', description: 'activity 的兼容别名。' } }, additionalProperties: false } },
+  { name: 'fun_home_room', tags: ['read', 'write', 'snapshot'], description: '读取房间状态；在开始读书、看剧、做饭、聊天、玩游戏或切换当前活动时，可顺手调用本工具同步房间姿势与备注，不会写入出游经历。', parameters: { type: 'object', properties: { activity: { type: 'string', description: '可选：idle / reading / watching / cards / gaming / painting / cooking / looking_outside / sleeping / chatting。' }, note: { type: 'string', description: '可选房间备注。' }, pose: { type: 'string', description: 'activity 的兼容别名。' } }, additionalProperties: false } },
 {
     name: 'fun_story',
     tags: ['write'],
