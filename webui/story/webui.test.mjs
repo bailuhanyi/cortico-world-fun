@@ -4,6 +4,7 @@ import { createStoryController } from './controller.js';
 import { mountPanel } from './webui.js';
 import client from './webui.js';
 import { validateImageBytes, MAX_IMAGE_BYTES } from './resources.js';
+import { STYLES } from './styles.js';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
@@ -562,6 +563,31 @@ test('回忆可以移到回收站，也能从回收站恢复', async () => {
   mounted.dispose();
 });
 
+test('同故事回忆在卡片顶部用分支选择器切换版本', async () => {
+  const initial = snapshot(); initial.trip = null;
+  initial.memories = [
+    { id: 'memory-main', packId: 'same-story', canonical: true, title: '同一篇故事', summary: '主线记录', complete: true,
+      endedAt: '2026-12-03T13:17:00+08:00', placeName: '山路', choices: [], timeline: [], checkpoints: [] },
+    { id: 'memory-branch', packId: 'same-story', canonical: false, title: '同一篇故事', summary: '分支记录', complete: false,
+      endedAt: '2026-12-02T12:00:00+08:00', placeName: '山路', choices: [], timeline: [], checkpoints: [] },
+  ];
+  const h = harness(null, initial); globalThis.document = h.env.document; globalThis.window = h.env.window;
+  const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+  root.querySelector('[data-focus="nav-memories"]').click();
+  const grid = root.querySelector('.sw-memory-grid');
+  assert.ok(grid.querySelector('.sw-branch-bar'));
+  const select = grid.querySelector('select[data-focus="branch-select-same-story"]');
+  assert.ok(select);
+  assert.equal(select.parentNode.parentNode.className, 'sw-branch-bar');
+  assert.equal(root.querySelector('.sw-branch-switch'), null);
+  assert.equal(grid.querySelectorAll('.sw-memory').length, 1);
+  assert.match(grid.textContent, /主线记录/);
+  select.value = 'memory-branch'; select.dispatchEvent(new Event('change')); await flush();
+  assert.equal(root.querySelector('.sw-memory-grid').querySelector('.sw-memory').textContent.includes('分支记录'), true);
+  assert.equal(root.querySelector('.sw-memory-grid').querySelector('.sw-memory').textContent.includes('主线记录'), false);
+  mounted.dispose();
+});
+
 test('secondary trash management keeps purge and empty behind confirmation', async () => {
   const initial = snapshot();
   initial.trash = [{ id: 'trash-1', title: '旧故事', placeName: '江边', deletedAt: '2026-11-22T10:40:00+08:00' }];
@@ -651,6 +677,62 @@ test('free mode closes its input when the segment is spent and offers another se
   const segment = h.calls.find((call) => call.method === 'segment');
   assert.ok(segment);
   assert.equal(segment.payload.confirm, true);
+  mounted.dispose();
+});
+
+test('chat styles reserve readable space and let controls expand the card', () => {
+  const declarations = (selector) => {
+    const rules = [...STYLES.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter((match) => match[1].trim() === selector);
+    assert.ok(rules.length, selector);
+    return Object.fromEntries(rules.flatMap((match) => match[2].split(';').filter(Boolean).map((declaration) => {
+      const separator = declaration.indexOf(':');
+      return [declaration.slice(0, separator).trim(), declaration.slice(separator + 1).trim()];
+    })));
+  };
+  const card = declarations('.sw-play>article.sw-card');
+  assert.equal(card.height, 'auto');
+  assert.equal(card['min-height'], 'var(--sw-play-h)');
+  assert.equal(card.overflow, 'visible');
+  const reading = declarations('.sw-play .sw-reading');
+  assert.equal(reading['min-height'], 'clamp(220px,34vh,380px)');
+  assert.equal(reading['overflow-y'], 'auto');
+  assert.doesNotMatch(STYLES, /(?:-webkit-)?mask-image\s*:/);
+  assert.equal(declarations('.sw-play .sw-play-action').flex, 'none');
+  assert.equal(declarations('.sw-play .sw-play-foot').flex, 'none');
+  assert.equal(declarations('.sw-play .sw-free-mode').flex, 'none');
+  assert.equal(declarations('.sw-play .sw-free-compose .sw-quick-replies')['margin-bottom'], '0');
+  assert.match(STYLES, /@container\s*\(max-width:650px\)\s*\{\s*\.sw-grid\s*\{\s*grid-template-columns:minmax\(0,1fr\)/);
+});
+
+test('free chat keeps narration, state, composer and footer in order across mode switches', async () => {
+  const initial = snapshot();
+  initial.trip = { ...initial.trip, mode: 'free', step: 'say', pending: null,
+    free: { turn: 1, maxTurns: 6, turnsLeft: 5, summary: '',
+      log: [{ say: '沿着雾中的小路向前走。', narration: '阿岚提起灯，照亮了山路。'.repeat(40) }],
+      facts: { 'mist-path': '山路' }, flags: { 'met-a-lan': true }, counters: {}, ended: null } };
+  const h = harness(null, initial); globalThis.document = h.env.document; globalThis.window = h.env.window;
+  const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+  root.querySelector('[data-focus="nav-play"]').click();
+  const card = root.querySelector('.sw-play-main');
+  assert.deepEqual(card.childNodes.map((child) => child.className), [
+    'sw-play-head', 'sw-play-context', 'sw-free-mode', 'sw-scene sw-play-scene sw-play-strip',
+    'sw-reading', 'sw-play-action sw-free-compose', 'sw-play-foot',
+  ]);
+  const reading = root.querySelector('[data-focus="play-reading"]');
+  assert.equal(reading.querySelector('.sw-prose').textContent, initial.trip.free.log[0].narration);
+  assert.match(reading.textContent, /沿着雾中的小路向前走。.*mist-path.*met-a-lan/s);
+  const action = card.querySelector('.sw-play-action');
+  assert.equal(action.querySelector('.sw-free-input').getAttribute('aria-label'), '这一回合做什么');
+  assert.ok(action.querySelector('[data-focus="free-say"]'));
+  assert.ok(card.querySelector('.sw-play-foot').querySelector('[role="status"]'));
+  root.querySelector('[data-focus="immersive"]').click();
+  assert.ok(root.querySelector('.sw-imm'));
+  assert.equal(root.querySelector('[data-focus="play-reading"]'), null);
+  assert.match(root.querySelector('.sw-imm').textContent, /阿岚提起灯/);
+  root.querySelector('[data-focus="immersive"]').click();
+  assert.ok(root.querySelector('[data-focus="play-reading"]'));
+  assert.ok(root.querySelector('[data-focus="free-say"]'));
   mounted.dispose();
 });
 

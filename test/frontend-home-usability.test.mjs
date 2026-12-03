@@ -138,6 +138,7 @@ for (const [name, state, message] of [
 
 test('家刷新失败保留房间与快照列表，只显示 status 轻提示；成功后提示清除', async (t) => {
   const h = await panel(t);
+  decorate(h, '快照与备份');
   h.handlers.state = async () => ({ ok: false, error: '刷新读取失败' });
   await h.mounted.refresh();
   assert.equal(h.nodes('fhm-stage').length, 1);
@@ -153,6 +154,7 @@ test('家刷新失败保留房间与快照列表，只显示 status 轻提示；
 
 test('家写接口仅返回 ok 也算成功，保留完整 room 与成功提示', async (t) => {
   const h = await panel(t);
+  decorate(h, '快照与备份');
   h.button('存快照').click();
   await h.settle();
   assert.ok(h.calls.some(({ method }) => method === 'snapshotSave'));
@@ -217,6 +219,11 @@ test('家图片 error 后迟到的 load 不会留下孤立阴影；无角色素�
 
 const READ_METHODS = new Set(['state', 'art', 'snapshotList', 'exportRoom']);
 
+function decorate(h, tab = '摆件与心愿') {
+  if (h.nodes('fhm-tools')[0].hidden) h.button('装修房间').click();
+  h.button(tab).click();
+}
+
 test('外出空镜随轮询切换，迟到的角色事件不重现立绘；回家和草稿恢复角色', async (context) => {
   let state = withArt('trip-transition');
   const harness = await panel(context, { state: async () => structuredClone(state) });
@@ -235,7 +242,10 @@ test('外出空镜随轮询切换，迟到的角色事件不重现立绘；回�
       }
       assert.equal(harness.nodes('fhm-place')[0].getAttribute('data-out'), '1');
       assert.equal(harness.nodes('fhm-place')[0].textContent, '去海洋馆逛着了');
-      assert.match(harness.nodes('fhm-away-note')[0].textContent, /屋里这会儿空着.*自己去逛/);
+      const doorplate = harness.nodes('fhm-away-note').find((node) => node.getAttribute('role') === 'status');
+      assert.ok(harness.nodes('fhm-stage')[0].contains(doorplate));
+      assert.equal(doorplate.textContent, '外出中 · 去海洋馆逛着了');
+      assert.match(harness.nodes('fhm-away-note')[1].textContent, /屋里这会儿空着.*自己去逛/);
       assert.doesNotMatch(harness.nodes('fhm-stage')[0].getAttribute('aria-label'), /正在读书/);
     } else {
       assert.equal(harness.nodes('fhm-char').length, 1);
@@ -253,18 +263,18 @@ test('外出空镜随轮询切换，迟到的角色事件不重现立绘；回�
   assert.equal(harness.calls.filter(({ method }) => !READ_METHODS.has(method)).length, 0);
 });
 
-test('日常管理第一层不出现布置表单，姿势上传与位置微调独立折叠并保留展开状态', async (context) => {
+test('日常界面不出现装修表单，换装页的姿势上传与位置微调独立折叠并保留状态', async (context) => {
   const harness = await panel(context);
   for (const className of ['fhm-plan', 'fhm-snaps', 'fhm-pending']) {
-    assert.equal(harness.nodes(className)[0].parentNode, harness.nodes('fhm-tools')[0]);
+    assert.equal(harness.nodes(className).length, 0);
   }
   assert.equal(harness.nodes('fhm-dress').length, 0);
   assert.equal(harness.root.querySelectorAll('input').length, 0);
   assert.doesNotMatch(harness.root.textContent, /恢复默认|导入备份|digest|复制字节/);
-  harness.button('布置房间').click();
+  decorate(harness, '换装与位置');
   const dress = harness.nodes('fhm-dress')[0];
-  assert.ok(dress.contains(harness.button('恢复默认')));
-  assert.ok(dress.contains(harness.nodes('fhm-backup')[0]));
+  assert.ok(dress);
+  assert.equal(harness.nodes('fhm-backup').length, 0);
   for (const className of ['fhm-poses', 'fhm-placements']) {
     const fold = harness.nodes(className)[0];
     assert.equal(fold.tagName, 'DETAILS');
@@ -276,7 +286,40 @@ test('日常管理第一层不出现布置表单，姿势上传与位置微调�
   harness.button('添加热点').click();
   assert.equal(harness.nodes('fhm-placements')[0].open, true);
   assert.equal(harness.nodes('fhm-poses')[0].open, false);
-  assert.equal(harness.nodes('fhm-chips')[0].querySelectorAll('button').length, 10);
+  harness.button('快照与备份').click();
+  harness.button('换装与位置').click();
+  assert.equal(harness.nodes('fhm-placements')[0].open, true);
+  assert.equal(harness.nodes('fhm-poses')[0].open, false);
+  assert.equal(harness.nodes('fhm-pose-pop')[0].querySelectorAll('button').length, 10);
+});
+
+test('装修页签切换保留备注、计划、心愿和热点草稿；拖动入口进入舞台再结束', async (t) => {
+  const h = await panel(t);
+  decorate(h);
+  const input = (label) => h.root.querySelectorAll('textarea').find((node) => node.getAttribute('aria-label') === label);
+  for (const [label, value] of [['房间备注', '新的便签'], ['今天想做什么', '想画画'], ['当前小心愿', '去公园']]) {
+    input(label).value = value;
+    input(label).dispatchEvent(new Event('input'));
+  }
+  h.button('换装与位置').click();
+  h.button('添加热点').click();
+  const hotspot = h.root.querySelectorAll('input').find((node) => node.getAttribute('aria-label') === '热点名称');
+  hotspot.value = '沙发边';
+  hotspot.dispatchEvent(new Event('input'));
+  h.button('快照与备份').click();
+  h.button('摆件与心愿').click();
+  for (const [label, value] of [['房间备注', '新的便签'], ['今天想做什么', '想画画'], ['当前小心愿', '去公园']]) assert.equal(input(label).value, value);
+  h.button('换装与位置').click();
+  assert.equal(h.root.querySelectorAll('input').find((node) => node.getAttribute('aria-label') === '热点名称').value, '沙发边');
+  h.button('拖动微调模式').click();
+  assert.equal(h.nodes('fhm-tools')[0].hidden, true);
+  assert.equal(h.nodes('fhm-stage')[0].getAttribute('data-editing'), '1');
+  h.button('装修房间').click();
+  assert.equal(h.button('换装与位置').getAttribute('aria-selected'), 'true');
+  assert.equal(h.button('结束拖动微调').getAttribute('aria-pressed'), 'true');
+  h.button('结束拖动微调').click();
+  assert.equal(h.nodes('fhm-stage')[0].getAttribute('data-editing'), '0');
+  assert.equal(h.calls.filter(({ method }) => !READ_METHODS.has(method)).length, 0);
 });
 
 const backupReader = class {
@@ -318,7 +361,7 @@ for (const [name, mutate] of [
       snapshotList: async () => ({ ok: true, items: imported ? [{ id: 'imported', label: '导入的快照' }] : [] }),
       importRoom: async () => { imported = true; return { ...state, room: { ...state.room, note: '备份备注' } }; },
     });
-    harness.button('布置房间').click();
+    decorate(harness, '快照与备份');
     await selectBackup(harness);
     assert.equal(harness.calls.some(({ method }) => method === 'importRoom'), false);
     approved = true;
@@ -328,6 +371,7 @@ for (const [name, mutate] of [
     const calls = harness.calls.filter(({ method }) => method === 'importRoom');
     assert.deepEqual(calls.map(({ args }) => args[0]), [{ data: { room: {}, snapshots: [] }, replace: true }]);
     assert.match(harness.nodes('fhm-snaps')[0].textContent, /导入的快照/);
+    harness.button('摆件与心愿').click();
     assert.equal(harness.root.querySelectorAll('textarea').find((node) => node.getAttribute('aria-label') === '房间备注').value, '备份备注');
   });
 }
@@ -344,7 +388,7 @@ for (const mode of ['home', 'out', 'draft']) {
       snapshotList: async () => ({ ok: true, items: [] }),
       defaultView: { FileReader: backupReader, confirm() { assert.fail('空房无需确认'); } },
     });
-    harness.button('布置房间').click();
+    decorate(harness, '快照与备份');
     await selectBackup(harness, 'invalid JSON');
     assert.equal(harness.calls.some(({ method }) => method === 'importRoom'), false);
     assert.match(harness.root.textContent, /不是一份备份 JSON/);
@@ -355,18 +399,18 @@ for (const mode of ['home', 'out', 'draft']) {
 
 test('非空房缺少确认能力时说明原因，不默认覆盖', async (context) => {
   const harness = await panel(context, { defaultView: { FileReader: backupReader } });
-  harness.button('布置房间').click();
+  decorate(harness, '快照与备份');
   await selectBackup(harness);
   assert.equal(harness.calls.some(({ method }) => method === 'importRoom'), false);
   assert.match(harness.root.textContent, /无法确认覆盖/);
 });
 
 function assertReadOnly(h) {
-  const allowed = new Set(['布置房间', '收起布置', '导出备份', '记一笔']);
+  const allowed = new Set(['装修房间', '关闭装修', '导出备份', '记一笔', '自然时段光', '留盏暖灯', '收音机 · 关', '细雨', '水波']);
   const controls = h.root.querySelectorAll('input,button,textarea,select');
   let disabled = 0;
   for (const control of controls) {
-    if (allowed.has(control.textContent) || control.className === 'fhm-spot'
+    if (allowed.has(control.textContent) || control.className === 'fhm-spot' || control.getAttribute('role') === 'tab'
       || control.getAttribute('readonly') !== null) {
       assert.equal(control.disabled, false, `${control.textContent} 应保留读取/复制`);
     } else {
@@ -376,7 +420,7 @@ function assertReadOnly(h) {
       disabled += 1;
     }
   }
-  assert.ok(disabled >= 14, '所有当前可用的活动/行程/计划/快照写入口都要进入只读');
+  assert.ok(disabled >= 12, '十个姿势、姿势入口及心愿便签等写入口都要进入只读');
   const note = h.nodes('fhm-readonly-note')[0].textContent;
   assert.match(note, /只读.*查看/);
   assert.match(note, /记一笔.*复制文本/);
@@ -392,14 +436,18 @@ test('家 damaged 初始状态统一禁用写控件，保留查看、导出入�
   assertReadOnly(h);
   h.nodes('fhm-spot')[0].click();
   assert.equal(h.nodes('fhm-spot-bubble')[0].hidden, false);
-  h.button('布置房间').click();
+  decorate(h, '换装与位置');
   assert.ok(h.nodes('fhm-dress').length, '初始损坏状态也能展开布置页查看');
   assertReadOnly(h);
   const inputs = h.root.querySelectorAll('input').filter((node) => node.getAttribute('type') === 'file');
-  assert.equal(inputs.length, 14);
+  assert.equal(inputs.length, 13);
   assert.ok(inputs.every((node) => node.disabled), '展开后的全部文件选择器禁用');
+  h.button('快照与备份').click();
+  assertReadOnly(h);
+  assert.equal(h.root.querySelectorAll('input')[0].disabled, true);
   h.button('导出备份').click();
   h.button('记一笔').click();
+  h.nodes('fhm-pending')[0].querySelector('button').click();
   await h.settle();
   assert.ok(h.calls.some(({ method }) => method === 'exportRoom'));
   assert.deepEqual(h.copied, [state.pendingLine]);
@@ -410,7 +458,7 @@ test('家布置页打开后变为 damaged：所有文件 picker/编辑字段禁�
   const state = baseState();
   state.art.hotspots = [{ id: 'desk', label: '书桌', note: '一本旧书', x: 0.4, y: 0.5 }];
   const h = await panel(t, { state: async () => structuredClone(state) });
-  h.button('布置房间').click();
+  decorate(h, '换装与位置');
   assert.ok(h.nodes('fhm-dress').length);
   state.damaged = true;
   await h.mounted.refresh();
@@ -420,12 +468,16 @@ test('家布置页打开后变为 damaged：所有文件 picker/编辑字段禁�
     assert.equal(control.disabled, control.textContent !== '导出备份');
   }
   const files = h.root.querySelectorAll('input').filter((node) => node.getAttribute('type') === 'file');
-  assert.equal(files.length, 14);
+  assert.equal(files.length, 13);
   for (const input of files) {
     input.files = [{ name: 'should-not-read.png' }];
     input.dispatchEvent(new Event('change'));
   }
   h.button('选一张本地图').dispatchEvent(new Event('click'));
+  h.button('快照与备份').click();
+  const backup = h.root.querySelectorAll('input')[0];
+  backup.files = [{ text: '{}' }];
+  backup.dispatchEvent(new Event('change'));
   h.button('存快照').dispatchEvent(new Event('click'));
   h.nodes('fhm-spot')[0].click();
   await h.settle();
@@ -448,17 +500,39 @@ test('家定时刷新 damaged 切换时重绘写控件，失败时保留画面�
   await h.tick();
   assert.equal(h.nodes('fhm-readonly-note').length, 0);
   assert.equal(h.nodes('fhm-refresh-hint').length, 0);
-  assert.equal(h.button('布置房间').disabled, false);
+  assert.equal(h.button('装修房间').disabled, false);
 });
 
-test('家页脚精确使用新入口名；十个活动在单行托盘内独立横滑', async (t) => {
+test('家页脚使用新入口名；十个姿势在 2×5 网格内独立选择', async (t) => {
   const h = await panel(t);
   assert.equal(h.nodes('fhm-foot')[0].textContent, '出门在『自己去逛』，故事在『故事手账』');
   assert.equal(h.nodes('fhm-chip').length, 10);
-  const chips = /\.fhm-chips\s*\{([^}]+)\}/.exec(HOME_STYLES)?.[1] ?? '';
-  assert.match(chips, /flex-wrap:\s*nowrap/);
-  assert.match(chips, /overflow-x:\s*auto/);
-  assert.doesNotMatch(chips, /flex-wrap:\s*wrap|overflow:\s*visible/);
+  const poses = h.nodes('fhm-pose-pop')[0];
+  assert.equal(poses.hidden, true);
+  assert.equal(poses.getAttribute('role'), 'group');
+  assert.equal(poses.getAttribute('aria-label'), '选择姿势');
+  h.nodes('fhm-dock-pose')[0].click();
+  assert.equal(h.nodes('fhm-pose-pop')[0].hidden, false);
+  assert.equal(h.nodes('fhm-dock-pose')[0].getAttribute('aria-expanded'), 'true');
+  const grid = /\.fhm-pose-pop\s*\{([^}]+)\}/.exec(HOME_STYLES)?.[1] ?? '';
+  assert.match(grid, /display:\s*grid/);
+  assert.match(grid, /grid-template-columns:\s*repeat\(5,/);
+  assert.equal(h.nodes('fhm-dock')[0].childNodes.filter((node) => node.tagName === 'BUTTON').length, 4);
+  assert.equal(h.calls.filter(({ method }) => !READ_METHODS.has(method)).length, 0);
+});
+
+test('留灯开关同步色罩与按下状态，刷新保留设置且不写房间', async (t) => {
+  const h = await panel(t);
+  assert.equal(h.button('自然时段光').getAttribute('aria-pressed'), 'false');
+  assert.equal(h.nodes('fhm-light')[0].getAttribute('data-lamp'), '0');
+  h.button('自然时段光').click();
+  assert.equal(h.button('留盏暖灯').getAttribute('aria-pressed'), 'true');
+  assert.equal(h.nodes('fhm-light')[0].getAttribute('data-lamp'), '1');
+  await h.mounted.refresh();
+  assert.equal(h.nodes('fhm-light')[0].getAttribute('data-lamp'), '1');
+  h.button('留盏暖灯').click();
+  assert.equal(h.nodes('fhm-light')[0].getAttribute('data-lamp'), '0');
+  assert.equal(h.calls.filter(({ method }) => !READ_METHODS.has(method)).length, 0);
 });
 
 test('家默认房间的宽窄背景随面板内嵌，不增加图片 RPC 或写入请求', async (t) => {
@@ -501,31 +575,60 @@ test('家内置背景解码失败后移除图片并退回 CSS，保留舞台与�
   assert.equal(h.calls.filter(({ method }) => !READ_METHODS.has(method)).length, 0);
 });
 
-test('家管理区默认收起，保留开合状态且集中布置、计划、快照和待记', async (t) => {
+test('装修三页签互斥渲染，点击与键盘切换、刷新及重新打开均保留当前页签', async (t) => {
   const h = await panel(t);
-  let tools = h.nodes('fhm-tools')[0];
-  assert.equal(tools.tagName, 'DETAILS');
-  assert.equal(tools.open, false);
-  assert.match(tools.querySelector('summary').textContent, /布置与回忆/);
-  for (const className of ['fhm-actions', 'fhm-plan', 'fhm-snaps', 'fhm-pending']) {
-    assert.ok(tools.contains(h.nodes(className)[0]), `${className} 应位于管理区`);
+  assert.equal(h.nodes('fhm-tools')[0].hidden, true);
+  decorate(h);
+  assert.equal(h.nodes('fhm-tools')[0].getAttribute('role'), 'dialog');
+  assert.equal(h.nodes('fhm-tools')[0].getAttribute('aria-modal'), 'true');
+  const expected = [
+    ['摆件与心愿', ['fhm-note-form', 'fhm-plan', 'fhm-pending'], ['fhm-dress', 'fhm-position-tools', 'fhm-snaps', 'fhm-backup']],
+    ['换装与位置', ['fhm-dress', 'fhm-position-tools', 'fhm-poses', 'fhm-placements'], ['fhm-note-form', 'fhm-plan', 'fhm-pending', 'fhm-snaps', 'fhm-backup']],
+    ['快照与备份', ['fhm-snaps', 'fhm-backup'], ['fhm-note-form', 'fhm-plan', 'fhm-pending', 'fhm-dress', 'fhm-position-tools']],
+  ];
+  for (const [label, present, absent] of expected) {
+    h.button(label).click();
+    const tools = h.nodes('fhm-tools')[0];
+    const tablist = tools.querySelectorAll('div').find((node) => node.getAttribute('role') === 'tablist');
+    const tabs = tablist.querySelectorAll('button');
+    assert.equal(tabs.length, 3);
+    assert.ok(tabs.every((tab) => tab.getAttribute('role') === 'tab'));
+    assert.deepEqual(tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true').map((tab) => tab.textContent), [label]);
+    const selected = h.button(label);
+    const content = tools.querySelectorAll('div').find((node) => node.getAttribute('role') === 'tabpanel');
+    assert.equal(selected.getAttribute('aria-controls'), content.getAttribute('id'));
+    assert.equal(content.getAttribute('aria-labelledby'), selected.getAttribute('id'));
+    assert.equal(selected.getAttribute('tabindex'), '0');
+    assert.equal(h.root.ownerDocument.activeElement, selected);
+    for (const className of present) assert.ok(content.contains(h.nodes(className)[0]), className);
+    for (const className of absent) assert.equal(h.nodes(className).length, 0, className);
+    if (label === '摆件与心愿') {
+      assert.equal(content.querySelectorAll('select').length, 3);
+      assert.ok(content.querySelectorAll('textarea').some((node) => node.getAttribute('aria-label') === '当前小心愿'));
+    }
+    assert.equal(tools.textContent.includes('恢复默认'), label === '快照与备份');
   }
-  assert.equal(tools.contains(h.nodes('fhm-chips')[0]), false);
-  assert.equal(tools.contains(h.nodes('fhm-draft')[0]), false);
-  tools.setAttribute('open', '');
-  tools.open = true;
-  tools.dispatchEvent(new Event('toggle'));
   await h.mounted.refresh();
-  tools = h.nodes('fhm-tools')[0];
-  assert.ok(tools.open || tools.getAttribute('open') !== null);
-  h.button('布置房间').click();
-  assert.ok(h.nodes('fhm-tools')[0].contains(h.nodes('fhm-dress')[0]));
-  tools = h.nodes('fhm-tools')[0];
-  tools.open = false;
-  tools.attributes.delete('open');
-  tools.dispatchEvent(new Event('toggle'));
+  assert.equal(h.button('快照与备份').getAttribute('aria-selected'), 'true');
+  h.button('关闭装修').click();
+  assert.equal(h.nodes('fhm-tools')[0].hidden, true);
+  assert.equal(h.root.ownerDocument.activeElement, h.button('装修房间'));
+  h.button('装修房间').click();
+  assert.equal(h.button('快照与备份').getAttribute('aria-selected'), 'true');
+  for (const [key, from, to] of [['ArrowRight', '快照与备份', '摆件与心愿'], ['ArrowLeft', '摆件与心愿', '快照与备份'], ['Home', '快照与备份', '摆件与心愿'], ['End', '摆件与心愿', '快照与备份']]) {
+    const event = new Event('keydown', { cancelable: true });
+    Object.defineProperty(event, 'key', { value: key });
+    h.button(from).dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(h.button(to).getAttribute('aria-selected'), 'true');
+    assert.equal(h.root.ownerDocument.activeElement, h.button(to));
+  }
+  const escape = new Event('keydown');
+  Object.defineProperty(escape, 'key', { value: 'Escape' });
+  h.nodes('fhm-tools')[0].dispatchEvent(escape);
+  assert.equal(h.nodes('fhm-tools')[0].hidden, true);
   await h.mounted.refresh();
-  assert.equal(h.nodes('fhm-tools')[0].open, false);
+  assert.equal(h.nodes('fhm-tools')[0].hidden, true);
 });
 
 test('家按容器宽度切换宽窄背景、角色与阴影，销毁时断开尺寸观察', async (context) => {

@@ -240,4 +240,26 @@ export const HOME_STYLES = `
 @media (prefers-reduced-motion:reduce){
   .fhm *{transition:none !important;animation:none !important}
 }
+.fhm-head{display:none}
+.fhm-stage-wrap{position:relative}
+.fhm-stage{aspect-ratio:16/9;overflow:hidden}
+.fhm-hud{position:absolute;z-index:12;left:14px;right:14px;top:12px;display:flex;align-items:center;gap:10px;padding:7px 11px;border:1px solid #ffffff70;border-radius:14px;background:#fff9;backdrop-filter:blur(12px);color:#413b38;font-size:12px}
+.fhm-hud strong{font-size:13px}.fhm-hud .fhm-status,.fhm-hud .fhm-place{position:static;margin:0;padding:0;border:0;background:none;max-width:none;font-size:inherit}
+.fhm-hud .fhm-place{margin-left:auto}.fhm-away-note{position:absolute;z-index:13;top:58px;right:16px;padding:8px 12px;border-radius:8px;background:#8b6848d9;color:white;box-shadow:0 4px 12px #35251933;font-size:12px}
+.fhm-light[data-lamp="1"]{background:radial-gradient(ellipse at 50% 80%,#ffd76b55,transparent 58%),linear-gradient(#ffcf6b18,#ffb83b1f)!important}
+.fhm-sleep{position:absolute;z-index:14;left:58%;top:26%;font-weight:700;color:#7784b9;animation:fhm-float 2.4s ease-in-out infinite}
+.fhm-dialogue{position:absolute;z-index:20;left:50%;top:34%;transform:translateX(-50%);padding:9px 14px;border-radius:18px;background:#fffef0eF;color:#554b43;box-shadow:0 4px 18px #40322330;animation:fhm-pop .25s ease-out}
+.fhm-bounce{animation:fhm-bounce .35s ease-out}
+.fhm-wish-sticker{position:absolute;z-index:15;top:60px;right:16px;max-width:30%;padding:9px 12px;border:0;border-radius:3px;background:#fff2a9;color:#554b35;box-shadow:0 4px 10px #3333;transform:rotate(-3deg);font:inherit;font-size:12px;cursor:pointer}
+.fhm-wish-wrap{position:absolute;z-index:30;left:50%;top:50%;transform:translate(-50%,-50%);width:min(340px,calc(100% - 24px));box-sizing:border-box;padding:10px;border-radius:14px;background:#fffdf4ed;backdrop-filter:blur(12px);box-shadow:0 8px 28px #30251c30}
+.fhm-dock{position:absolute;z-index:22;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:6px;max-width:calc(100% - 24px);padding:7px;border:1px solid #ffffff80;border-radius:18px;background:#fff9;box-shadow:0 6px 24px #30251c25;backdrop-filter:blur(16px)}
+.fhm-dock>button{font:inherit;font-size:11px;white-space:nowrap;padding:7px 10px;border:1px solid #e7dfd4;border-radius:14px;background:#fffdf8;color:#4f463c;cursor:pointer}
+.fhm-pose-pop{position:absolute;bottom:calc(100% + 9px);left:0;display:grid;grid-template-columns:repeat(5,minmax(52px,1fr));gap:5px;max-width:min(390px,90vw);padding:9px;border-radius:16px;background:#fffdf2ed;box-shadow:0 6px 24px #30251c30;backdrop-filter:blur(14px)}
+.fhm-pose-pop[hidden]{display:none}.fhm-pose-pop .fhm-chip{font-size:11px;padding:6px 4px}
+.fhm-dialog{position:fixed!important;z-index:1000;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(880px,calc(100vw - 28px));max-height:86vh;overflow:auto;padding:18px;background:#fffdf4f5!important;backdrop-filter:blur(22px);box-shadow:0 18px 70px #1f17105c}
+.fhm-dialog-head{display:flex;align-items:center;justify-content:space-between}.fhm-dialog-head h3{margin:0 0 12px}.fhm-dialog-tabs{display:flex;gap:7px;margin:0 0 12px;overflow:auto}.fhm-dialog-tabs button{padding:7px 11px;border:1px solid #e4dacd;border-radius:99px;background:#fff;color:#51483e;white-space:nowrap}.fhm-dialog-tabs [aria-selected="true"]{background:#f5e6c6;border-color:#cfad72}
+.fhm-dock button:focus-visible,.fhm-wish-sticker:focus-visible,.fhm-dialog button:focus-visible{outline:2px solid #ba8b44;outline-offset:2px}
+@keyframes fhm-float{50%{transform:translateY(-8px);opacity:.65}}@keyframes fhm-pop{from{opacity:0;transform:translate(-50%,8px) scale(.9)}to{opacity:1;transform:translate(-50%,0) scale(1)}}@keyframes fhm-bounce{40%{transform:translateY(-9px)}70%{transform:translateY(2px)}}
+@container fhm (max-width:560px){.fhm-stage[data-room-size="narrow"]{aspect-ratio:4/5;height:auto;min-height:0;max-height:none}.fhm-stage[data-room-size="narrow"] .fhm-char{max-width:68%}.fhm-dock{bottom:8px;gap:3px;padding:5px}.fhm-dock>button{font-size:10px;padding:6px 7px}.fhm-wish-sticker{top:48px;right:8px;max-width:42%;font-size:10px}.fhm-hud{left:8px;right:8px;top:8px;gap:6px;padding:6px 8px;font-size:10px}.fhm-away-note{top:48px;right:8px;font-size:10px}}
+@media (prefers-reduced-motion:reduce){.fhm-sleep,.fhm-dialogue,.fhm-bounce{animation:none!important}}
 `;

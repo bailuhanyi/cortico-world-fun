@@ -7,7 +7,7 @@ import { validateStoryPack } from '../src/story-packs.js';
 import {
   applyFreeDelta, checkEnd, continueFreeSegment, effectiveMaxTurns, evaluateWhen, freeCanContinue, freeCallsLimit, fitNarratePayload,
   HOST_NARRATOR_PREFIX, FREE_NARRATE_BRIEF_MAX, freeLinePayload, freeSegmentsLeft, freeTurn,
-  freeTurnsLeft, freeSummaryText, newFreeState, normalizeFreeActions, normalizeFreeState, normalizeStoryParty, parseFreeLine, parseFreeOutput, freePromptPayload, requestFreeLine, requestFreeTurn,
+  freeTurnsLeft, freeSummaryText, newFreeState, normalizeFreeActions, normalizeFreeState, normalizeStoryParty, parseFreeLine, parseFreeOutput, freePromptPayload, requestFreeLine, requestFreeTurn, resolveMatchedEnd,
 } from '../src/story-free.js';
 import { cleanup } from './tmp.mjs';
 
@@ -122,6 +122,18 @@ test('主持的返回严格限定字段，短叙述和多余字段都不收', ()
   assert.deepEqual(withDelta.delta.flags, { 'met-keeper': true });
 });
 
+test('说明文字包围的唯一 fenced JSON 代码块仍可解析', () => {
+  const output = parseFreeOutput(`下面是本回合结果：\n\`\`\`json\n${JSON.stringify({ narration: narration() })}\n\`\`\`\n请继续。`);
+  assert.equal(output.ok, true, output.error);
+  assert.equal(output.mode, 'json');
+  assert.equal(output.narration, narration());
+});
+
+test('fenced JSON 损坏或含未知字段时仍严格拒绝', () => {
+  assert.equal(parseFreeOutput(`结果如下：\n\`\`\`json\n{"narration":\n\`\`\`\n结束。`).ok, false);
+  assert.equal(parseFreeOutput(`结果如下：\n\`\`\`json\n${JSON.stringify({ narration: narration(), choice: 'a' })}\n\`\`\`\n结束。`).ok, false);
+});
+
 test('纯文本兜底只接 12–1500 字的非 JSON 开头；引号合法且标记非结构化', () => {
   const quoted = parseFreeOutput('他说“走吧”，雨声里有人答应了，灯影落在湿透的木板上。');
   assert.equal(quoted.ok, true);
@@ -229,6 +241,61 @@ test('结局由程序判定：条件没满足时只记一次拒绝，满足了�
   const ended = freeTurn(pack.setting, ready, { narration: narration(), endRequest: 'leave-before-tide' }, { now: 2, say: '趁潮水还没上来' });
   assert.equal(ended.ok, true);
   assert.equal(ended.free.ended, 'leave-before-tide');
+});
+
+test('归档兜底按 ends 顺序匹配，但不会在自由回合中提前收尾', async (t) => {
+  const setting = { flags: [{ id: 'lantern-lit', initial: false }, { id: 'chose-home', initial: false }],
+    counters: [], facts: [], goals: [], ends: [
+      { id: 'end-home', text: '回家', when: { all: [{ flag: 'lantern-lit' }, { flag: 'chose-home' }] } },
+      { id: 'end-stay', text: '留下', when: { flag: 'lantern-lit' } },
+    ] };
+  const matched = { ...newFreeState(setting), flags: { 'lantern-lit': true, 'chose-home': true } };
+  assert.deepEqual(resolveMatchedEnd(setting, matched), { id: 'end-home', text: '回家' });
+  assert.deepEqual(resolveMatchedEnd(setting, { ...matched, ended: 'end-stay' }), { id: 'end-stay', text: '' });
+  assert.equal(resolveMatchedEnd(setting, newFreeState(setting)), null);
+
+  const b = await boot(t, { replies: [
+    { narration: narration('灯重新亮起。'), delta: { flags: { 'lantern-lit': true, 'chose-home': true } } },
+    { narration: narration('你们又安静地说了一会儿。' ) },
+  ] });
+  const pack = freePack({ id: 'close-fallback', title: '归档兜底测试', setting });
+  const imported = await b.panel('stories', 'import', { json: JSON.stringify(pack) });
+  assert.equal(imported.ok, true, imported.error);
+  const card = (await b.json('fun_story_candidates')).candidates.find(({ id }) => id === 'close-fallback');
+  const current = await b.json('fun_story_current');
+  const started = await b.json('fun_story_start', { packId: card.id, revision: card.revision, startStamp: current.startStamp, confirm: true });
+  const first = await b.json('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'say', say: '把灯重新点亮，也决定回家' });
+  assert.equal(first.ok, true, first.error);
+  assert.equal(first.free.ended, null, '条件满足也不会抢先结束告别回合');
+  const farewell = await b.json('fun_story_act', { tripId: started.tripId, stamp: first.stamp, intent: 'say', say: '再陪阿岚说几句话' });
+  assert.equal(farewell.ok, true, farewell.error);
+  assert.equal(farewell.free.ended, null);
+  const closed = await b.json('fun_story_act', { tripId: started.tripId, stamp: farewell.stamp, intent: 'close', confirm: true });
+  assert.equal(closed.ok, true, closed.error);
+  const state = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  const memory = state.trips.find(({ id }) => id === closed.memoryId).storyRun;
+  assert.equal(memory.free.ended, 'end-home');
+  assert.equal(memory.endingNodeId, 'end-home');
+  const memories = await b.panel('story', 'status');
+  assert.equal(memories.memories.find(({ id }) => id === closed.memoryId).complete, true);
+});
+
+test('条件未满足时 fun_home 归档仍保持中途回家', async (t) => {
+  const setting = { flags: [{ id: 'lantern-lit', initial: false }], counters: [], facts: [], goals: [],
+    ends: [{ id: 'end-home', text: '回家', when: { flag: 'lantern-lit' } }] };
+  const b = await boot(t, { replies: [{ narration: narration() }] });
+  const imported = await b.panel('stories', 'import', { json: JSON.stringify(freePack({ id: 'unmet-close', setting })) });
+  assert.equal(imported.ok, true, imported.error);
+  const card = (await b.json('fun_story_candidates')).candidates.find(({ id }) => id === 'unmet-close');
+  const current = await b.json('fun_story_current');
+  const started = await b.json('fun_story_start', { packId: card.id, revision: card.revision, startStamp: current.startStamp, confirm: true });
+  const said = await b.json('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'say', say: '我们还没有点亮那盏灯' });
+  assert.equal(said.ok, true, said.error);
+  const home = await b.tool('fun_home');
+  assert.equal(home.failed, undefined);
+  const memory = (await b.panel('story', 'status')).memories.find(({ packId }) => packId === 'unmet-close');
+  assert.equal(memory.complete, false);
+  assert.equal(memory.endingNodeId, null);
 });
 
 test('每回合合并：回合 +1、日志有界、状态合并、摘要可更新', () => {
