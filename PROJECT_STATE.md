@@ -1,24 +1,50 @@
-# PROJECT_STATE · cortico-world-fun (0.9.0 已结项)
+# PROJECT_STATE · cortico-world-fun (0.9.1 最终已验收待发布)
 
-- **当前分支**：`0.9.0`（最新提交 `e7559fc`，基于 `main` / `0.8.17` 基线 `56fc592`）
+- **当前分支**：`0.9.1`（基于 `0.9.0` 提交 `e7559fc` 切出）
 - **项目目录**：`E:\deep seek\fun-world`
-- **当前状态**：`0.9.0` 整体优化与功能翻新已结项（用户确认结项），发布资料已补齐（CHANGELOG / README / 用户手册 / 市场简介 / PUBLISHING-0.9.0），全量 810 项测试、`verify`、`publish-check --online` 通过，已打包 `fun-world-release-0.9.0` 并装入本机 `E:\Coopanion`；**已合并 `main` 并打 `v0.9.0` 标签，npm 尚未发布**。
-- **大屏项目 ID**：`fun-world-0.9.0`（状态 `ended`）
+- **当前状态**：`0.9.1` 全部功能与用户实测反馈修正均已通过用户本机 Coopanion 验收，作为最终待发布基线；已打包装入本机 `E:\Coopanion`，**尚未提交 git、尚未合并 `main`、尚未发布 npm**。
+- **大屏项目 ID**：`fun-world-0.9.1`（状态 `ended`）
+- **记录规则**：严格区分「👤 用户已拍板决策」与「🔧 工人/实现备注」；用户明确确认的目标与验收结论放在前者，实现细节、自查和命令结果放在后者，不把实现推断写成用户决策。
 
 ## 👤 用户已拍板决策
-1. 开设 `0.9.0` 大翻新分支，按 **C（架构重构）→ A（四大面板视觉与交互重做）→ B（核心玩法加料）** 顺序推进并完成。
-2. 四大面板（家 / 自己去逛 / 故事手账 / 回忆手账）全部翻新，去掉顶部「新手快速开始」横幅，保留面板内空状态引导，兼顾日常体验与市场新用户开箱即用。
-3. 「家」的纪念品摆件与心愿单采用**极简轻量版**（3 个固定展示槽位 + 1 条当前小心愿，出游对应地点回家后自动达成）。
-4. 故事手账默认优先引导「宿主直接带玩 / 选项式即开即玩」，外部文本主持收进折叠高级设置，并**严格保留独立面板的 DPAPI 加密密钥（`story-secrets.js`）机制**。
-5. 融合 SillyTavern 五大特性：故事包动态世界书 `lorebook`、1 行导演备注 `authorNote`、快捷动作胶囊、节点重演/平行分支切换 UI、PNG 故事卡/地点卡导入导出。
-6. 「鱼自己玩」在宿主未注入 `host.cognition` 时，改由纯 Coo 主对话通过 `host.pushEvent`（`fun_story_autoplay`）+ `fun_story_act` 连续演到结束，不走外部接口；「鱼的家」姿势同步通过 `ENV_PROMPT.md` 与 `fun_home_room` 描述引导主会话按需同步，保持跨插件隔离。
+
+1. 基于已发布的 `0.9.0` 开设 `0.9.1` 分支，对「鱼的家」进行**版面大换血**：舞台放大做满、控制区收成悬浮 Dock 和装修弹窗，彻底去掉表单感。
+2. 宽屏（`>= 560px`）保持 `16:9` 大舞台，窄屏（`< 560px`）自动切换为竖向房间比例（`4:5`），确保悬浮 Dock 不遮挡角色。
+3. 姿势切换采用**方案 A**：Dock 上放一个「换姿势」按钮，点开向上弹出紧凑的 `2×5` 姿势网格气泡。
+4. 融合体验方向：微动效与氛围光影（呼吸/`zZz`/时段粒子/留灯开关/点击角色台词气泡）、控件融进家具（右上角心愿便利贴+编辑居中防遮挡、出门木牌挂件、3 槽位陈列质感）、舞台为主角 + 装修 3 页签弹窗；已按反馈移除收音机功能，并走路线 A 强化 `ENV_PROMPT.md` 与 `fun_home_room` 的日常活动同步指引。
+5. 代码改动与自审自查由梦之队 Codex 执行，主控负责方案对齐、集成核查与进度同步。
+6. `0.9.1` 全部功能与用户实测反馈修正均已在本机 Coopanion 验收通过，包括故事出游页阅读区保底高度、自由模式告别归档兜底结算、唯一 JSON 代码块提取与回忆页 GitHub 风格分支选择器；发布前补齐更新日志与项目状态，并自跑构建、全量测试和验证。
 
 ## 🔧 工人/实现备注
-- 后端 `src/world.js` 已从 4,185 行拆解到 807 行（拆出 `world-decls.js`、`outing-service.js`、`journal-service.js`、`story-runtime.js`、`place-service.js`、`home-service.js`、`world-utils.js`）。
-- 前端新增 `webui/shared/`（`styles.js`、`components.js`、`png-card.js`）。
-- 本机 Coo 已安装：`E:\Coopanion\data\extensions\vendor\cortico-world-fun-0.9.0-local.20261202-210745.tgz`（回滚备份在 `E:\deep seek\.tmp\coo-fun-install-20261202-160547\`）。
+
+- 最终功能基线：包版本已为 `0.9.1`；「鱼的家」去掉外围标题与长折叠表单，改为全画幅房间舞台、顶部手账 HUD 和底部毛玻璃悬浮 Dock，4 个按钮为「换姿势 / 留灯 / 记一笔 / 装修」。宽屏 `>=560px` 使用 `16:9`，窄屏 `<560px` 使用 `4:5`；右上角心愿便利贴居中编辑，保留出门木牌挂件、呼吸、`zZz`、时段粒子与点击角色台词气泡。
+- 装修弹窗分为 3 个互斥页签：「摆件与心愿」「换装与位置」「快照与备份」，保留草稿与焦点管理。
+- 无声白噪音收音机已移除；`ENV_PROMPT.md` 与 `fun_home_room` 已强化日常活动姿势同步指引。
+- 故事出游页不再锁死整张对话卡片高度，`.sw-reading` 保留 `clamp(220px, 34vh, 380px)` 的保底阅读高度，移除顶部渐隐遮罩；自由模式开关条与输入区间距收紧，窄屏网格使用 `minmax(0, 1fr)`。
+- 自由模式在 `close` / `fun_home` 归档前匹配已满足条件的 `ends` 结局，补齐 `ended` 与 `endingNodeId`，不打断玩家的告别回合；DM 提示词加强及时收尾指引，`parseFreeOutput` 支持从回复中唯一的 fenced JSON 代码块无损提取 JSON。
+- 回忆页同故事多趟记录的切换条已嵌入对应记忆卡片顶部，采用 GitHub 风格的分支图标、下拉选择器与版本计数，不再悬浮在网格外。
+- 本次收尾工单仅编辑 `CHANGELOG.md` 与 `PROJECT_STATE.md`，补齐最终待发布说明；构建、全量测试与验证的本轮结果见下方。
+- 用户本机验收结论保持为已通过；本轮自动测试存在下述 2 项失败，待修正后重跑 `npm.cmd test`，当前不能记录为全量测试通过。
 
 ## 验证命令（在 `E:\deep seek\fun-world`）
-- `npm run build:webui`
-- `npm run verify`
-- `npm test`
+
+- `npm.cmd run build:webui`
+- `npm.cmd test`（包含 `pretest`）
+- `npm.cmd run verify`
+
+本轮实际执行结果（2026-12-03，工作目录 `E:\deep seek\fun-world`）：
+
+| 命令 | 真实结果 |
+| --- | --- |
+| `npm.cmd run build:webui` | 通过，退出码 `0`，约 `0.60s`；内置房间宽窄背景与嵌入资源一致，生成 `dist/webui.js`（`767.1kb`）。 |
+| `npm.cmd test` | 失败，复跑退出码 `1`，约 `86.15s`；包含 `pretest`，执行至故事面板测试时停止，已运行的 `node:test` 摘要累计 `667` 项，`666` 通过、`1` 失败。 |
+| `npm.cmd run verify` | 通过，退出码 `0`，约 `1.06s`；面板单文件加载、PowerShell BOM、提示词、隔离审计、smoke 与 `describe.json` 一致性检查均通过。 |
+
+`npm.cmd test` 的脚本使用 `&&` 串联，遇到失败不会继续。为覆盖剩余测试，已按 `package.json` 中的顺序逐项补跑 `test/place-library.test.mjs` 至 `test/compat-0.8.test.mjs` 的全部 11 条后续命令；其中 10 条退出码为 `0`，`test/linkage-contract.test.mjs` 退出码为 `1`。补跑的 `node:test` 摘要累计 `155` 项，`154` 通过、`1` 失败；合计 `822` 项，`820` 通过、`2` 失败（不含仅返回退出码、没有 `node:test` 摘要的脚本）。
+
+失败明细：
+
+- `webui/story/webui.test.mjs:586`，用例「同故事回忆在卡片顶部用分支选择器切换版本」：切换后查询 `.sw-memory-grid .sw-memory` 得到 `null`，读取 `textContent` 抛出 `TypeError`；该套件 `58` 项中 `57` 通过、`1` 失败。
+- `test/linkage-contract.test.mjs:188`，用例「联动提示：明确可选同步与行程防重，回家不自动同步房间或调用其他工具」：断言仍匹配旧句式「回家或换活动时，若会话同时有生活日程与房间画面，可按需同步姿势」，与当前强化后的 `ENV_PROMPT.md` 文案不匹配，抛出 `ERR_ASSERTION`；该套件 `11` 项中 `10` 通过、`1` 失败。
+
+两项失败涉及本次白名单以外的文件，本工单仅记录结果，未修改测试或实现。构建与验证前后的已记录文件哈希对比未发现白名单外文件内容变化；未执行 git 提交、合并或 npm 发布。

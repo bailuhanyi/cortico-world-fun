@@ -52,6 +52,7 @@ export class OutingService {
    * @param {Function} context.pushPanelEvent
    * @param {() => number} context.random
    * @param {Function} context.save
+   * @param {Function} context.settleStoryBeforeClose
    * @param {(task: Function) => Promise<any>} context.serial
    * @param {(state: Object|null) => void} context.setState
    * @param {Function} context.storyCatalog
@@ -583,6 +584,7 @@ export class OutingService {
     const venue = this.#ctx.allPlaces().find((v) => v.id === outing.placeId)
       ?? { name: outing.placeName, scene: outing.scene };
     const priorVisits = this.#ctx.history(outing.placeId, dayIn(this.#ctx.getTimezone(), endAt))?.visitCount ?? 0;
+    this.#ctx.settleStoryBeforeClose?.(outing);
     const closed = closeSession(next, endAt, args?.note, dayIn(this.#ctx.getTimezone(), endAt), this.#ctx.getTimezone());
     const visitCount = priorVisits + 1;
     const familiarity = visitCount >= 5 ? '熟门熟路' : visitCount >= 2 ? '常客' : '初来乍到';

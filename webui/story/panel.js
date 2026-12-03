@@ -185,23 +185,29 @@ export function mountPanel(root, ctx) {
     }, { small: true, key: `replay-${memory.id}-${checkpointId}`, disabled: !canAct(state) || Boolean(state.snapshot.trip) });
   }
 
-  function branchSwitcher(items) {
-    const groups = new Map();
-    for (const memory of items) {
-      if (!memory.packId) continue;
-      if (!groups.has(memory.packId)) groups.set(memory.packId, []);
-      groups.get(memory.packId).push(memory);
-    }
-    return node('div', { class: 'sw-branch-groups' }, [...groups].filter(([, branches]) => branches.length > 1).map(([packId, branches]) => {
-      const selected = selectedBranches.get(packId);
-      const selectedId = branches.some((memory) => memory.id === selected) ? selected : branches[0].id;
-      selectedBranches.set(packId, selectedId);
-      return node('div', { class: 'sw-branch-switch', role: 'group', 'aria-label': `${branches[0].title}的分支切换` },
-        node('strong', {}, `${text(branches[0].title)} · 回看分支`),
-        branches.map((memory, index) => button(`${memory.canonical === false ? '分支' : '主线'} ${index + 1} · ${date(memory.endedAt)}`, () => {
-          selectedBranches.set(packId, memory.id); render();
-        }, { small: true, pressed: memory.id === selectedId, key: `branch-${memory.id}` })));
-    }));
+  function branchIcon() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '14'); svg.setAttribute('height', '14');
+    svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8'); svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round'); svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M8 5h4a6 6 0 0 1 6 6v-2"/>';
+    return svg;
+  }
+
+  function branchBar(memory, branches) {
+    if (branches.length < 2) return null;
+    const selected = selectedBranches.get(memory.packId);
+    const selectedId = branches.some((item) => item.id === selected) ? selected : branches[0].id;
+    selectedBranches.set(memory.packId, selectedId);
+    const select = node('select', { class: 'sw-branch-select', 'aria-label': `${text(memory.title, '故事')} · 切换分支或版本`, 'data-focus': `branch-select-${memory.packId}` },
+      branches.map((item, index) => node('option', { value: item.id }, `${item.canonical === false ? '分支' : '主线'} ${index + 1} · ${date(item.endedAt)}（${item.complete ? '完整' : '中途'}）`)));
+    select.value = selectedId;
+    select.addEventListener('change', () => { selectedBranches.set(memory.packId, select.value); render(); });
+    return node('div', { class: 'sw-branch-bar', role: 'group', 'aria-label': `${text(memory.title, '故事')}的分支切换` },
+      node('div', { class: 'sw-branch-select-wrap' }, branchIcon(), select),
+      node('span', { class: 'sw-branch-count' }, `${branches.length} 个版本`));
   }
 
   function authorNoteEditor(state, current) {
@@ -895,13 +901,21 @@ export function mountPanel(root, ctx) {
     const items = list(state.snapshot.memories);
     const trash = list(state.snapshot.trash);
     const candidates = items.filter((item) => memoryFilter === 'all' || (memoryFilter === 'complete' ? item.complete : !item.complete));
-    const switches = branchSwitcher(candidates);
-    const filtered = candidates.filter((item) => !selectedBranches.has(item.packId) || item.id === selectedBranches.get(item.packId)
-      || candidates.filter((memory) => memory.packId === item.packId).length < 2);
+    const branchesByPack = new Map();
+    for (const memory of candidates) {
+      if (!memory.packId) continue;
+      if (!branchesByPack.has(memory.packId)) branchesByPack.set(memory.packId, []);
+      branchesByPack.get(memory.packId).push(memory);
+    }
+    const filtered = candidates.filter((item) => {
+      const branches = branchesByPack.get(item.packId) ?? [];
+      if (branches.length < 2) return true;
+      const selected = selectedBranches.get(item.packId);
+      return item.id === (branches.some((memory) => memory.id === selected) ? selected : branches[0].id);
+    });
     const fragment = node('div', {}, node('div', { class: 'sw-lead' }, node('h2', {}, '走过的路，都有回声'), node('p', {}, '只收录真实发生的片段。每次出发，都会留下自己的一页。')),
       node('div', { class: 'sw-filter', 'aria-label': '筛选回忆' }, [['all', `全部 ${items.length}`], ['complete', '完整故事'], ['partial', '中途回家']].map(([id, title]) =>
         node('button', { type: 'button', class: 'sw-btn', 'aria-pressed': String(memoryFilter === id), 'data-focus': `filter-${id}`, onclick: () => { memoryFilter = id; render(); } }, title))));
-    fragment.append(switches);
     if (!filtered.length) {
       fragment.append(empty(items.length ? '这里暂时没有这样的回忆' : '纪念册的第一页，留给下一次出发', items.length ? '换一个筛选条件看看。' : '完成一趟短短的旅程，或中途回家，已经发生的片段都会留在这里。', button('看看故事', () => navigate('stories'), { icon: 'arrow', primary: true, key: 'memories-start' })));
       fragment.append(trashSection(trash));
@@ -928,7 +942,7 @@ export function mountPanel(root, ctx) {
         void controller.fork(memory.id, checkpoint.id).then((created) => { if (created && !disposed) navigate('play'); });
       }, { small: true, key: `fork-${memory.id}` }));
       actions.push(button('移到回收站', () => void removeMemory(memory), { small: true, quiet: true, danger: true, key: `delete-${memory.id}` }));
-      return node('article', { class: 'sw-card sw-memory' }, node('div', { class: 'sw-card-pad' }, badge(memory.complete ? '故事完成' : '中途回家', !memory.complete),
+      return node('article', { class: 'sw-card sw-memory' }, node('div', { class: 'sw-card-pad' }, branchBar(memory, branchesByPack.get(memory.packId) ?? []), badge(memory.complete ? '故事完成' : '中途回家', !memory.complete),
         node('h3', {}, text(memory.title, '这一趟的回忆')), node('div', { class: 'sw-memory-place' }, text(memory.placeName)),
         node('p', { class: 'sw-memory-preview' }, text(memory.summary, list(memory.timeline).at(-1)?.text ?? '按实际发生的经历收好，未发生的结局不会补写。')),
         memory.sourceRunId ? note(`分支来源 runId：${memory.sourceRunId} · ${memory.canonical ? '正史' : '隔离分支'}`) : null,

@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { activeStoryLore, advanceStoryChoice, normalizeStoryProgress, storyReferences } from './story-packs.js';
 import { describeMemory, describePack, describeStoryTrip, freeStoryStamp, requestStoryDecision, STORY_ACTIONS, storyFailure, storyStamp, StoryAutonomy } from './story-panel.js';
 import { jointActor, jointCanVote, jointDecision, jointView } from './joint.js';
-import { continueFreeSegment, effectiveMaxTurns, freeCanContinue, freeCallsLimit, freeLinePayload, freePromptPayload, freeSummaryText, freeTurn, freeTurnsLeft, isFreePack, normalizeFreeActions, normalizeFreeState, normalizeStoryParty, requestFreeLine, requestFreeTurn } from './story-free.js';
+import { continueFreeSegment, effectiveMaxTurns, freeCanContinue, freeCallsLimit, freeLinePayload, freePromptPayload, freeSummaryText, freeTurn, freeTurnsLeft, isFreePack, normalizeFreeActions, normalizeFreeState, normalizeStoryParty, requestFreeLine, requestFreeTurn, resolveMatchedEnd } from './story-free.js';
 import { StorySecrets, validateStoryDmSettings } from './story-secrets.js';
 import { DEFAULT_STORY_NODE_LIMIT, MAX_STORY_NODE_LIMIT, StoryNodeLimit } from './story-node-limit.js';
 import { StoryImages, validateStoryImageSource, validateStoryWorkflow } from './story-images.js';
@@ -1704,6 +1704,18 @@ export class StoryRuntime {
   generateImage(payload) { return this.#storyImages.generate(payload); }
 
   storyCatalog() { return this.#storyLibrary.catalog(); }
+
+  settleFreeEndingBeforeClose(outing) {
+    const run = outing?.storyRun;
+    if (!run?.free || run.free.ended) return null;
+    const row = this.#storyLibrary.catalog().find(({ pack }) => pack.id === run.packId && pack.revision === run.revision);
+    if (!row || !isFreePack(row.pack)) return null;
+    const matched = resolveMatchedEnd(row.pack.setting, run.free);
+    if (!matched) return null;
+    run.free.ended = matched.id;
+    run.endingNodeId = matched.id;
+    return matched;
+  }
 
   actLibrary(payload) { return this.#storyLibrary.act(payload); }
 

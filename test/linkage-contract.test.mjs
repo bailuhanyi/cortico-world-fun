@@ -185,6 +185,6 @@ test('联动提示：明确可选同步与行程防重，回家不自动同步�
   assert.match(prompt, /只记品类，不等于「鱼的每一天」的吃饭记账/);
   assert.match(prompt, /开启联动且实际用 `feast_menu` → `feast_eat`/);
   assert.match(prompt, /id\/runId 作 `sourceRef` 防重/);
-  assert.match(prompt, /回家或换活动时，若会话同时有生活日程与房间画面，可按需同步姿势/);
+  assert.match(prompt, /若会话同时有生活日程与房间画面，回家或换活动时也可同步姿势，或用 `feast_life_play` 记经历。/);
   assert.match(prompt, /不自动互写/);
 });

@@ -100,6 +100,7 @@ export class FunWorld {
       save: (...args) => this.#save(...args),
       serial: (...args) => this.#serial(...args),
       setState: (state) => { this.#state = state; },
+      settleStoryBeforeClose: (outing) => this.#story?.settleFreeEndingBeforeClose(outing),
       storyCatalog: (...args) => this.#story.storyCatalog(...args),
       storyChoiceHint: (...args) => this.#story.storyChoiceHint(...args),
       storyStatus: (...args) => this.#story.storyStatus(...args),

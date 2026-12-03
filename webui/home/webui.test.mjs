@@ -75,6 +75,14 @@ async function mountHomePanel(t, prepare, options = {}) {
   return { root, calls, mounted, button, buttons, settle, document, clock, dir, world };
 }
 
+function decorate(h, tab = '摆件与心愿') {
+  const dialog = h.root.querySelectorAll('section').find((node) => node.getAttribute('role') === 'dialog');
+  if (dialog.hidden) h.button('装修房间').click();
+  h.button(tab).click();
+}
+
+const poseButtons = (h) => h.root.querySelectorAll('div').find((node) => node.className === 'fhm-pose-pop').querySelectorAll('button');
+
 test('没上传素材也能打开：内置插画房间、十个活动、时段默认活动', async (t) => {
   const h = await mountHomePanel(t);
   const text = h.root.textContent;
@@ -84,7 +92,7 @@ test('没上传素材也能打开：内置插画房间、十个活动、时段�
   const stage = h.root.querySelectorAll('div').find((item) => item.className === 'fhm-stage');
   assert.equal(stage.getAttribute('data-scene'), 'cozy');
   assert.match(text, /这里显示的是房间里的样子，不是记录/);
-  const chips = h.buttons().filter((item) => item.getAttribute('aria-pressed') !== null);
+  const chips = poseButtons(h);
   assert.equal(chips.length, 10);
   const active = chips.filter((item) => item.getAttribute('aria-pressed') === 'true');
   assert.equal(active.length, 1);
@@ -173,6 +181,7 @@ test('批量导入按文件名分拣：10 个落位、chibi 与其他进未使�
 
 test('点一个活动：只发一次 setActivity，按钮与状态一起跟上', async (t) => {
   const h = await mountHomePanel(t);
+  h.buttons().find((item) => item.className === 'fhm-dock-pose').click();
   h.button('读书').click();
   await h.settle();
   const writes = h.calls.filter((call) => call.method === 'setActivity');
@@ -181,16 +190,18 @@ test('点一个活动：只发一次 setActivity，按钮与状态一起跟上',
   const pressed = h.buttons().filter((item) => item.getAttribute('aria-pressed') === 'true');
   assert.equal(pressed.length, 1);
   assert.equal(pressed[0].textContent, '读书');
+  assert.equal(h.root.querySelectorAll('div').find((item) => item.className === 'fhm-pose-pop').hidden, true);
   assert.match(h.root.textContent, /读书/);
 });
 
 test('布置房间：背景与十个活动各一个文件入口，备注能存进去', async (t) => {
   const h = await mountHomePanel(t);
-  h.button('布置房间').click();
+  decorate(h, '换装与位置');
   await h.settle();
   const inputs = h.root.querySelectorAll('input');
   const files = inputs.filter((item) => item.getAttribute('type') === 'file');
-  assert.equal(files.length, 14, '批量导入 1 + 背景 1 + 前景 1 + 备份导入 1 + 十个活动');
+  assert.equal(files.length, 13, '换装页：批量导入 1 + 背景 1 + 前景 1 + 十个活动');
+  h.button('摆件与心愿').click();
   const textarea = h.root.querySelectorAll('textarea').find((item) => item.getAttribute('aria-label') === '房间备注');
   assert.ok(textarea, '备注输入框要在');
   textarea.value = '在沙发上翻一本旧书';
@@ -222,7 +233,7 @@ test('房间档案损坏：说清楚是只读，按钮全禁用，不假装是�
     await writeFile(join(dir, 'fun', 'home', 'room.json'), '{"version":1,', 'utf8');
   });
   assert.match(h.root.textContent, /损坏/);
-  const chips = h.buttons().filter((item) => item.getAttribute('aria-pressed') !== null);
+  const chips = poseButtons(h);
   assert.equal(chips.length, 10);
   for (const chip of chips) assert.equal(chip.getAttribute('disabled'), 'true');
 });
@@ -231,10 +242,10 @@ test('恢复默认把活动改回随时段变，已上传的图不删', async (t
   const h = await mountHomePanel(t);
   h.button('读书').click();
   await h.settle();
-  h.button('布置房间').click();
+  decorate(h, '快照与备份');
   h.button('恢复默认').click();
   await h.settle();
-  const pressed = h.buttons().filter((item) => item.getAttribute('aria-pressed') === 'true');
+  const pressed = poseButtons(h).filter((item) => item.getAttribute('aria-pressed') === 'true');
   assert.equal(pressed.length, 1);
   assert.equal(pressed[0].textContent, '刷视频', '固定 21:30，恢复默认后回到时段默认');
   assert.ok(h.calls.some((call) => call.method === 'resetRoom'));
@@ -250,6 +261,7 @@ test('纪念品：家里保留三个固定槽位，可从已获得物品中选�
     await tool('fun_wander')({ buy: '店里的杯垫' });
     await tool('fun_home')({});
   });
+  decorate(h);
   assert.equal(h.root.querySelectorAll('select').filter((item) => item.getAttribute('aria-label')?.endsWith('纪念品')).length, 3);
   assert.equal(h.buttons().filter((item) => item.textContent === '保存摆放').length, 1);
   const state = await h.world.webUi('zh').invoke('home', 'state', []);
@@ -278,6 +290,7 @@ test('未完行程：显示票笺与继续，继续用同一个 id', async (t) =
     // 跨两天 → 正在逛的那趟变成「还没逛完」的 draft。
     clock.now += 2 * 24 * 60 * 60 * 1000;
   });
+  h.button('记一笔').click();
   assert.match(h.root.textContent, /还留着一趟 · 海洋馆/);
   const before = JSON.parse(await readFile(join(h.dir, 'fun', 'state.json'), 'utf8'));
   // 过期只在读的时候判成 draft；文件里仍是当时那趟 session。
@@ -292,11 +305,41 @@ test('未完行程：显示票笺与继续，继续用同一个 id', async (t) =
   assert.match(h.root.textContent, /出门中 · 海洋馆/);
 });
 
+test('便利贴心愿：点开、保存、再次编辑及清除都同步房间；草稿跨重渲染保留', async (t) => {
+  const h = await mountHomePanel(t);
+  const sticker = () => h.buttons().find((item) => item.className === 'fhm-wish-sticker');
+  const wishInput = () => h.root.querySelectorAll('textarea').find((item) => item.getAttribute('aria-label') === '当前小心愿');
+  assert.equal(sticker().getAttribute('aria-label'), '写一条小心愿');
+  assert.equal(wishInput(), undefined);
+  sticker().click();
+  assert.equal(wishInput().getAttribute('maxlength'), '40');
+  wishInput().value = '去海洋馆';
+  wishInput().dispatchEvent(new Event('input'));
+  h.button('自然时段光').click();
+  assert.equal(wishInput().value, '去海洋馆');
+  h.button('保存心愿').click();
+  await h.settle();
+  assert.equal(h.calls.filter((call) => call.method === 'setWish').length, 1);
+  assert.equal((await h.world.webUi('zh').invoke('home', 'state', [])).wish, '去海洋馆');
+  assert.equal(sticker().textContent, '去海洋馆');
+  assert.equal(sticker().getAttribute('aria-label'), '小心愿：去海洋馆，点击编辑');
+  assert.equal(wishInput(), undefined);
+  sticker().click();
+  assert.equal(sticker(), undefined);
+  assert.equal(wishInput().value, '去海洋馆');
+  h.button('清除').click();
+  await h.settle();
+  assert.equal((await h.world.webUi('zh').invoke('home', 'state', [])).wish, '');
+  assert.equal(h.button('清除').disabled, true);
+  assert.equal(sticker(), undefined);
+});
+
 test('记一笔：拿不到剪贴板就退回只读文本，不产生写请求', async (t) => {
   const h = await mountHomePanel(t);
+  h.button('记一笔').click();
   assert.match(h.root.textContent, /待记一条/);
   assert.match(h.root.textContent, /11 月 22 日 21:30 · 在家刷视频/);
-  h.button('记一笔').click();
+  h.root.querySelectorAll('div').find((item) => item.className === 'fhm-pending').querySelector('button').click();
   await h.settle();
   const box = h.root.querySelectorAll('textarea').find((item) => item.getAttribute('aria-label') === '待记一条文本');
   assert.ok(box, '没有剪贴板时要出现只读文本框');
@@ -306,6 +349,7 @@ test('记一笔：拿不到剪贴板就退回只读文本，不产生写请求',
 
 test('今天想做什么：≤60 字、只写非空；旁边写明不会变成经历', async (t) => {
   const h = await mountHomePanel(t);
+  decorate(h);
   const plan = h.root.querySelectorAll('textarea').find((item) => item.getAttribute('aria-label') === '今天想做什么');
   assert.ok(plan, '计划输入框要在');
   plan.value = '想读半小时书';
@@ -339,7 +383,7 @@ test('热点：渲染成按钮、Enter 可开只读气泡；布置页能改名�
   assert.equal(bubble.hidden, false);
   assert.match(bubble.textContent, /沙发：坐这儿/);
 
-  h.button('布置房间').click();
+  decorate(h, '换装与位置');
   await h.settle();
   const label = h.root.querySelectorAll('input').find((item) => item.getAttribute('aria-label') === '热点名称');
   assert.ok(label);
@@ -354,7 +398,7 @@ test('热点：渲染成按钮、Enter 可开只读气泡；布置页能改名�
 
 test('位置微调：只保存改过的活动，能单个/全部还原', async (t) => {
   const h = await mountHomePanel(t);
-  h.button('布置房间').click();
+  decorate(h, '换装与位置');
   await h.settle();
   const x = h.root.querySelectorAll('input').find((item) => item.getAttribute('aria-label') === '「读书」x');
   assert.ok(x);
@@ -376,6 +420,7 @@ test('位置微调：只保存改过的活动，能单个/全部还原', async (
 
 test('快照：存一张、列表可见、能删；删了不影响当前房间', async (t) => {
   const h = await mountHomePanel(t);
+  decorate(h, '快照与备份');
   assert.match(h.root.textContent, /还没有快照/);
   h.button('存快照').click();
   await h.settle();
@@ -391,9 +436,10 @@ test('快照：存一张、列表可见、能删；删了不影响当前房间',
 
 test('布置页有画架选图与备份导出/导入入口', async (t) => {
   const h = await mountHomePanel(t);
-  h.button('布置房间').click();
+  decorate(h, '换装与位置');
   await h.settle();
   assert.ok(h.buttons().some((item) => item.getAttribute('aria-label') === '选一张本地图挂到画架'));
+  h.button('快照与备份').click();
   assert.ok(h.buttons().some((item) => item.textContent === '导出备份'));
   assert.ok(h.root.querySelectorAll('input').some((item) => item.getAttribute('aria-label') === '导入房间备份'));
 });
@@ -407,7 +453,7 @@ test('画架选图：选择器必须收到 kind=file，选中的图落到 art.pa
   }, {
     pickPath: async (options) => { seen.push(options); return pickedFile; },
   });
-  h.button('布置房间').click();
+  decorate(h, '换装与位置');
   await h.settle();
   h.button('选一张本地图').click();
   await flush();
@@ -429,7 +475,7 @@ test('损坏房间保留导出入口并如实提示失败，不覆盖损坏档�
     await writeFile(join(dir, 'fun', 'home', 'room.json'), damaged);
   });
   assert.match(h.root.textContent, /仅房间档案完好时可导出备份/);
-  h.button('布置房间').click();
+  decorate(h, '快照与备份');
   const exportButton = h.button('导出备份');
   assert.equal(exportButton.disabled, false);
   exportButton.click();

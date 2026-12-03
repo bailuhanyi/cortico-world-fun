@@ -2744,7 +2744,7 @@ var STYLES = SHARED_CSS + `
 .sw-scene{container:fun-scene/inline-size;position:relative;width:100%;max-width:100%;min-width:0;min-height:0;aspect-ratio:2.5/1;overflow:hidden;background:color-mix(in srgb,var(--sw-soft) 82%,var(--sw-paper));color:var(--sw-ink)}.sw-scene svg.sw-illustration{position:absolute;inset:0;width:100%;height:100%;opacity:.9}.sw-scene>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.sw-scene:after{content:'';position:absolute;inset:35% 0 0;background:linear-gradient(transparent,rgba(23,51,44,.55));pointer-events:none}.sw-scene-label{position:absolute;z-index:1;bottom:20px;left:22px;right:22px;color:#fff}.sw-scene-label .sw-kicker{color:rgba(255,255,255,.78);font-size:10px}.sw-scene-label h2{font-size:27px;letter-spacing:.09em;margin:3px 0}.sw-scene-label p{font-size:12px;max-width:440px;color:rgba(255,255,255,.92)}.sw-scene-tag{position:absolute;top:15px;left:17px;z-index:1;backdrop-filter:blur(8px);background:color-mix(in srgb,var(--sw-paper) 78%,transparent);border:1px solid color-mix(in srgb,var(--sw-paper) 60%,var(--sw-line));padding:3px 9px;border-radius:99px;font-size:10px;color:var(--sw-ink)}.sw-scene-tag:before{content:'';display:inline-block;background:var(--sw-green);width:5px;height:5px;border-radius:50%;margin-right:5px}.sw-scene-art-note{position:absolute;z-index:1;right:13px;top:15px;color:var(--sw-ink);background:color-mix(in srgb,var(--sw-paper) 65%,transparent);border-radius:4px;padding:2px 6px;font-size:9px}.sw-home-caption{padding:17px 21px;display:flex;justify-content:space-between;align-items:center;gap:15px}.sw-home-caption strong{display:block;font-size:14px;margin-bottom:3px}.sw-home-caption p{font-size:12px;color:var(--sw-muted)}.sw-quotation{padding:17px 20px;background:var(--sw-soft);border-left:2px solid color-mix(in srgb,var(--sw-green) 40%,transparent);font-size:13px;line-height:1.9;color:var(--sw-ink)}.sw-quotation:before{content:'“';font:32px Georgia,serif;display:block;height:22px;color:var(--sw-green);opacity:.55}.sw-quotation small{display:block;margin-top:9px;font-size:10px;letter-spacing:.05em;color:var(--sw-muted)}.sw-stat-row{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding-top:3px}.sw-stat-row strong{display:block;font-size:23px;font-weight:500;font-variant-numeric:tabular-nums;line-height:1.3}.sw-stat-row span{font-size:11px;color:var(--sw-muted)}.sw-side-title{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:650;margin-bottom:11px}.sw-side-title svg{width:15px;height:15px;color:var(--sw-green)}.sw-status{font-size:11px;color:var(--sw-muted);display:flex;align-items:center;gap:4px}.sw-status svg{width:13px;height:13px}.sw-story-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:15px}.sw-story-card .sw-scene{aspect-ratio:2.5/1;min-height:150px}.sw-story-card .sw-scene-label{bottom:15px;left:17px}.sw-story-card .sw-scene-label h2{font-size:20px}.sw-story-info{padding:18px}.sw-story-info h3{font-size:17px;margin:6px 0 7px}.sw-story-info>p{font-size:12px;color:var(--sw-muted);min-height:42px}.sw-story-meta{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}.sw-story-footer{padding-top:14px;border-top:1px solid var(--sw-line);display:flex;align-items:center;justify-content:space-between;gap:10px}.sw-story-footer small{color:var(--sw-muted);font-size:10px}.sw-preset{display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--sw-muted);margin-top:14px;cursor:pointer}.sw-preset input{accent-color:var(--sw-green);margin-top:5px}.sw-details>summary{cursor:pointer;font-size:12px;color:var(--sw-muted);padding:9px 0}.sw-details[open]>summary{margin-bottom:6px}.sw-note{font-size:11px;color:var(--sw-muted);margin-top:9px;line-height:1.8}.sw-notice{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--sw-line);background:var(--sw-soft);border-radius:10px;padding:11px 13px;margin-bottom:15px;font-size:12px}.sw-notice svg{width:16px;height:16px;margin-top:3px;color:var(--sw-green)}.sw-notice p{flex:1;white-space:pre-wrap}.sw-notice-error{background:color-mix(in srgb,var(--sw-error) 5%,var(--sw-paper));border-color:color-mix(in srgb,var(--sw-error) 28%,var(--sw-line));color:var(--sw-error)}.sw-notice-error svg{color:var(--sw-error)}.sw-notice .sw-btn{flex:none}.sw-loader{height:4px;border-radius:5px;background:linear-gradient(90deg,var(--sw-soft),var(--sw-green),var(--sw-soft));background-size:200% 100%;animation:sw-loading 1.7s linear infinite;margin-bottom:18px;opacity:.55}@keyframes sw-loading{to{background-position:-200% 0}}
 .sw-play-head{padding:19px 22px 16px;display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.sw-play-head h2{font-size:20px;margin-top:4px}.sw-story-card>.sw-scene{height:clamp(120px,36vw,150px);aspect-ratio:auto}.sw-play-scene{border-radius:0;min-height:200px;aspect-ratio:2.65/1}.sw-reading{padding:24px}.sw-reading .sw-kicker{margin-bottom:9px}.sw-reading h3{font-size:18px;margin-bottom:12px}.sw-prose{font-size:14px;line-height:2;white-space:pre-wrap;overflow-wrap:anywhere;max-width:70ch}.sw-event-history{padding:0;list-style:none;margin:0}.sw-event-history li+li{border-top:1px dashed var(--sw-line);padding-top:14px;margin-top:14px}.sw-prompt{padding-top:17px;margin-top:17px;border-top:1px solid var(--sw-line)}.sw-choices{display:grid;gap:9px;margin-top:17px}.sw-choice{width:100%;border:1px solid var(--sw-line);border-radius:10px;background:var(--sw-paper);color:var(--sw-ink);padding:13px 15px;display:flex;align-items:center;gap:12px;text-align:left;line-height:1.7;transition:border-color .15s,background .15s}.sw-choice:hover:not(:disabled){background:var(--sw-soft);border-color:var(--sw-green)}.sw-choice-index{width:24px;height:24px;border:1px solid var(--sw-line);border-radius:7px;display:grid;place-items:center;font:11px Georgia,serif;color:var(--sw-muted);flex:none}.sw-choice>span:nth-child(2){flex:1;overflow-wrap:anywhere}.sw-choice svg{width:15px;height:15px;color:var(--sw-muted)}.sw-play-foot{padding:16px 23px;border-top:1px solid var(--sw-line);background:var(--sw-soft);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.sw-mode{display:flex;justify-content:space-between;gap:12px;align-items:center}.sw-mode strong{font-size:13px;display:block}.sw-mode small{font-size:10px;color:var(--sw-muted);display:block;margin-top:2px}.sw-switch{flex:none;position:relative;width:38px;height:22px;border:1px solid var(--sw-line);border-radius:99px;background:color-mix(in srgb,var(--sw-muted) 20%,var(--sw-paper));padding:0;transition:background .15s}.sw-switch:after{content:'';position:absolute;width:16px;height:16px;top:2px;left:3px;background:white;border-radius:50%;box-shadow:0 1px 3px #0002;transition:transform .15s}.sw-switch[aria-checked=true]{background:var(--sw-green);border-color:var(--sw-green)}.sw-switch[aria-checked=true]:after{transform:translateX(15px)}.sw-budget{display:flex;justify-content:space-between;font-size:11px;color:var(--sw-muted);border-top:1px solid var(--sw-line);padding-top:11px;margin-top:12px}.sw-budget b{font-weight:550;color:var(--sw-ink)}.sw-reason{font-size:12px;line-height:1.9;margin-top:13px;padding:11px 12px;border-radius:8px;background:var(--sw-soft)}.sw-route{list-style:none;padding:0;margin:13px 0 0}.sw-route li{position:relative;border-left:1px solid var(--sw-line);padding:0 0 16px 17px;font-size:12px;line-height:1.7;overflow-wrap:anywhere}.sw-route li:last-child{padding-bottom:0;border-left-color:transparent}.sw-route li:before{content:'';position:absolute;left:-4px;top:6px;width:7px;height:7px;border:1px solid color-mix(in srgb,var(--sw-green) 60%,var(--sw-line));border-radius:50%;background:var(--sw-paper)}.sw-route li:last-child:before{background:var(--sw-green);border-color:var(--sw-green)}.sw-route small{display:block;color:var(--sw-muted);font-size:10px;margin-bottom:2px}.sw-route p{white-space:pre-wrap}.sw-choice-record{border-radius:8px;background:var(--sw-soft);padding:12px;margin-top:10px;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}.sw-choice-record strong{font-size:12px}.sw-choice-record small{display:block;color:var(--sw-muted);font-size:10px;margin-top:5px}.sw-memory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr));gap:15px;align-items:start}.sw-memory{position:relative;overflow:hidden}.sw-memory:before{content:'';display:block;height:4px;background:color-mix(in srgb,var(--sw-green) 50%,var(--sw-paper))}.sw-memory>.sw-card-pad{padding:18px 19px}.sw-memory h3{font-size:16px;margin:9px 0 5px}.sw-memory-date{font-size:10px;color:var(--sw-muted);letter-spacing:.02em;margin-top:10px}.sw-memory-place{font-size:11px;color:var(--sw-muted)}.sw-memory-preview{font-size:12px;color:var(--sw-muted);margin:11px 0!important;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.sw-memory-details{margin-top:11px;border-top:1px dashed var(--sw-line);padding-top:4px}.sw-memory-details>summary{display:flex;gap:7px;align-items:center;list-style:none;color:var(--sw-green)}.sw-memory-details>summary::-webkit-details-marker{display:none}.sw-memory-details>summary svg{width:13px;height:13px;transition:transform .15s}.sw-memory-details[open]>summary svg{transform:rotate(90deg)}.sw-memory-details .sw-route{margin-top:7px}.sw-memory-details .sw-route li{font-size:12px}.sw-filter{display:flex;gap:6px;margin-bottom:17px;flex-wrap:wrap}.sw-filter button{border-radius:99px;font-size:11px;min-height:31px;padding:4px 12px}.sw-filter button[aria-pressed=true]{background:var(--sw-soft);border-color:var(--sw-green);color:var(--sw-green)}.sw-settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:14px}.sw-resource .sw-scene{min-height:130px;aspect-ratio:2/1}.sw-resource .sw-scene-label{left:15px;bottom:12px}.sw-resource .sw-scene-label h2{font-size:17px}.sw-resource .sw-kicker{font-size:9px}.sw-resource .sw-card-pad{padding:15px}.sw-resource code{font:10px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.01em;color:var(--sw-muted);overflow-wrap:anywhere}.sw-resource .sw-actions{margin-top:12px}.sw-resource p{font-size:11px;color:var(--sw-muted);margin-top:5px}.sw-bottom-note{text-align:center;font-size:10px;color:var(--sw-muted);margin-top:24px;padding-top:15px;border-top:1px solid var(--sw-line);letter-spacing:.04em}.sw-sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}.sw-main{min-width:0}.sw [aria-busy=true]{cursor:progress}
 @container (max-width:820px){.sw-grid{grid-template-columns:minmax(0,1fr) 215px;gap:14px}.sw-reading{padding:20px}.sw-card-pad{padding:15px}.sw-scene{min-height:0}}
-@container (max-width:650px){.sw-grid{grid-template-columns:1fr}.sw-stack.sw-aside{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:14px}.sw-scene{min-height:0}.sw-top{margin-bottom:15px}.sw-tabs{gap:19px;margin-bottom:18px}.sw-top-actions .sw-status{display:none}.sw-play-head{padding:16px 18px}.sw-reading{padding:19px}.sw-play-foot{padding:14px 18px}.sw-home-caption{padding:15px 17px}.sw-side-secondary{display:none}}
+@container (max-width:650px){.sw-grid{grid-template-columns:minmax(0,1fr)}.sw-stack.sw-aside{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:14px}.sw-scene{min-height:0}.sw-top{margin-bottom:15px}.sw-tabs{gap:19px;margin-bottom:18px}.sw-top-actions .sw-status{display:none}.sw-play-head{padding:16px 18px}.sw-reading{padding:19px}.sw-play-foot{padding:14px 18px}.sw-home-caption{padding:15px 17px}.sw-side-secondary{display:none}}
 @container (max-width:400px){.sw-tabs{gap:0;justify-content:space-between}.sw-tab{font-size:12px;padding-bottom:10px;gap:4px}.sw-tab svg{width:14px;height:14px}.sw-brand strong{font-size:14px}.sw-brand small{font-size:10px}.sw-logo{width:32px;height:32px}.sw-top-actions{gap:1px}.sw-top-actions .sw-btn{padding:4px 7px}.sw-home-caption{align-items:flex-start;flex-direction:column}.sw-home-caption .sw-btn{width:100%}.sw-scene{min-height:0}.sw-scene-label{left:18px;right:18px}.sw-scene-label h2{font-size:24px}.sw-scene-label p{font-size:11px}.sw-notice{flex-wrap:wrap}.sw-notice .sw-btn{margin-left:25px}.sw-story-footer{align-items:flex-start}.sw-memory>.sw-card-pad{padding:16px}.sw-play-head .sw-badge{font-size:9px}.sw-reading{padding:17px}.sw-play-foot .sw-actions{width:100%}.sw-play-foot .sw-actions .sw-btn{flex:1}}
 @container fun-scene (max-width:320px){.sw-scene-label{bottom:10px;left:14px;right:14px}.sw-scene-label h2{font-size:20px;line-height:1.3;letter-spacing:.03em;margin:2px 0}.sw-scene-label p{font-size:11px;line-height:1.45}.sw-scene-tag{top:8px;left:10px}.sw-scene-art-note{top:8px;right:10px}}
 .sw-private-settings{min-width:0}.sw-settings-stack{display:flex;flex-direction:column;gap:16px;min-width:0}.sw-private-settings-card,.sw-settings-image-card{min-width:0}.sw-private-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px}.sw-setting-field{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px;margin:10px 0}.sw-setting-field input,.sw-delegation{display:block;min-width:0;width:100%;max-width:100%;padding:8px 10px;border:1px solid var(--sw-line);border-radius:8px;background:var(--sw-paper);color:var(--sw-ink);font:inherit}.sw-private-settings-card .sw-actions{margin-top:12px}.sw-private-settings h3{margin-top:20px}.sw-settings-error{color:var(--sw-error);font-size:12px;overflow-wrap:anywhere}.sw-generated-image{display:block;max-width:100%;height:auto;border-radius:10px;margin-top:12px}.sw-delegation{font:12px/1.6 ui-monospace,Consolas,monospace;resize:vertical;margin-top:10px}.sw-authoring-view{min-width:0;width:100%}.sw-main{min-width:0}.sw-tab{flex-shrink:0}.sw-image-result{min-width:0}.sw-tabs{max-width:100%}.sw-settings-card-head,.sw-settings-subhead{display:flex;justify-content:space-between;align-items:center;gap:12px;min-width:0;padding-bottom:12px;border-bottom:1px solid var(--sw-line);margin-bottom:14px}.sw-settings-card-title{display:flex;align-items:center;gap:10px;min-width:0}.sw-settings-card-title>svg{color:var(--sw-green)}.sw-settings-card-title h3,.sw-settings-subhead h3{font-size:15px;line-height:1.4}.sw-card-summary{color:var(--sw-muted);font-size:12px;line-height:1.55;margin-top:3px}.sw-settings-subhead{margin-top:20px;padding-bottom:8px;margin-bottom:10px}.sw-settings-help{margin:8px 0 12px;border:1px solid color-mix(in srgb,var(--sw-line) 80%,transparent);border-radius:9px;background:var(--sw-soft);overflow:hidden}.sw-settings-help>summary{cursor:pointer;list-style:none;padding:7px 10px;color:var(--sw-green);font-size:11.5px;font-weight:600}.sw-settings-help>summary::-webkit-details-marker{display:none}.sw-settings-help>summary:before{content:'ⓘ';margin-right:7px}.sw-settings-help[open]>.sw-note{margin:0;padding:0 10px 10px;line-height:1.65}.sw-settings-actions{padding:9px;border:1px solid var(--sw-line);border-radius:10px;background:var(--sw-soft)}.sw-settings-actions .sw-actions{margin:0}.sw-private-settings .sw-setting-field{margin:7px 0}.sw-private-settings .sw-setting-field input{height:36px;padding:7px 10px;border-radius:8px}.sw-settings-error{padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--sw-error) 8%,var(--sw-paper))}.sw-settings-card-head .sw-badge{white-space:nowrap}@media(max-width:520px){.sw-settings-card-head,.sw-settings-subhead{align-items:flex-start}.sw-settings-card-head{gap:8px}.sw-settings-card-title{align-items:flex-start}.sw-settings-actions{padding:7px}.sw-settings-actions .sw-actions{gap:6px}.sw-settings-actions .sw-btn{flex:1;min-width:0;padding-inline:7px;font-size:11px}.sw-private-grid{gap:6px}}
@@ -2753,19 +2753,19 @@ var STYLES = SHARED_CSS + `
 @media (prefers-reduced-motion:reduce){.sw *{animation:none!important;transition:none!important}.sw-loader{background:var(--sw-soft)}}
 .sw-trash{margin-top:18px}.sw-trash>summary{cursor:pointer;font-size:12px;color:var(--sw-muted);padding:9px 0;list-style:none}.sw-trash>summary::-webkit-details-marker{display:none}.sw-trash>summary:before{content:'›';display:inline-block;margin-right:6px;transition:transform .15s}.sw-trash[open]>summary:before{transform:rotate(90deg)}.sw-trash-body{margin-top:8px}.sw-trash-list{display:flex;flex-direction:column;gap:10px;margin:10px 0}.sw-trash-row{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px dashed var(--sw-line);padding-top:10px}.sw-trash-row:first-child{border-top:0;padding-top:0}.sw-trash-meta{display:flex;flex-direction:column;gap:3px;min-width:0}.sw-trash-meta small{color:var(--sw-muted);font-size:10px}.sw-trash-meta .sw-badge{align-self:flex-start}
 .sw-free-log{list-style:none;padding:0;margin:0}.sw-free-log li+li{border-top:1px dashed var(--sw-line);padding-top:14px;margin-top:14px}.sw-free-log small{display:block;color:var(--sw-muted);font-size:10px;margin-bottom:5px}.sw-free-say{font-size:13px;color:var(--sw-green);margin-bottom:6px;overflow-wrap:anywhere}.sw-free-state .sw-story-meta{margin-top:6px}.sw-free-input{width:100%;min-height:76px;resize:vertical;font:inherit;font-size:13px;line-height:1.7;padding:10px 12px;border:1px solid var(--sw-line);border-radius:9px;background:var(--sw-paper);color:var(--sw-ink)}.sw-free-compose{align-items:flex-start}.sw-free-compose .sw-stack{flex:1;min-width:min(100%,260px)}
-/* 出游页 · 对话式（默认）：头尾钉住，只有中间那段滚 */
 .sw-play{--sw-play-h:min(74vh,780px)}
-.sw-play>article.sw-card{display:flex;flex-direction:column;min-height:0;height:var(--sw-play-h);overflow:hidden}
+.sw-play>article.sw-card{display:flex;flex-direction:column;min-height:var(--sw-play-h);height:auto;overflow:visible}
 .sw-play .sw-play-head{flex:none}
 .sw-play .sw-play-context{flex:none;display:flex;gap:7px;align-items:center;padding:0 22px 10px;color:var(--sw-muted);font-size:11px}
 .sw-dot-sep{opacity:.5}
 .sw-play .sw-play-strip{flex:none;height:84px;min-height:84px;aspect-ratio:auto;border-radius:0}
 .sw-play .sw-play-strip .sw-scene-label{bottom:12px;left:18px;right:18px}
 .sw-play .sw-play-strip .sw-scene-label h2{font-size:16px;margin:0}
-.sw-play .sw-reading{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding-bottom:10px;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 18px);mask-image:linear-gradient(180deg,transparent 0,#000 18px)}
-.sw-play .sw-play-action{flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;display:flex;flex-direction:column;gap:7px;padding:13px 22px 12px;border-top:1px solid var(--sw-line);background:color-mix(in srgb,var(--sw-green) 4%,var(--sw-paper))}
-/* 选项多（v2 最多 4 个）或窗口矮时：先收装饰性的场景条与一行元信息，让选项和正文都有地方；
-   底部这一块自己滚，绝不裁掉最后一个选项。 */
+.sw-play .sw-reading{flex:1 1 0;min-height:clamp(220px,34vh,380px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding-bottom:10px}
+.sw-play .sw-play-action{flex:none;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;display:flex;flex-direction:column;gap:7px;padding:10px 22px;border-top:1px solid var(--sw-line);background:color-mix(in srgb,var(--sw-green) 4%,var(--sw-paper))}
+.sw-play .sw-free-mode{flex:none;gap:6px;padding-bottom:8px}
+.sw-play .sw-free-mode .sw-mode{padding:7px 11px}
+.sw-play .sw-free-compose .sw-quick-replies{margin-bottom:0}
 @media (max-height:860px){.sw-play .sw-play-strip,.sw-play .sw-play-context{display:none}}
 .sw-play .sw-play-action .sw-choices{margin-top:0}
 .sw-play .sw-play-action .sw-prose{font-size:13px;line-height:1.8;max-width:none}
@@ -2845,11 +2845,14 @@ var STYLES = SHARED_CSS + `
 .sw-author-note{display:flex;gap:8px;align-items:end;flex-wrap:wrap;padding:12px;border:1px solid var(--sw-line);border-radius:12px;background:var(--sw-paper)}
 .sw-author-note label{flex:1;min-width:min(220px,100%);display:grid;gap:5px;font-size:11px;color:var(--sw-muted)}
 .sw-author-note-input{width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--sw-line);border-radius:8px;padding:8px 10px;background:var(--sw-soft);color:var(--sw-ink);font:inherit}
-.sw-quick-replies,.sw-branch-switch{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}
+.sw-quick-replies{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}
 .sw-quick-replies .sw-btn{border-radius:99px;font-size:11px;min-height:32px;padding:5px 11px}
-.sw-branch-switch strong{flex-basis:100%;font-size:12px}.sw-branch-switch [aria-pressed=true]{border-color:var(--sw-green);color:var(--sw-green);background:var(--sw-soft)}
+.sw-branch-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;margin:-4px 0 12px;border:1px solid var(--sw-line);border-radius:8px;background:var(--sw-soft)}
+.sw-branch-select-wrap{display:flex;align-items:center;gap:7px;min-width:0;color:var(--sw-muted)}
+.sw-branch-select{min-width:0;max-width:100%;border:0;border-radius:6px;padding:3px 22px 3px 3px;background:transparent;color:var(--sw-ink);font:inherit;font-size:12px;text-overflow:ellipsis}
+.sw-branch-count{flex:0 0 auto;color:var(--sw-muted);font-size:11px;white-space:nowrap}
 .sw-branch-node{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0;font-size:12px}
-.sw-author-note-input:focus-visible,.sw-quick-replies .sw-btn:focus-visible,.sw-branch-switch .sw-btn:focus-visible{outline:2px solid var(--sw-green);outline-offset:2px}
+.sw-author-note-input:focus-visible,.sw-quick-replies .sw-btn:focus-visible,.sw-branch-select:focus-visible{outline:2px solid var(--sw-green);outline-offset:2px}
 .sw .sw-trash{margin-top:24px;border-top:1px solid var(--sw-line);padding-top:14px}
 @container(max-width:520px){.sw .sw-start-guide{padding:14px}.sw-start-guide .sw-mode{gap:12px}.sw-story-grid{grid-template-columns:minmax(0,1fr)}.sw .sw-free-say{padding:9px 11px}}
 `;
@@ -3048,27 +3051,41 @@ function mountPanel(root, ctx) {
       });
     }, { small: true, key: `replay-${memory.id}-${checkpointId}`, disabled: !canAct(state) || Boolean(state.snapshot.trip) });
   }
-  function branchSwitcher(items) {
-    const groups = /* @__PURE__ */ new Map();
-    for (const memory of items) {
-      if (!memory.packId) continue;
-      if (!groups.has(memory.packId)) groups.set(memory.packId, []);
-      groups.get(memory.packId).push(memory);
-    }
-    return node("div", { class: "sw-branch-groups" }, [...groups].filter(([, branches]) => branches.length > 1).map(([packId, branches]) => {
-      const selected = selectedBranches.get(packId);
-      const selectedId = branches.some((memory) => memory.id === selected) ? selected : branches[0].id;
-      selectedBranches.set(packId, selectedId);
-      return node(
-        "div",
-        { class: "sw-branch-switch", role: "group", "aria-label": `${branches[0].title}的分支切换` },
-        node("strong", {}, `${text(branches[0].title)} · 回看分支`),
-        branches.map((memory, index) => button(`${memory.canonical === false ? "分支" : "主线"} ${index + 1} · ${date(memory.endedAt)}`, () => {
-          selectedBranches.set(packId, memory.id);
-          render();
-        }, { small: true, pressed: memory.id === selectedId, key: `branch-${memory.id}` }))
-      );
-    }));
+  function branchIcon() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    svg.innerHTML = '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M8 5h4a6 6 0 0 1 6 6v-2"/>';
+    return svg;
+  }
+  function branchBar(memory, branches) {
+    if (branches.length < 2) return null;
+    const selected = selectedBranches.get(memory.packId);
+    const selectedId = branches.some((item) => item.id === selected) ? selected : branches[0].id;
+    selectedBranches.set(memory.packId, selectedId);
+    const select = node(
+      "select",
+      { class: "sw-branch-select", "aria-label": `${text(memory.title, "故事")} · 切换分支或版本`, "data-focus": `branch-select-${memory.packId}` },
+      branches.map((item, index) => node("option", { value: item.id }, `${item.canonical === false ? "分支" : "主线"} ${index + 1} · ${date(item.endedAt)}（${item.complete ? "完整" : "中途"}）`))
+    );
+    select.value = selectedId;
+    select.addEventListener("change", () => {
+      selectedBranches.set(memory.packId, select.value);
+      render();
+    });
+    return node(
+      "div",
+      { class: "sw-branch-bar", role: "group", "aria-label": `${text(memory.title, "故事")}的分支切换` },
+      node("div", { class: "sw-branch-select-wrap" }, branchIcon(), select),
+      node("span", { class: "sw-branch-count" }, `${branches.length} 个版本`)
+    );
   }
   function authorNoteEditor(state, current) {
     const saved = text(current.authorNote);
@@ -4050,8 +4067,18 @@ function mountPanel(root, ctx) {
     const items = list(state.snapshot.memories);
     const trash = list(state.snapshot.trash);
     const candidates = items.filter((item) => memoryFilter === "all" || (memoryFilter === "complete" ? item.complete : !item.complete));
-    const switches = branchSwitcher(candidates);
-    const filtered = candidates.filter((item) => !selectedBranches.has(item.packId) || item.id === selectedBranches.get(item.packId) || candidates.filter((memory) => memory.packId === item.packId).length < 2);
+    const branchesByPack = /* @__PURE__ */ new Map();
+    for (const memory of candidates) {
+      if (!memory.packId) continue;
+      if (!branchesByPack.has(memory.packId)) branchesByPack.set(memory.packId, []);
+      branchesByPack.get(memory.packId).push(memory);
+    }
+    const filtered = candidates.filter((item) => {
+      const branches = branchesByPack.get(item.packId) ?? [];
+      if (branches.length < 2) return true;
+      const selected = selectedBranches.get(item.packId);
+      return item.id === (branches.some((memory) => memory.id === selected) ? selected : branches[0].id);
+    });
     const fragment = node(
       "div",
       {},
@@ -4061,7 +4088,6 @@ function mountPanel(root, ctx) {
         render();
       } }, title)))
     );
-    fragment.append(switches);
     if (!filtered.length) {
       fragment.append(empty(items.length ? "这里暂时没有这样的回忆" : "纪念册的第一页，留给下一次出发", items.length ? "换一个筛选条件看看。" : "完成一趟短短的旅程，或中途回家，已经发生的片段都会留在这里。", button("看看故事", () => navigate("stories"), { icon: "arrow", primary: true, key: "memories-start" })));
       fragment.append(trashSection(trash));
@@ -4103,6 +4129,7 @@ function mountPanel(root, ctx) {
       return node("article", { class: "sw-card sw-memory" }, node(
         "div",
         { class: "sw-card-pad" },
+        branchBar(memory, branchesByPack.get(memory.packId) ?? []),
         badge(memory.complete ? "故事完成" : "中途回家", !memory.complete),
         node("h3", {}, text(memory.title, "这一趟的回忆")),
         node("div", { class: "sw-memory-place" }, text(memory.placeName)),
@@ -5116,6 +5143,28 @@ var HOME_STYLES = `
 @media (prefers-reduced-motion:reduce){
   .fhm *{transition:none !important;animation:none !important}
 }
+.fhm-head{display:none}
+.fhm-stage-wrap{position:relative}
+.fhm-stage{aspect-ratio:16/9;overflow:hidden}
+.fhm-hud{position:absolute;z-index:12;left:14px;right:14px;top:12px;display:flex;align-items:center;gap:10px;padding:7px 11px;border:1px solid #ffffff70;border-radius:14px;background:#fff9;backdrop-filter:blur(12px);color:#413b38;font-size:12px}
+.fhm-hud strong{font-size:13px}.fhm-hud .fhm-status,.fhm-hud .fhm-place{position:static;margin:0;padding:0;border:0;background:none;max-width:none;font-size:inherit}
+.fhm-hud .fhm-place{margin-left:auto}.fhm-away-note{position:absolute;z-index:13;top:58px;right:16px;padding:8px 12px;border-radius:8px;background:#8b6848d9;color:white;box-shadow:0 4px 12px #35251933;font-size:12px}
+.fhm-light[data-lamp="1"]{background:radial-gradient(ellipse at 50% 80%,#ffd76b55,transparent 58%),linear-gradient(#ffcf6b18,#ffb83b1f)!important}
+.fhm-sleep{position:absolute;z-index:14;left:58%;top:26%;font-weight:700;color:#7784b9;animation:fhm-float 2.4s ease-in-out infinite}
+.fhm-dialogue{position:absolute;z-index:20;left:50%;top:34%;transform:translateX(-50%);padding:9px 14px;border-radius:18px;background:#fffef0eF;color:#554b43;box-shadow:0 4px 18px #40322330;animation:fhm-pop .25s ease-out}
+.fhm-bounce{animation:fhm-bounce .35s ease-out}
+.fhm-wish-sticker{position:absolute;z-index:15;top:60px;right:16px;max-width:30%;padding:9px 12px;border:0;border-radius:3px;background:#fff2a9;color:#554b35;box-shadow:0 4px 10px #3333;transform:rotate(-3deg);font:inherit;font-size:12px;cursor:pointer}
+.fhm-wish-wrap{position:absolute;z-index:30;left:50%;top:50%;transform:translate(-50%,-50%);width:min(340px,calc(100% - 24px));box-sizing:border-box;padding:10px;border-radius:14px;background:#fffdf4ed;backdrop-filter:blur(12px);box-shadow:0 8px 28px #30251c30}
+.fhm-dock{position:absolute;z-index:22;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:6px;max-width:calc(100% - 24px);padding:7px;border:1px solid #ffffff80;border-radius:18px;background:#fff9;box-shadow:0 6px 24px #30251c25;backdrop-filter:blur(16px)}
+.fhm-dock>button{font:inherit;font-size:11px;white-space:nowrap;padding:7px 10px;border:1px solid #e7dfd4;border-radius:14px;background:#fffdf8;color:#4f463c;cursor:pointer}
+.fhm-pose-pop{position:absolute;bottom:calc(100% + 9px);left:0;display:grid;grid-template-columns:repeat(5,minmax(52px,1fr));gap:5px;max-width:min(390px,90vw);padding:9px;border-radius:16px;background:#fffdf2ed;box-shadow:0 6px 24px #30251c30;backdrop-filter:blur(14px)}
+.fhm-pose-pop[hidden]{display:none}.fhm-pose-pop .fhm-chip{font-size:11px;padding:6px 4px}
+.fhm-dialog{position:fixed!important;z-index:1000;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(880px,calc(100vw - 28px));max-height:86vh;overflow:auto;padding:18px;background:#fffdf4f5!important;backdrop-filter:blur(22px);box-shadow:0 18px 70px #1f17105c}
+.fhm-dialog-head{display:flex;align-items:center;justify-content:space-between}.fhm-dialog-head h3{margin:0 0 12px}.fhm-dialog-tabs{display:flex;gap:7px;margin:0 0 12px;overflow:auto}.fhm-dialog-tabs button{padding:7px 11px;border:1px solid #e4dacd;border-radius:99px;background:#fff;color:#51483e;white-space:nowrap}.fhm-dialog-tabs [aria-selected="true"]{background:#f5e6c6;border-color:#cfad72}
+.fhm-dock button:focus-visible,.fhm-wish-sticker:focus-visible,.fhm-dialog button:focus-visible{outline:2px solid #ba8b44;outline-offset:2px}
+@keyframes fhm-float{50%{transform:translateY(-8px);opacity:.65}}@keyframes fhm-pop{from{opacity:0;transform:translate(-50%,8px) scale(.9)}to{opacity:1;transform:translate(-50%,0) scale(1)}}@keyframes fhm-bounce{40%{transform:translateY(-9px)}70%{transform:translateY(2px)}}
+@container fhm (max-width:560px){.fhm-stage[data-room-size="narrow"]{aspect-ratio:4/5;height:auto;min-height:0;max-height:none}.fhm-stage[data-room-size="narrow"] .fhm-char{max-width:68%}.fhm-dock{bottom:8px;gap:3px;padding:5px}.fhm-dock>button{font-size:10px;padding:6px 7px}.fhm-wish-sticker{top:48px;right:8px;max-width:42%;font-size:10px}.fhm-hud{left:8px;right:8px;top:8px;gap:6px;padding:6px 8px;font-size:10px}.fhm-away-note{top:48px;right:8px;font-size:10px}}
+@media (prefers-reduced-motion:reduce){.fhm-sleep,.fhm-dialogue,.fhm-bounce{animation:none!important}}
 `;
 
 // webui/home/webui.js
@@ -5193,7 +5242,7 @@ function mountHome(ctx) {
   let ticker = null;
   const view = {
     editing: false,
-    toolsOpen: false,
+    dragging: false,
     roomSize: null,
     noteDraft: null,
     planDraft: null,
@@ -5206,8 +5255,14 @@ function mountHome(ctx) {
     snapshots: [],
     exportText: "",
     posesOpen: false,
-    placementsOpen: false
+    placementsOpen: false,
+    posesMenu: false,
+    lightOn: false,
+    wishOpen: false,
+    memoOpen: false,
+    decorateTab: "摆件与心愿"
   };
+  const transientTimers = /* @__PURE__ */ new Set();
   const live = () => !disposed && !ctx.signal?.aborted;
   const readOnly = () => Boolean(snapshot?.damaged);
   const readOnlyMessage = () => "房间数据需要修复，当前为只读；可以继续查看、用「记一笔」复制文本。仅房间档案完好时可导出备份；修复 fun/ 房间数据后再回来。";
@@ -5377,7 +5432,7 @@ function mountHome(ctx) {
   function attachCharacterDrag(img, activity, moveCharacter) {
     let drag = null;
     img.addEventListener("pointerdown", (event) => {
-      if (!view.editing || busy || readOnly()) return;
+      if (!view.dragging || busy || readOnly()) return;
       drag = { rect: img.parentNode?.getBoundingClientRect?.() ?? null };
       event.preventDefault?.();
     });
@@ -5403,7 +5458,7 @@ function mountHome(ctx) {
   function attachHotspotDrag(node2, id, stage) {
     let drag = null;
     node2.addEventListener("pointerdown", (event) => {
-      if (!view.editing || busy || readOnly()) return;
+      if (!view.dragging || busy || readOnly()) return;
       drag = true;
       event.preventDefault?.();
     });
@@ -5444,7 +5499,7 @@ function mountHome(ctx) {
       role: "group",
       "aria-label": away ? `鱼的家，她去${snapshot.trip.placeName}逛着了，屋里这会儿空着` : `鱼的家，正在${snapshot.room.label}`,
       "data-scene": bgRef ? "custom" : "cozy",
-      "data-editing": view.editing && !readOnly() ? "1" : "0"
+      "data-editing": view.dragging && !readOnly() ? "1" : "0"
     });
     const liveStage = () => live() && stage.isConnected !== false;
     const artNotes = /* @__PURE__ */ new Set();
@@ -5483,12 +5538,15 @@ function mountHome(ctx) {
     const placeNode = el2(document2, "p", { class: "fhm-place", "data-out": place.out ? "1" : "0", text: place.text });
     refs.status = status;
     refs.place = placeNode;
-    stage.append(status, placeNode);
+    stage.append(el2(document2, "div", { class: "fhm-hud" }, el2(document2, "strong", { text: "鱼的家" }), status, placeNode));
     stage.append(el2(document2, "div", {
       class: "fhm-light",
       "data-phase": snapshot.phase ?? "day",
+      "data-lamp": view.lightOn ? "1" : "0",
       "aria-hidden": "true"
     }));
+    if (snapshot.room.activity === "sleeping" && !away) stage.append(el2(document2, "span", { class: "fhm-sleep", "aria-hidden": "true", text: "zZz" }));
+    if (away) stage.append(el2(document2, "div", { class: "fhm-away-note", role: "status", text: `外出中 · 去${snapshot.trip.placeName}逛着了` }));
     if (snapshot.art?.painting) {
       const frame = el2(document2, "img", { class: "fhm-painting", alt: "画架上的画", decoding: "async" });
       const fallbackPainting = () => {
@@ -5546,7 +5604,7 @@ function mountHome(ctx) {
       char.addEventListener("load", () => {
         if (!liveStage() || char.parentNode !== stage) return;
         stage.insertBefore(shadow, char);
-        if (view.editing) attachCharacterDrag(char, characterActivity, moveCharacter);
+        attachCharacterDrag(char, characterActivity, moveCharacter);
       }, { once: true });
       char.addEventListener("error", fallbackCharacter, { once: true });
       stage.append(char);
@@ -5587,14 +5645,14 @@ function mountHome(ctx) {
         text: "·",
         style: `left:${(item.x * 100).toFixed(2)}%;top:${(item.y * 100).toFixed(2)}%`,
         onclick: () => {
-          if (view.editing && !readOnly()) return;
+          if (view.dragging && !readOnly()) return;
           const open = bubble.hidden;
           for (const other of spotBubbles) other.hidden = true;
           bubble.hidden = !open;
         }
       });
       stage.append(dot, bubble);
-      if (view.editing) attachHotspotDrag(dot, item.id, stage);
+      attachHotspotDrag(dot, item.id, stage);
     }
     if (snapshot.room.note) stage.append(el2(document2, "p", { class: "fhm-note", text: snapshot.room.note }));
     const bubbles = [];
@@ -5624,7 +5682,21 @@ function mountHome(ctx) {
         }
       }), bubble);
     }
+    stage.append(renderWishSticker());
     refs.stage = stage;
+    stage.addEventListener("click", (event) => {
+      if (view.editing || away || ["fhm-spot", "fhm-keepsake"].includes(event.target?.className)) return;
+      const lines = { idle: ["今天慢慢来呀。", "这里好舒服。"], reading: ["这页写得真好。", "陪我看一会儿嘛。"], sleeping: ["呼……再睡五分钟。", "梦里也有你。"], painting: ["要不要看看我画的？", "颜色刚刚好。"] };
+      const choices = lines[snapshot.room.activity] ?? ["你来啦。", "陪我坐一会儿吧。"];
+      const bubble = el2(document2, "span", { class: "fhm-dialogue", role: "status", text: choices[Math.floor(Math.random() * choices.length)] });
+      stage.querySelector(".fhm-dialogue")?.remove();
+      stage.append(bubble);
+      const timer = setTimeout(() => {
+        transientTimers.delete(timer);
+        bubble.remove();
+      }, 3200);
+      transientTimers.add(timer);
+    });
     refs.syncStageSize = () => {
       const size = roomSize();
       stage.setAttribute("data-room-size", size);
@@ -5647,28 +5719,6 @@ function mountHome(ctx) {
       artNoteNode
     );
   }
-  function renderChips() {
-    const row = el2(document2, "div", { class: "fhm-chips", role: "group", "aria-label": "她在家的样子" });
-    for (const activity of snapshot.activities) {
-      const current = activity.id === snapshot.room.activity;
-      row.append(el2(document2, "button", {
-        type: "button",
-        class: "fhm-chip",
-        "aria-pressed": current ? "true" : "false",
-        title: activity.hint,
-        disabled: readOnly() || busy,
-        onclick: () => {
-          if (activity.id === snapshot.room.activity) return;
-          void write(
-            "setActivity",
-            { activity: activity.id, revision: snapshot.revision },
-            `换成「${activity.label}」了。`
-          );
-        }
-      }, activity.label));
-    }
-    return row;
-  }
   function renderActions() {
     const row = el2(
       document2,
@@ -5676,26 +5726,59 @@ function mountHome(ctx) {
       { class: "fhm-actions", role: "group", "aria-label": "房间布置工具" },
       el2(document2, "button", {
         type: "button",
-        text: view.editing ? "收起布置" : "布置房间",
-        disabled: busy,
-        "aria-expanded": view.editing ? "true" : "false",
-        "aria-controls": "fhm-dress",
+        text: view.dragging ? "结束拖动微调" : "拖动微调模式",
+        disabled: busy || readOnly(),
+        "aria-pressed": view.dragging ? "true" : "false",
         onclick: () => {
-          view.editing = !view.editing;
-          if (view.editing) {
-            view.noteDraft = snapshot.room.note;
-            view.placements = { ...snapshot.placements ?? {} };
-            view.hotspots = (snapshot.art?.hotspots ?? []).map((item) => ({ ...item }));
-          } else {
-            view.placements = null;
-            view.hotspots = null;
-          }
+          if (readOnly()) return;
+          view.dragging = !view.dragging;
+          view.editing = false;
           render();
         }
       }),
       el2(document2, "span", { class: "fhm-fine", text: "背景 · 画架 · 姿势素材" })
     );
     return row;
+  }
+  function renderDock() {
+    const dock = el2(document2, "nav", { class: "fhm-dock", "aria-label": "房间快捷操作" });
+    const poses = el2(document2, "div", { class: "fhm-pose-pop", hidden: !view.posesMenu, role: "group", "aria-label": "选择姿势" });
+    for (const activity of snapshot.activities) poses.append(el2(document2, "button", {
+      type: "button",
+      class: "fhm-chip",
+      "aria-pressed": activity.id === snapshot.room.activity ? "true" : "false",
+      disabled: readOnly() || busy,
+      onclick: () => {
+        view.posesMenu = false;
+        if (activity.id !== snapshot.room.activity) void write("setActivity", { activity: activity.id, revision: snapshot.revision }, `换成「${activity.label}」了。`);
+        else render();
+      }
+    }, activity.label));
+    refs.chips = poses;
+    dock.append(
+      poses,
+      el2(document2, "button", { type: "button", class: "fhm-dock-pose", disabled: readOnly() || busy, "aria-expanded": view.posesMenu ? "true" : "false", onclick: () => {
+        view.posesMenu = !view.posesMenu;
+        render();
+      } }, `姿势 · ${snapshot.room.label}`),
+      el2(document2, "button", { type: "button", "aria-pressed": view.lightOn ? "true" : "false", onclick: () => {
+        view.lightOn = !view.lightOn;
+        render();
+      } }, view.lightOn ? "留盏暖灯" : "自然时段光"),
+      el2(document2, "button", { type: "button", onclick: () => {
+        view.memoOpen = !view.memoOpen;
+        render();
+      } }, "记一笔"),
+      el2(document2, "button", { type: "button", disabled: busy, "aria-haspopup": "dialog", "aria-expanded": view.editing ? "true" : "false", "aria-controls": "fhm-decorate", onclick: () => {
+        view.editing = true;
+        view.noteDraft ??= snapshot.room.note;
+        view.placements ??= { ...snapshot.placements ?? {} };
+        view.hotspots ??= (snapshot.art?.hotspots ?? []).map((item) => ({ ...item }));
+        render();
+        refs.tools?.querySelector("button")?.focus();
+      } }, "装修房间")
+    );
+    return dock;
   }
   async function upload(kind, activity, input) {
     if (readOnly()) return;
@@ -6065,6 +6148,10 @@ function mountHome(ctx) {
       ));
     }
     box.append(poses);
+    return box;
+  }
+  function renderPositions() {
+    const box = el2(document2, "div", { class: "fhm-position-tools" }, renderActions());
     const hotspotList = view.hotspots ?? snapshot.art?.hotspots ?? [];
     const spotRows = hotspotList.map((item) => {
       const label2 = el2(document2, "input", { type: "text", maxlength: "24", "aria-label": "热点名称" });
@@ -6216,6 +6303,9 @@ function mountHome(ctx) {
     placeSection.open = view.placementsOpen;
     refs.placements = placeSection;
     box.append(placeSection);
+    return box;
+  }
+  function renderNote() {
     const note2 = el2(document2, "textarea", {
       maxlength: "120",
       placeholder: "一句房间里的备注，比如「在沙发上翻一本旧书」",
@@ -6225,7 +6315,7 @@ function mountHome(ctx) {
     note2.addEventListener("input", () => {
       view.noteDraft = note2.value;
     });
-    box.append(el2(
+    return el2(
       document2,
       "div",
       { class: "fhm-note-form" },
@@ -6240,28 +6330,18 @@ function mountHome(ctx) {
           });
         }
       })
-    ));
-    if (readOnly()) {
-      for (const control of box.querySelectorAll("input,button,textarea,select")) {
-        control.disabled = true;
-        control.setAttribute("disabled", "true");
+    );
+  }
+  function renderReset() {
+    return el2(document2, "button", {
+      type: "button",
+      text: "恢复默认",
+      disabled: readOnly() || busy,
+      onclick: () => {
+        if (typeof globalThis.confirm === "function" && !globalThis.confirm("把活动、备注、热点和位置恢复默认？活动会改回「随时段变」，已上传的图片会保留。")) return;
+        void write("resetRoom", { revision: snapshot.revision }, "已恢复默认。");
       }
-    }
-    box.append(el2(
-      document2,
-      "div",
-      { class: "fhm-row-actions" },
-      el2(document2, "button", {
-        type: "button",
-        text: "恢复默认",
-        disabled: readOnly() || busy,
-        onclick: () => {
-          if (typeof globalThis.confirm === "function" && !globalThis.confirm("把活动、备注、热点和位置恢复默认？活动会改回「随时段变」，已上传的图片会保留。")) return;
-          void write("resetRoom", { revision: snapshot.revision }, "已恢复默认。");
-        }
-      })
-    ), renderBackup());
-    return box;
+    });
   }
   async function copyPending() {
     const text2 = snapshot.pendingLine;
@@ -6395,7 +6475,7 @@ function mountHome(ctx) {
       el2(document2, "span", { class: "fhm-fine", text: "固定窗台、书桌、矮柜；可随时清空，不支持拖动。" })
     );
   }
-  function renderWish() {
+  function renderWish({ closeOnSave = false } = {}) {
     const input = el2(document2, "textarea", {
       maxlength: "40",
       rows: "1",
@@ -6419,7 +6499,9 @@ function mountHome(ctx) {
         onclick: () => void write("setWish", { wish: input.value, revision: snapshot.revision }, "小心愿记下了。").then((result) => {
           if (result) {
             view.wishDraft = null;
+            if (closeOnSave) view.wishOpen = false;
             render();
+            if (closeOnSave) refs.wishSticker?.focus?.();
           }
         })
       }),
@@ -6435,6 +6517,96 @@ function mountHome(ctx) {
         })
       })
     );
+  }
+  function renderWishSticker() {
+    const wish = snapshot.wish || "";
+    refs.wishSticker = null;
+    if (!view.wishOpen) {
+      refs.wishSticker = el2(document2, "button", {
+        type: "button",
+        class: "fhm-wish-sticker",
+        "aria-label": wish ? `小心愿：${wish}，点击编辑` : "写一条小心愿",
+        disabled: readOnly(),
+        onclick: () => {
+          view.wishDraft = null;
+          view.wishOpen = true;
+          render();
+        }
+      }, wish || "写一条小心愿…");
+      return refs.wishSticker;
+    }
+    const close = () => {
+      view.wishDraft = null;
+      view.wishOpen = false;
+      render();
+      refs.wishSticker?.focus?.();
+    };
+    return el2(document2, "div", {
+      class: "fhm-wish-wrap",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": "编辑小心愿"
+    }, renderWish({ closeOnSave: true }), el2(document2, "button", { type: "button", text: "取消", onclick: close }));
+  }
+  function renderDecorate() {
+    const tools = el2(document2, "section", { id: "fhm-decorate", class: "fhm-tools fhm-dialog", role: "dialog", "aria-modal": "true", "aria-label": "装修房间", hidden: !view.editing });
+    refs.tools = tools;
+    if (!view.editing) return tools;
+    const close = () => {
+      view.editing = false;
+      render();
+      refs.decorateButton?.focus();
+    };
+    tools.append(el2(
+      document2,
+      "div",
+      { class: "fhm-dialog-head" },
+      el2(document2, "h3", { text: "装修房间" }),
+      el2(document2, "button", { type: "button", text: "关闭装修", onclick: close })
+    ));
+    const labels = ["摆件与心愿", "换装与位置", "快照与备份"];
+    const tabs = el2(document2, "div", { class: "fhm-dialog-tabs", role: "tablist", "aria-label": "装修分类" });
+    labels.forEach((label2, index) => {
+      const select = () => {
+        view.decorateTab = label2;
+        render();
+        Array.from(refs.tools.querySelectorAll("button")).find((button2) => button2.getAttribute("role") === "tab" && button2.textContent === label2)?.focus();
+      };
+      tabs.append(el2(document2, "button", {
+        type: "button",
+        id: `fhm-decorate-tab-${index}`,
+        role: "tab",
+        text: label2,
+        "aria-selected": view.decorateTab === label2 ? "true" : "false",
+        "aria-controls": "fhm-decorate-panel",
+        tabindex: view.decorateTab === label2 ? "0" : "-1",
+        onclick: select,
+        onkeydown: (event) => {
+          const next = event.key === "Home" ? 0 : event.key === "End" ? 2 : event.key === "ArrowRight" ? (index + 1) % 3 : event.key === "ArrowLeft" ? (index + 2) % 3 : null;
+          if (next === null) return;
+          event.preventDefault();
+          view.decorateTab = labels[next];
+          render();
+          Array.from(refs.tools.querySelectorAll("button")).find((button2) => button2.getAttribute("role") === "tab" && button2.textContent === labels[next])?.focus();
+        }
+      }));
+    });
+    const panel = el2(document2, "div", { id: "fhm-decorate-panel", role: "tabpanel", "aria-labelledby": `fhm-decorate-tab-${labels.indexOf(view.decorateTab)}` });
+    if (view.decorateTab === labels[0]) panel.append(...[renderKeepsakes(), renderWish(), renderNote(), renderPlan(), renderPending()].filter(Boolean));
+    else if (view.decorateTab === labels[1]) panel.append(renderDress(), renderPositions());
+    else panel.append(renderSnapshots(), renderBackup(), renderReset());
+    if (readOnly()) {
+      for (const control of panel.querySelectorAll("input,button,textarea,select")) {
+        if (control.textContent === "导出备份" || control.textContent === "记一笔" || control.getAttribute("readonly") !== null) continue;
+        control.disabled = true;
+        control.setAttribute("disabled", "true");
+      }
+    }
+    tools.append(tabs, panel);
+    tools.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") close();
+    });
+    return tools;
   }
   function render() {
     if (disposed) return;
@@ -6468,7 +6640,6 @@ function mountHome(ctx) {
       section.setAttribute("aria-busy", busy ? "true" : "false");
       return;
     }
-    if (refs.tools) view.toolsOpen = refs.tools.open;
     if (refs.poses) view.posesOpen = refs.poses.open;
     if (refs.placements) view.placementsOpen = refs.placements.open;
     const focused = section.getRootNode?.().activeElement ?? document2.activeElement;
@@ -6483,29 +6654,16 @@ function mountHome(ctx) {
     const nodes = [head, feedback3];
     if (refreshHint) nodes.push(el2(document2, "p", { class: "fhm-refresh-hint", role: "status", text: refreshHint }));
     if (readOnly()) nodes.push(el2(document2, "p", { class: "fhm-readonly-note", id: "fhm-readonly-note", role: "status", text: readOnlyMessage() }));
-    refs.chips = renderChips();
     refs.syncPlacementInputs = null;
-    const tools = el2(
-      document2,
-      "details",
-      { class: "fhm-tools" },
-      el2(document2, "summary", { class: "fhm-tools-summary", text: "布置与回忆" }),
-      renderActions(),
-      renderDress(),
-      renderSnapshots(),
-      renderKeepsakes(),
-      renderWish(),
-      renderPlan(),
-      renderPending(),
-      el2(document2, "p", { class: "fhm-foot", text: "出门在『自己去逛』，故事在『故事手账』" })
-    );
-    tools.open = view.toolsOpen;
-    refs.tools = tools;
+    const tools = renderDecorate();
+    const dock = renderDock();
+    refs.decorateButton = Array.from(dock.querySelectorAll("button")).find((button2) => button2.textContent === "装修房间");
     nodes.push(
       renderStage(),
-      refs.chips,
-      ...renderEntry(),
+      dock,
+      ...view.memoOpen ? [renderPending(), ...renderEntry()].filter(Boolean) : [],
       tools,
+      el2(document2, "p", { class: "fhm-foot", text: "出门在『自己去逛』，故事在『故事手账』" }),
       el2(document2, "p", { class: "fhm-foot", text: "这里显示的是房间里的样子，不是记录" })
     );
     section.replaceChildren(style, ...nodes);
@@ -6518,6 +6676,8 @@ function mountHome(ctx) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    for (const timer of transientTimers) clearTimeout(timer);
+    transientTimers.clear();
     if (typeof ticker === "function") ticker();
     sizeObserver?.disconnect();
     ctx.signal?.removeEventListener("abort", dispose);
