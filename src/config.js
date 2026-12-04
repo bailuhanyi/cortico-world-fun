@@ -25,14 +25,14 @@ export const DEFAULTS = Object.freeze({
   funOn: true,
   /** 新配置名；旧名 funHomeAutoGo 在读取与迁移时兼容。 */
   funAutoOuting: false,
-  /** 新配置名；旧名 funAskReport 在读取与迁移时兼容。 */
-  funShareAfter: true,
+  /** 默认关闭；若已安装「鱼的每一天」可按需开启。旧名 funAskReport 在读取与迁移时兼容。 */
+  funShareAfter: false,
   /** 一次出游挂多久自动回家（分钟）。到点不催，只是不再算「正在逛」。 */
   funSessionTTLMin: 90,
   funTerseReceipts: false,
   funPanelNotifyOnGo: true,
-  /** 回家回执要不要提醒她 feast_life_play 记一笔、跟主人说一句。 */
-  funAskReport: true,
+  /** funShareAfter 的兼容别名，默认关闭；若已安装「鱼的每一天」可按需开启回家记账提醒。 */
+  funAskReport: false,
   /**
    * 吃喝的味道去不去「鱼的每一天」拿。
    *
@@ -42,10 +42,9 @@ export const DEFAULTS = Object.freeze({
    *   true  → 吃喝的回执会写「用 feast_menu / feast_eat 去点一道真的，那里才有九维口感」
    *   false → 只写「你在这儿喝了什么」，一个字都不提味道
    *
-   * 默认 true：装了鱼的每一天是常见情况；没装时她调不到 feast_eat，会自己退回
-   * 「只说我喝了什么」——所以开着也不会编味道。
+   * 默认关闭；若已安装「鱼的每一天」可按需开启。未开启时不提示外部吃喝工具。
    */
-  funTasteFromFeast: true,
+  funTasteFromFeast: false,
   /**
    * 「家」的「允许她自己出门」：默认关；只是许可，不带自己的叫醒时段。
    * 时段跟着「鱼的每一天」的「她自己的时间」走——本 World 不读它的日程、不挑地方。
@@ -120,7 +119,7 @@ const ZH = {
     funOn: '开着',
     funOnDesc: '总开关。关掉之后不往提示词里注入场所清单；工具和面板照旧可用，她想逛随时能逛。',
     funShareAfter: '回家说一声',
-    funShareAfterDesc: '开启时，回家回执会提醒她把「今天逛了什么」用 feast_life_play 记进自己的日程，再跟主人说一句。关掉就只给这段文字，不提记账。',
+    funShareAfterDesc: '默认关闭；若已安装「鱼的每一天」可按需开启。开启时，回家回执会提醒她把「今天逛了什么」用 feast_life_play 记进自己的日程，再跟主人说一句。关掉就只给这段文字，不提记账。',
     funAutoOuting: '家：允许她自己出门',
     funAutoOutingDesc: '打开后，她自己出门的许可跟着「鱼的每一天」的「她自己的时间」走：那边叫醒她时，先看当天日程（feast_life_now），自由就出门、写着上班睡觉就不出门。本插件不再单独设「自己出门的时段」，也不读对方的日程、不挑地方、不会自己把她送出门。默认关闭。',
     funSessionTTLMin: '一趟逛多久',
@@ -132,9 +131,9 @@ const ZH = {
     funStoryAutoImageCadenceDesc: '默认 segment：只在首幕、选项式故事换地点或节点、自由模式段落结束或暂停、以及结局时准备配图；step：每步都准备。手动「给你画一张」不受节奏限制。',
     funTerseReceiptsDesc: '默认关闭。开启后缩短进门、游逛和回家的描写，保留可逛项目、纪念品、拍照点、吃喝品类和实际收获；配图详情可在面板查看。',
     funAskReport: '回家说一声',
-    funAskReportDesc: '开启时，回家回执会提醒她把「今天逛了什么」用 feast_life_play 记进自己的日程，再跟主人说一句。关掉就只给这段文字，不提记账。',
+    funAskReportDesc: '默认关闭；若已安装「鱼的每一天」可按需开启。开启时，回家回执会提醒她把「今天逛了什么」用 feast_life_play 记进自己的日程，再跟主人说一句。关掉就只给这段文字，不提记账。',
     funTasteFromFeast: '吃喝的味道去「鱼的每一天」拿',
-    funTasteFromFeastDesc: '开启时，咖啡店/奶茶店/餐厅/夜市的回执会让她用 feast_menu → feast_eat 去「鱼的每一天」点一道真的，那里才有九维口感、香气和余韵。关掉就只说「在这儿喝了什么」，一个字都不提味道。\n\n注意：这不是自动检测——本插件不会去探测别的扩展装没装（World 契约不允许互相依赖）。所以装没装都要你自己定这一项：装了鱼的每一天建议开着。',
+    funTasteFromFeastDesc: '默认关闭；若已安装「鱼的每一天」可按需开启。开启时，咖啡店/奶茶店/餐厅/夜市的回执会让她用 feast_menu → feast_eat 去「鱼的每一天」点一道真的，那里才有九维口感、香气和余韵。关掉就只说「在这儿喝了什么」，一个字都不提味道。\n\n注意：这不是自动检测——本插件不会去探测别的扩展装没装（World 契约不允许互相依赖），需要你手动选择是否开启。',
     funHomeAutoGo: '家：允许她自己出门',
     funHomeAutoGoDesc: '打开后，她自己出门的许可跟着「鱼的每一天」的「她自己的时间」走：那边叫醒她时，先看当天日程（feast_life_now），自由就出门、写着上班睡觉就不出门。本插件不再单独设「自己出门的时段」，也不读对方的日程、不挑地方、不会自己把她送出门。默认关闭。',
     funStoryDM: '可选文本主持',
@@ -190,7 +189,7 @@ const EN = {
     funOn: 'Enabled',
     funOnDesc: 'Master switch. Off: no venue list in the prompt; the tools and panel still work, she can go any time.',
     funShareAfter: 'Say something at the end',
-    funShareAfterDesc: 'When on, the closing receipt reminds her to log the trip with feast_life_play and tell the owner one sentence.',
+    funShareAfterDesc: 'Off by default; enable as needed if Fish Every Day is installed. When on, the closing receipt reminds her to log the trip with feast_life_play and tell the owner one sentence.',
     funAutoOuting: 'Home: let her go out on her own',
     funAutoOutingDesc: 'On: her permission to head out follows "her own time" in Fish Every Day. When that wake-up arrives she checks the day\'s schedule (feast_life_now) first — go out if the stretch is free, stay in if it says work or sleep. This plugin no longer keeps its own time slots, does not read the other world\'s schedule, never picks a place and never sends her out by itself. Off by default.',
     funSessionTTLMin: 'A trip lasts',
@@ -202,9 +201,9 @@ const EN = {
     funStoryAutoImageCadenceDesc: 'Default segment: prepare images at the opening, choice-story place or node changes, free-mode segment ends or pauses, and endings. Use step for every step. The manual drawing button is always independent of this cadence.',
     funTerseReceiptsDesc: 'Off by default. Shorten arrival, wandering and home receipts while keeping areas, souvenirs, photo spots, food categories and actual results. Image details remain in the panel.',
     funAskReport: 'Say something at the end',
-    funAskReportDesc: 'When on, the closing receipt reminds her to log the trip with feast_life_play and tell the owner one sentence.',
+    funAskReportDesc: 'Off by default; enable as needed if Fish Every Day is installed. When on, the closing receipt reminds her to log the trip with feast_life_play and tell the owner one sentence.',
     funTasteFromFeast: 'Get tastes from Fish Every Day',
-    funTasteFromFeastDesc: 'On: receipts at the coffee shop, tea stand, restaurant and night market tell her to order something real via feast_menu → feast_eat in Fish Every Day, where the nine-axis flavour profile lives. Off: she only says what she had, and never describes a taste.\n\nNote: this is not auto-detection — a World must not probe whether another extension is installed (the contract forbids interdependence). Set it yourself; leave it on if you have Fish Every Day.',
+    funTasteFromFeastDesc: 'Off by default; enable as needed if Fish Every Day is installed. On: receipts at the coffee shop, tea stand, restaurant and night market tell her to order something real via feast_menu → feast_eat in Fish Every Day, where the nine-axis flavour profile lives. Off: she only says what she had, and never describes a taste.\n\nNote: this is not auto-detection — a World must not probe whether another extension is installed (the contract forbids interdependence). Choose whether to enable it yourself.',
     funHomeAutoGo: 'Home: let her go out on her own',
     funHomeAutoGoDesc: 'On: her permission to head out follows "her own time" in Fish Every Day. When that wake-up arrives she checks the day\'s schedule (feast_life_now) first — go out if the stretch is free, stay in if it says work or sleep. This plugin no longer keeps its own time slots, does not read the other world\'s schedule, never picks a place and never sends her out by itself. Off by default.',
     funStoryDM: 'Optional text DM',

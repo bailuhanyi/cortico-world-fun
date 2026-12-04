@@ -358,7 +358,9 @@ export class OutingService {
 
     }
 
-    lines.push('把这一趟落进你今天的日程：feast_life_adjust 把这一段改成出门（已经写在计划里就不用改）；回来再用 feast_life_play 记一笔。没有这些工具就跳过这句。');
+    if (this.#ctx.askReport()) {
+      lines.push('把这一趟落进你今天的日程：feast_life_adjust 把这一段改成出门（已经写在计划里就不用改）；回来再用 feast_life_play 记一笔。没有这些工具就跳过这句。');
+    }
     lines.push('一处一处来：用 fun_wander 逛一处（不填 area 就自动挑一个没逛过的），也可以记下纪念品、拍照点或吃喝；选项式故事在故事手账里继续。');
     return { text: lines.join('\n') };
   }
@@ -652,8 +654,6 @@ export class OutingService {
       lines.push('这会儿顺手做两件事：');
       lines.push(`1) 用 feast_life_play 记一笔（activity 写「去${trip.placeName}逛」，note 就写上面那句话里你真有感觉的部分）；`);
       lines.push('2) 跟主人说一句你刚才去了哪儿、看到什么——一句话就够，别列清单。');
-    } else {
-      lines.push(`（想记进日程就用 feast_life_play，不记也没关系。）`);
     }
     return { text: lines.join('\n') };
   }

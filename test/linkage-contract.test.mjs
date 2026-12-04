@@ -139,13 +139,13 @@ test('跨仓校验：definition 未实际引用注册表时失败', async (t) =>
 
 test('联动配置：旧字段与默认值冲突时仍迁移，热改任一别名都双写，重复读取不重写', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'fun-linkage-alias-'));
-  const cfg = { ...DEFAULTS, enabled: true, funHomeAutoGo: true, funAskReport: false };
+  const cfg = { ...DEFAULTS, enabled: true, funHomeAutoGo: true, funAskReport: true };
   const writes = [];
   const world = new FunWorld({ dataDir: directory, cfg, persist: (patch) => writes.push({ ...patch }) });
   cleanup(t, directory, world);
   await world.start({ log: { info() {}, warn() {} } });
   assert.equal(cfg.funAutoOuting, true);
-  assert.equal(cfg.funShareAfter, false);
+  assert.equal(cfg.funShareAfter, true);
   for (const [primary, legacy] of [['funAutoOuting', 'funHomeAutoGo'], ['funShareAfter', 'funAskReport']]) {
     const read = primary === 'funAutoOuting' ? () => world.envPromptVars()
       : () => world.webUi('zh').invoke('places', 'list', []);
@@ -163,7 +163,7 @@ test('联动配置：旧字段与默认值冲突时仍迁移，热改任一别�
   }
 });
 
-test('联动提示：明确可选同步与行程防重，回家不自动同步房间或调用其他工具', async (t) => {
+test('联动提示：默认关闭不提示外部工具，明确可选同步与行程防重，回家不自动同步房间或调用其他工具', async (t) => {
   for (const terse of [false, true]) {
     const directory = await mkdtemp(join(tmpdir(), 'fun-linkage-home-'));
     const world = new FunWorld({ dataDir: directory, cfg: { enabled: true, funTerseReceipts: terse }, now: () => Date.parse('2026-12-01T14:00:00+08:00') });
@@ -173,12 +173,18 @@ test('联动提示：明确可选同步与行程防重，回家不自动同步�
     await call('fun_home_room', { activity: 'reading', note: '保留原来的房间姿势' });
     const roomFile = join(directory, 'fun/home/room.json');
     const roomBefore = await readFile(roomFile);
-    await call('fun_go', { place: '奶茶店' });
-    await call('fun_wander', { consume: '珍珠奶茶' });
+    const go = await call('fun_go', { place: '奶茶店' });
+    const wander = await call('fun_wander', { consume: '珍珠奶茶' });
     const result = await call('fun_home');
     const saved = JSON.parse(await readFile(world.stateFile(), 'utf8'));
     assert.equal(saved.trips.length, 1);
+    assert.match(wander.text, /喝了：珍珠奶茶/);
     assert.match(result.text, /喝了珍珠奶茶/);
+    for (const [phase, receipt] of [['进门', go], ['吃喝', wander], ['回家', result]]) {
+      await t.test(`默认关闭（精简回执 ${terse}）：${phase}不提示 feast 工具`, () => {
+        assert.doesNotMatch(receipt.text, /feast_life_adjust|feast_life_play|feast_menu|feast_eat/);
+      });
+    }
     assert.deepEqual(await readFile(roomFile), roomBefore);
   }
   const prompt = await readFile(fileURLToPath(new URL('../src/ENV_PROMPT.md', import.meta.url)), 'utf8');

@@ -217,7 +217,7 @@ test('自己出门：只剩许可，不再自带时段或叫醒；时间跟着�
 test('出门回执提示写进日程；面板不再有撤销自动出门', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'fun-home-selfgo-trip-'));
   const world = new FunWorld({
-    cfg: { ...DEFAULTS, enabled: true, funHomeAutoGo: true }, dataDir: dir, timezone: TZ, now: () => NOON,
+    cfg: { ...DEFAULTS, enabled: true, funHomeAutoGo: true, funShareAfter: true }, dataDir: dir, timezone: TZ, now: () => NOON,
   });
   await world.start({ log: { info() {}, warn() {} } });
   cleanup(t, dir, world);

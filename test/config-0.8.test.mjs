@@ -36,7 +36,9 @@ test('0.8 defaults and host config expose three ordinary settings plus fifteen a
   assert.equal(DEFAULTS.funStoryFree, true);
   assert.equal(DEFAULTS.funStoryFreeTurns, 200);
   assert.equal(DEFAULTS.funAutoOuting, false);
-  assert.equal(DEFAULTS.funShareAfter, true);
+  assert.equal(DEFAULTS.funShareAfter, false);
+  assert.equal(DEFAULTS.funAskReport, false);
+  assert.equal(DEFAULTS.funTasteFromFeast, false);
   const schema = configGroup().schema.properties;
   // 主持方式、接口地址与模型名只在「故事手账 → 设置」出现，配置页不再平铺这三项；
   // 三个键仍留在 DEFAULTS 里，面板保存照旧写回 cfg。
@@ -64,18 +66,31 @@ test('0.8 defaults and host config expose three ordinary settings plus fifteen a
 });
 
 test('legacy outing/report keys migrate to the new names and writes keep both aliases synchronized', async (t) => {
-  const cfg = { funHomeAutoGo: true, funAskReport: false };
+  for (const report of [false, true]) {
+    const cfg = { funHomeAutoGo: true, funAskReport: report };
+    const writes = [];
+    const r = await boot(t, { cfg, persist: (patch) => { writes.push({ ...patch }); Object.assign(cfg, patch); } });
+    assert.equal(cfg.funAutoOuting, true);
+    assert.equal(cfg.funHomeAutoGo, true);
+    assert.equal(cfg.funShareAfter, report);
+    assert.equal(cfg.funAskReport, report);
+    assert.ok(writes.some((patch) => patch.funAutoOuting === true && patch.funHomeAutoGo === true));
+    assert.ok(writes.some((patch) => patch.funShareAfter === report && patch.funAskReport === report));
+    cfg.funAutoOuting = false;
+    r.world.envPromptVars();
+    assert.equal(cfg.funHomeAutoGo, false);
+  }
+});
+
+test('explicit cross-world opt-ins survive default backfill and synchronize the report alias', async (t) => {
+  const cfg = { funShareAfter: true, funTasteFromFeast: true };
   const writes = [];
-  const r = await boot(t, { cfg, persist: (patch) => { writes.push({ ...patch }); Object.assign(cfg, patch); } });
-  assert.equal(cfg.funAutoOuting, true);
-  assert.equal(cfg.funHomeAutoGo, true);
-  assert.equal(cfg.funShareAfter, false);
-  assert.equal(cfg.funAskReport, false);
-  assert.ok(writes.some((patch) => patch.funAutoOuting === true && patch.funHomeAutoGo === true));
-  assert.ok(writes.some((patch) => patch.funShareAfter === false && patch.funAskReport === false));
-  cfg.funAutoOuting = false;
-  r.world.envPromptVars();
-  assert.equal(cfg.funHomeAutoGo, false);
+  await boot(t, { cfg, persist: (patch) => { writes.push({ ...patch }); Object.assign(cfg, patch); } });
+  assert.equal(cfg.funShareAfter, true);
+  assert.equal(cfg.funAskReport, true);
+  assert.equal(cfg.funTasteFromFeast, true);
+  assert.ok(writes.some((patch) => patch.funShareAfter === true && patch.funAskReport === true));
+  assert.ok(writes.every((patch) => !Object.hasOwn(patch, 'funTasteFromFeast')));
 });
 
 test('host-default mode never constructs or reads the DPAPI store, including settings and test RPC', async (t) => {

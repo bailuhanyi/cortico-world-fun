@@ -133,7 +133,7 @@ $defaults = [ordered]@{
   enabled           = $true
   funOn             = $true
   funSessionTTLMin  = 90
-  funShareAfter     = $true
+  funShareAfter     = $false
 }
 if (-not (Test-Path $companionCfg)) {
   Say "WARN 没找到 $companionCfg（Coo 还没初始化过？先启动一次 Coo 再装）"

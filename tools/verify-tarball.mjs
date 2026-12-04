@@ -123,7 +123,7 @@ try {
   ok(/鲸鱼挂件/.test(w1.text), '逛 + 买正常');
   const home = await tool('fun_home')({});
   ok(/scene 填「水族馆」/.test(home.text), '收摊回执带 scene');
-  ok(/feast_life_play/.test(home.text), '收摊回执指向 feast_life_play');
+  ok(!/feast_life_play/.test(home.text), '默认收摊回执不提 feast_life_play');
   const vars = world.envPromptVars();
   ok(vars.fun_places_block === '', 'envPromptVars 不常驻地点清单');
   const places = await tool('fun_places')({ all: true });

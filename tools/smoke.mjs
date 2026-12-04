@@ -155,7 +155,7 @@ ok(/海洋馆 · /.test(wander.text), 'fun_wander 逛了一处');
 const home = await tool('fun_home')({});
 ok(/回家：这一趟在海洋馆/.test(home.text), 'fun_home 回家');
 ok(/scene 填「水族馆」/.test(home.text), '回家回执里的 scene 是水族馆');
-ok(/feast_life_play/.test(home.text), '回家回执指向 feast_life_play');
+ok(!/feast_life_play/.test(home.text), '默认回家回执不提 feast_life_play');
 const view = await tool('fun_journal')({ view: 'trips' });
 ok(/海洋馆/.test(view.text), '纪念册记得住');
 const start = await tool('fun_places')({ now: true });

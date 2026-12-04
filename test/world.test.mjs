@@ -129,7 +129,7 @@ test('fun_go autoHome 完成后回家归档；未开启时保留原行为', asyn
     { place: 'amusement', steps: 2, autoHome: true, homeNote: '玩得很开心' },
     { place: 'amusement', steps: 1, autoHome: true },
   ]) {
-    const b = await boot();
+    const b = await boot({ cfg: { funShareAfter: true } });
     const result = await b.tool('fun_go')(args);
     assert.equal(result.autoHomed, true, result.text);
     assert.match(result.text, /回家|到家/);
@@ -215,7 +215,8 @@ test('出游回执：关闭或省略开关逐字节兼容，开启保留契约�
     const venue = VENUES.find(({ id }) => id === fixture.place);
     const lengths = [];
     for (const funTerseReceipts of [undefined, false, true]) {
-      const b = await boot({ cfg: funTerseReceipts === undefined ? {} : { funTerseReceipts } });
+      const b = await boot({ cfg: { funShareAfter: true, funTasteFromFeast: true,
+        ...(funTerseReceipts === undefined ? {} : { funTerseReceipts }) } });
       const receipts = [];
       for (const [index, [name, args]] of fixture.calls.entries()) {
         const result = await b.tool(name)(args);
@@ -374,8 +375,8 @@ test('配置段缺键会被补齐（宿主 /api/config 不合并 defaults）', a
   assert.equal(persisted.length, 1);
   assert.deepEqual(Object.keys(persisted[0]).sort(),
     ['funAskReport', 'funAutoCalls', 'funAutoOuting', 'funAutoSteps', 'funHomeAutoGo', 'funPanelNotifyOnGo', 'funSessionTTLMin', 'funShareAfter', 'funStoryAuthorInChat', 'funStoryAutoImageCadence', 'funStoryAutoImages', 'funStoryDM', 'funStoryDmModel', 'funStoryDmUrl', 'funStoryFree', 'funStoryFreeTurns', 'funStoryImageSource', 'funStoryImages', 'funStoryNodeLimit', 'funStoryTextOn', 'funTasteFromFeast', 'funTerseReceipts']);
-  assert.equal(persisted[0].funAskReport, true);
-  assert.equal(persisted[0].funShareAfter, true);
+  assert.equal(persisted[0].funAskReport, false);
+  assert.equal(persisted[0].funShareAfter, false);
   assert.equal(persisted[0].funSessionTTLMin, 90);
   assert.equal(persisted[0].funAutoSteps, 20);
   assert.equal(persisted[0].funAutoCalls, 6);
@@ -385,7 +386,7 @@ test('配置段缺键会被补齐（宿主 /api/config 不合并 defaults）', a
   assert.equal(persisted[0].funStoryDmUrl, '');
   assert.equal(persisted[0].funStoryDmModel, '');
   assert.equal(persisted[0].funStoryImageSource, '');
-  assert.equal(persisted[0].funTasteFromFeast, true);
+  assert.equal(persisted[0].funTasteFromFeast, false);
   assert.equal(persisted[0].funHomeAutoGo, false, '旧名自动出门默认关');
   assert.equal(persisted[0].funAutoOuting, false, '新名自动出门默认关');
   assert.equal(persisted[0].funStoryFree, true, '自由模式默认开启');
@@ -398,7 +399,7 @@ test('缺键补齐：盘上已有的值一个都不覆盖', async () => {
   const world = makeWorld({
     cfg: {
       enabled: true, funOn: false, funSessionTTLMin: 30, funTerseReceipts: false,
-      funAskReport: false, funShareAfter: false, funTasteFromFeast: false, funHomeAutoGo: false, funAutoOuting: false, funStoryImages: false, funStoryDM: true,
+      funAskReport: true, funShareAfter: true, funTasteFromFeast: true, funHomeAutoGo: false, funAutoOuting: false, funStoryImages: false, funStoryDM: true,
       funStoryTextOn: true, funStoryFree: false, funStoryFreeTurns: 40, funAutoSteps: 20, funAutoCalls: 6,
       funStoryAutoImages: true, funStoryAuthorInChat: false,
       funStoryNodeLimit: 16, funStoryDmUrl: '', funStoryDmModel: '', funStoryImageSource: '',
@@ -466,7 +467,7 @@ test('kind 筛选三档都能用：大类 / 感受 / 正名', async () => {
 });
 
 test('完整一趟：进门 → 逛 → 买 → 拍照 → 回家，落盘且纪念册有记录', async () => {
-  const b = await boot();
+  const b = await boot({ cfg: { funShareAfter: true } });
   const go = await b.tool('fun_go')({ place: '漫展', company: '小鱼' });
   assert.match(go.text, /进了漫展/);
   assert.match(go.text, /跟小鱼一起/);
@@ -621,7 +622,7 @@ test('串味的纪念品/拍照点会被拦下：海洋馆里买不到漫展的�
 });
 
 test('吃喝：进门就说这儿有什么，逛的时候把味道交回给鱼的每一天', async () => {
-  const b = await boot();
+  const b = await boot({ cfg: { funTasteFromFeast: true } });
   const go = await b.tool('fun_go')({ place: '奶茶店' });
   assert.match(go.text, /可喝：珍珠奶茶/);
 
@@ -1041,7 +1042,7 @@ test('自填地点：预设升级照常生效、用户改动优先', async () =>
 });
 
 test('鱼的开关：开着时吃喝回执指向 feast_menu / feast_eat', async () => {
-  const b = await boot();
+  const b = await boot({ cfg: { funTasteFromFeast: true } });
   await b.tool('fun_go')({ place: '奶茶店' });
   const w = await b.tool('fun_wander')({ consume: '珍珠奶茶' });
   assert.match(w.text, /feast_menu/);
@@ -1063,7 +1064,7 @@ test('鱼的开关：关掉后只说喝了什么，一个字都不提味道和 f
 });
 
 test('鱼的开关：关掉也不影响别的回执（进门、回家照常）', async () => {
-  const b = await boot({ cfg: { funTasteFromFeast: false } });
+  const b = await boot({ cfg: { funTasteFromFeast: false, funShareAfter: true } });
   const go = await b.tool('fun_go')({ place: '奶茶店' });
   assert.match(go.text, /可喝：珍珠奶茶/, '能喝什么照常列');
   await b.tool('fun_wander')({ consume: '珍珠奶茶' });
