@@ -1,11 +1,35 @@
 import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { KIND_LABEL, VENUES, allPlaces } from './venues.js';
-import { cleanOverride, cleanUserVenue, idFromName, isPresetId, isUserPlaceId, mergeVenues, parseVenueFile, stringifyVenueFile } from './user-venues.js';
+import { cleanOverride, cleanUserVenue, idFromName, isPresetId, isUserPlaceId, mergeVenues, OVERRIDABLE, parseVenueFile, stringifyVenueFile } from './user-venues.js';
 import { storyFailure } from './story-panel.js';
 import { markVenueMigration, markPromotedVenueMigration, migratePromotedVenues, migrateSampleVenue } from './story-venue-migration.js';
 import { PlaceLibrary } from './place-library.js';
+import { BASIC_FIELDS, editableFields, isObject, text } from './place-transfer.js';
 import { msg } from './world-utils.js';
+
+const OVERRIDE_LABELS = {
+  name: '名字', aliases: '别名', tags: '标签', desc: '描述', hours: '开放时段',
+  recommendedOutfit: '推荐穿搭', crowd: '人多不多', areas: '能逛的', souvenirs: '纪念品',
+  photoSpots: '拍照点', randomEvents: '可能碰上的小事', food: '能吃能喝',
+};
+
+const formatOverrideValue = (field, value) => {
+  if (field === 'food') {
+    const food = value ?? null;
+    if (!food || typeof food !== 'object' || !['吃', '喝'].includes(food.verb)
+      || !Array.isArray(food.items) || !food.items.length) return '没有';
+    return `${food.verb}：${food.items.join('、')}`;
+  }
+  if (field === 'hours') {
+    const hours = value && typeof value === 'object' ? value : {};
+    const open = hours.open ?? '';
+    const close = hours.close ?? '';
+    return open || close ? `${open}–${close}` : '';
+  }
+  if (Array.isArray(value)) return value.join('、');
+  return value == null ? '' : String(value);
+};
 
 /** 地点目录、迁移及面板操作；不依赖 World 类或其他领域服务。 */
 export class PlaceService {
@@ -176,6 +200,49 @@ export class PlaceService {
     this.#ctx.getHost()?.log?.info?.('从0开始的肥鱼大冒险：旧地点库已并进地点表', { migrated: extras.length });
   }
 
+  async savePlaceTool(args) {
+    const fail = (code, error) => ({ ok: false, code, error });
+    const fields = ['name', 'desc', 'aliases', 'tags', 'kind', 'hours', 'crowd', 'recommendedOutfit',
+      'areas', 'souvenirs', 'photoSpots', 'randomEvents', 'food', 'style'];
+    if (!isObject(args) || Object.keys(args).some((key) => !['id', 'setHome', ...fields].includes(key))) {
+      return fail('INVALID_INPUT', '只接受地点编辑字段，不支持删除或其他操作。');
+    }
+    if (Object.hasOwn(args, 'setHome') && typeof args.setHome !== 'boolean') {
+      return fail('INVALID_INPUT', 'setHome 必须是布尔值。');
+    }
+    const editing = Object.hasOwn(args, 'id');
+    const library = this.#locationLibrary;
+    try {
+      if (editing) {
+        if (isPresetId(VENUES, args.id) || !isUserPlaceId(args.id)) {
+          return fail('INVALID_PLACE', '只能修改用户自建地点，不可修改内置预设。');
+        }
+        if (!await library.get(args.id)) return fail('NOT_FOUND', '找不到这个自建地点，请确认 id。');
+      }
+      const input = Object.fromEntries(fields.filter((key) => Object.hasOwn(args, key)).map((key) => [key, args[key]]));
+      const basic = editableFields(input, args.id ?? '', { fields: BASIC_FIELDS });
+      Object.assign(input, basic);
+      for (const key of ['desc', 'style']) {
+        if (Object.hasOwn(input, key)) input[key] = text(input[key], key === 'desc' ? 400 : 160, key, { descriptive: true });
+      }
+      if (!editing && (!input.name || !input.desc)) return fail('INVALID_INPUT', '新建地点必须填写非空的 name 和 desc。');
+      let id = args.id;
+      if (editing) {
+        const { style, ...venue } = input;
+        if (Object.keys(venue).length) await library.updateVenue(id, venue);
+        if (Object.hasOwn(input, 'style')) await library.update(id, { style });
+      } else {
+        ({ id } = await library.create(input));
+      }
+      if (args.setHome === true) await library.setHome(id);
+      this.#ctx.bumpCache();
+      const snapshot = await library.snapshot();
+      return { ok: true, place: snapshot.places.find((place) => place.id === id), homeId: snapshot.homeId, revision: snapshot.revision };
+    } catch (error) {
+      return fail(error?.code ?? 'INVALID_INPUT', msg(error));
+    }
+  }
+
   async invokeLocations(method, payload) {
     return this.#ctx.serial(async () => {
       this.#ctx.ensureStarted();
@@ -247,16 +314,32 @@ export class PlaceService {
       if (!pack?.placeId) continue;
       (isBuiltin ? builtin : custom).add(pack.placeId);
     }
-    const places = snapshot.places.map((place) => ({
-      ...place,
-      kindLabel: KIND_LABEL[place.kind] ?? '',
-      storyBound: builtin.has(place.id) || custom.has(place.id),
-      builtinStoryBound: builtin.has(place.id),
-      customStoryBound: custom.has(place.id),
-      userPlace: place.playable ? !isPresetId(VENUES, place.id) : true,
-      preset: isPresetId(VENUES, place.id),
-      overridden: Boolean(this.#overrides?.[place.id] && Object.keys(this.#overrides[place.id]).length),
-    }));
+    const places = snapshot.places.map((place) => {
+      const preset = VENUES.find((venue) => venue.id === place.id);
+      const override = this.#overrides?.[place.id];
+      const overridden = Boolean(override && Object.keys(override).length);
+      const decorated = {
+        ...place,
+        kindLabel: KIND_LABEL[place.kind] ?? '',
+        storyBound: builtin.has(place.id) || custom.has(place.id),
+        builtinStoryBound: builtin.has(place.id),
+        customStoryBound: custom.has(place.id),
+        userPlace: place.playable ? !isPresetId(VENUES, place.id) : true,
+        preset: Boolean(preset),
+        overridden,
+      };
+      if (overridden && preset) {
+        decorated.overrideDiff = OVERRIDABLE
+          .filter((field) => Object.hasOwn(override, field))
+          .map((field) => ({
+            field,
+            label: OVERRIDE_LABELS[field] ?? field,
+            before: formatOverrideValue(field, field === 'food' ? (preset[field] ?? null) : preset[field]),
+            after: formatOverrideValue(field, field === 'food' ? (override[field] ?? null) : override[field]),
+          }));
+      }
+      return decorated;
+    });
     return { ...snapshot, places };
   }
 

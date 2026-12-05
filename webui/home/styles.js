@@ -244,7 +244,10 @@ export const HOME_STYLES = `
 .fhm-stage-wrap{position:relative}
 .fhm-stage{aspect-ratio:16/9;overflow:hidden}
 .fhm-hud{position:absolute;z-index:12;left:14px;right:14px;top:12px;display:flex;align-items:center;gap:10px;padding:7px 11px;border:1px solid #ffffff70;border-radius:14px;background:#fff9;backdrop-filter:blur(12px);color:#413b38;font-size:12px}
-.fhm-hud strong{font-size:13px}.fhm-hud .fhm-status,.fhm-hud .fhm-place{position:static;margin:0;padding:0;border:0;background:none;max-width:none;font-size:inherit}
+.fhm-hud strong{font-size:13px;flex-shrink:0}.fhm-stage .fhm-hud .fhm-status,.fhm-stage .fhm-hud .fhm-place{position:static;margin:0;padding:0;border:0;background:none;max-width:24%;font-size:inherit;box-shadow:none}
+.fhm-hud .fhm-status,.fhm-hud .fhm-place,.fhm-hud .fhm-residence{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fhm-hud .fhm-residence{flex:1 1 40%;color:inherit;text-decoration:underline;text-decoration-color:#8b684880;text-underline-offset:3px;border-radius:3px}
+.fhm-hud .fhm-residence:hover{color:#79572e;text-decoration-color:currentColor}.fhm-hud .fhm-residence:focus-visible{outline:2px solid #ba8b44;outline-offset:2px}
 .fhm-hud .fhm-place{margin-left:auto}.fhm-away-note{position:absolute;z-index:13;top:58px;right:16px;padding:8px 12px;border-radius:8px;background:#8b6848d9;color:white;box-shadow:0 4px 12px #35251933;font-size:12px}
 .fhm-light[data-lamp="1"]{background:radial-gradient(ellipse at 50% 80%,#ffd76b55,transparent 58%),linear-gradient(#ffcf6b18,#ffb83b1f)!important}
 .fhm-sleep{position:absolute;z-index:14;left:58%;top:26%;font-weight:700;color:#7784b9;animation:fhm-float 2.4s ease-in-out infinite}

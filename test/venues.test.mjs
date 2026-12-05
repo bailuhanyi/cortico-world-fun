@@ -63,6 +63,14 @@ test('scene 指向的名字在 live 素材库里真的存在（能读到库时�
   }
 });
 
+test('漫展餐饮区提供四种饮品品类', () => {
+  assert.ok(CON.areas.includes('餐饮区'));
+  assert.equal(hasFood(CON), true);
+  assert.deepEqual(CON.food, {
+    verb: '喝', label: '展馆餐饮区', items: ['瓶装水', '冰美式', '热奶茶', '运动饮料'],
+  });
+});
+
 test('能吃能喝的场所：food 只写品类名，绝不写味道', () => {
   const foodVenues = VENUES.filter(hasFood);
   // 不写死是哪几处（加场所时这条不该红），只钉住「至少这三处，且都合规」。

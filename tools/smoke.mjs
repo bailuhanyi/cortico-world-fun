@@ -77,16 +77,16 @@ ok(logged.some(([m]) => /从0开始的肥鱼大冒险已启动/.test(m)), 'start
 
 const names = world.tools().map((t) => t.name).sort();
 // 0.8.0 公共工具契约；数量由 tools-contract.test.mjs 精确钉住。
-const MUST_HAVE = ['fun_go', 'fun_home', 'fun_home_room', 'fun_journal', 'fun_places', 'fun_wander'];
+const MUST_HAVE = ['fun_go', 'fun_home', 'fun_home_room', 'fun_journal', 'fun_place_save', 'fun_places', 'fun_wander'];
 const missing = MUST_HAVE.filter((n) => !names.includes(n));
 ok(!missing.length, `工具都在：${names.join(',')}${missing.length ? `（缺 ${missing.join(',')}）` : ''}`);
 const declared = FUN_TOOL_DECLS.map((t) => t.name);
 ok(names.every((n) => declared.includes(n)), 'tools() 里的每一项都在 FUN_TOOL_DECLS 里');
-// 默认 14 个运行时工具；fun_story 作者工具保留声明但默认隐藏。
-ok(names.length === 14 && names.length === declared.length - 1, `默认 14 个工具（${names.length}/${declared.length}）`);
+// 默认 15 个运行时工具；fun_story 作者工具保留声明但默认隐藏。
+ok(names.length === 15 && names.length === declared.length - 1, `默认 15 个工具（${names.length}/${declared.length}）`);
 const storyOff = new FunWorld({ cfg: { enabled: true, funStoryTextOn: false }, dataDir: dir, timezone: TZ });
 await storyOff.start(host);
-ok(storyOff.tools().length === 8, '关掉文字通道后保留 6 个非故事工具与 2 个故事只读查询');
+ok(storyOff.tools().length === 9, '关掉文字通道后保留 7 个非故事工具与 2 个故事只读查询');
 await storyOff.stop();
 for (const t of world.tools()) {
   ok(typeof t.handler === 'function', `${t.name} 有 handler`);

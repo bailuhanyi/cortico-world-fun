@@ -104,7 +104,12 @@ export class OutingService {
   recommendationLine(pick, detailed = false) {
     const { venue, state, phase, areas, revisitReason } = pick;
     const bits = [`${venue.name}（${[STATE_LABEL[state], phase, CROWD_LABEL[venue.crowd] || '人不少'].filter(Boolean).join('，')}）`];
-    if (detailed) bits.push(`${venue.hours.open}–${venue.hours.close}`);
+    if (detailed) {
+      bits.push(`${venue.hours.open}–${venue.hours.close}`);
+      const nowMin = minutesIn(this.#ctx.getTimezone(), this.#ctx.now());
+      const scenery = descNow(venue, nowMin).split(/[；;。！？.!?]/)[0].replace(/^[^：:]*[：:]/, '').trim();
+      if (scenery) bits.push(`样子：${scenery.length > 60 ? scenery.slice(0, 59) + '…' : scenery}`);
+    }
     if (areas.length && detailed) bits.push(`现在能逛：${areas.slice(0, 5).join('、')}`);
     if (revisitReason) bits.push(revisitReason);
     return `- ${bits.join('；')}`;
@@ -614,6 +619,9 @@ export class OutingService {
     const summary = tripSummary(trip);
     const terse = this.#ctx.getConfig()?.funTerseReceipts === true;
     const lines = [`回家：这一趟在${summary}。`];
+    if (trip.souvenirs?.length && !terse) {
+      lines.push(`买回的纪念品（${trip.souvenirs.join('、')}）已收进纪念册（可用 fun_journal view:"shelf" 查看，也可在「鱼的家」摆件槽位摆出来）。`);
+    }
     if (route) {
       const nextStop = route.stops?.[route.nextIndex];
       if (route.status === 'between' && nextStop) {

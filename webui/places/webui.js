@@ -1,4 +1,4 @@
-import { dom, hasSafeImage, list, pictureData, styleDescription } from './helpers.js';
+import { dom, hasSafeImage, list, pictureData, styleDescription, PLACE_LIMITS, placeTextIssues, placePreviewIssues, placeOpenNow } from './helpers.js';
 import { createMigrationView } from './migration.js';
 import { STYLES } from './styles.js';
 import { SHARED_CSS } from '../shared/styles.js';
@@ -8,6 +8,29 @@ import { base64ToBytes, bytesToBase64, createCoverPng, decodePngTextChunk, encod
 
 const split = (value) => [...new Set(value.split(/[\n，、,；;]+/u).map((item) => item.trim()).filter(Boolean))];
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const placeBundle = (place) => ({ format: 'little-world', version: 1, state: { version: 1, places: [place], homeId: null }, covers: {} });
+function parsePlace(text) {
+  let parsed;
+  try { parsed = JSON.parse(String(text).replace(/^\uFEFF/, '')); }
+  catch { throw new Error('JSON 格式无效，请检查引号、逗号和括号。'); }
+  const imported = parsed?.format === 'little-world' ? parsed.state?.places?.[0] : parsed?.place ?? parsed;
+  if (!imported || typeof imported !== 'object' || Array.isArray(imported)
+    || typeof imported.name !== 'string' || !imported.name.trim()) throw new Error('地点草稿缺少有效的地点名称（name）。');
+  for (const key of ['desc', 'scene', 'kind', 'crowd', 'recommendedOutfit', 'style']) {
+    if (imported[key] != null && typeof imported[key] !== 'string') throw new Error(`地点字段 ${key} 必须是文本。`);
+  }
+  for (const key of ['aliases', 'tags', 'areas', 'souvenirs', 'photoSpots', 'randomEvents']) {
+    if (imported[key] != null && (!Array.isArray(imported[key]) || imported[key].some((item) => typeof item !== 'string'))) {
+      throw new Error(`地点字段 ${key} 必须是文本数组。`);
+    }
+  }
+  if (imported.food != null && (typeof imported.food !== 'object' || Array.isArray(imported.food)
+    || !['吃', '喝'].includes(imported.food.verb) || !Array.isArray(imported.food.items)
+    || imported.food.items.some((item) => typeof item !== 'string'))) throw new Error('地点字段 food 必须包含餐饮类型（吃 / 喝）与文本数组 items。');
+  const fields = ['name', 'aliases', 'tags', 'kind', 'desc', 'style', 'scene', 'relations', 'hours', 'crowd',
+    'recommendedOutfit', 'areas', 'souvenirs', 'photoSpots', 'randomEvents', 'food', 'playable'];
+  return { ...Object.fromEntries(Object.entries(imported).filter(([key]) => fields.includes(key))), name: imported.name.trim() };
+}
 const kinds = { home: '家', around: '附近', frequent: '常去', travel: '旅行', venue: '娱乐场所', place: '普通地点' };
 const kindLabel = (place) => place.kindLabel || kinds[place.kind] || place.kind || (place.playable ? '自填场所' : '普通地点');
 // 分类下拉按大类分组；键是场所的 kind，故事地点单独成组。
@@ -36,6 +59,21 @@ const RAIL_SETTINGS = [
   ['migration', '从小世界迁入'],
 ];
 const BROWSE_VIEWS = ['browse', 'detail', 'edit', 'create', 'cover'];
+const PLACE_TEMPLATES = [
+  ['居家小屋', { name: '我的小屋', kind: 'home', desc: '暖灯照着木桌，柔软的沙发和书架让小屋安静舒适。',
+    areas: ['客厅', '阅读角'], photoSpots: ['花瓶与书架'], souvenirs: ['手绘相片'], style: '温暖水彩' }],
+  ['街角小店', { name: '我的小店', kind: 'food', desc: '木质柜台摆着杯碟，玻璃花瓶映着柔和的光。',
+    areas: ['咖啡吧', '手作展示区'], photoSpots: ['花饰橱窗'], souvenirs: ['手作杯垫'], food: { verb: '喝', items: ['咖啡', '茶'] }, style: '清新水彩' }],
+  ['户外去处', { name: '我的花园', kind: 'park', desc: '草坪铺满阳光，花丛与树荫围着石凳。',
+    areas: ['花圃', '草坪'], photoSpots: ['开花的树'], souvenirs: ['植物明信片'], style: '自然水彩' }],
+];
+const FILTER_CHIPS = [['open', '此刻营业中'], ['food', '能吃喝'], ['souvenirs', '有纪念品'], ['mine', '我的地点']];
+const chipMatch = (place, key, now) => {
+  if (key === 'open') return placeOpenNow(place, now);
+  if (key === 'food') return list(place.food?.items).length > 0;
+  if (key === 'souvenirs') return list(place.souvenirs).length > 0;
+  return place.userPlace === true;
+};
 const quickMatch = (place, quick) => {
   switch (quick) {
     case 'story': return place.storyBound === true;
@@ -59,7 +97,7 @@ export function mountPlaces(ctx) {
     globalThis.URL.revokeObjectURL?.(href); return true;
   };
   const placeCardBytes = (place) => {
-    const bundle = { format: 'little-world', version: 1, state: { version: 1, places: [place], homeId: null }, covers: {} };
+    const bundle = placeBundle(place);
     return encodePngTextChunk(createCoverPng({ title: place.name, subtitle: '从0开始的肥鱼大冒险 · 地点卡' }),
       'cortico-fun-place', bytesToBase64(new TextEncoder().encode(JSON.stringify(bundle))));
   };
@@ -86,7 +124,7 @@ export function mountPlaces(ctx) {
   let busy = false;
   let disposed = false;
   let focusAfterRender = false;
-  let browseFilter = { text: '', kind: '', quick: '' };
+  let browseFilter = { text: '', kind: '', quick: '', chips: [] };
   // 列表 / 卡片是显式切换；宿主给的面板存储（ctx.memo）能记住上次选择。
   let browseMode = ctx.memo?.get('fpl-browse-view', 'list') === 'grid' ? 'grid' : 'list';
   /** 列表封面缩略图：id → data URL（或 null，表示这处没有可用封面）。 */
@@ -94,6 +132,7 @@ export function mountPlaces(ctx) {
   let detailId;
   let detail;
   let editRevision;
+  let createDraft;
   let image;
   let imageError;
   let confirmAction;
@@ -192,9 +231,10 @@ export function mountPlaces(ctx) {
       tell(message);
     }, { write: true });
   }
-  function go(next) {
+  function go(next, draft) {
     if (!live()) return;
     view = next;
+    createDraft = next === 'create' ? draft : undefined;
     editRevision = ['edit', 'create', 'cover', 'settings'].includes(next) ? snapshot?.revision : undefined;
     confirmAction = undefined;
     focusAfterRender = true;
@@ -304,25 +344,74 @@ export function mountPlaces(ctx) {
     }, { class: 'fpl-viewtoggle', 'aria-pressed': 'false' });
     const importFile = node('input', { type: 'file', accept: '.json,.png,application/json,image/png', hidden: true, 'aria-label': '导入地点 JSON 或 PNG 地点卡' });
     const importButton = button('导入地点卡', () => importFile.click(), { class: 'fpl-import' });
+    const importPlace = async (input) => {
+      const result = await call('create', { input, revision: snapshot?.revision });
+      if (!live()) return;
+      accept(result); tell(`已导入地点「${input.name}」。`); render();
+    };
+    const pasteText = node('textarea', { rows: 8, 'aria-label': '地点 JSON 或地点草稿', placeholder: '{ "name": "河畔书店", "desc": "窗边总有阳光。", "areas": ["阅读区"] }', spellcheck: 'false' });
+    const pasteEdit = node('div', { role: 'tabpanel', id: 'fpl-paste-edit', 'aria-labelledby': 'fpl-tab-edit' },
+      field('地点 JSON 或地点草稿', pasteText, '支持 little-world 地点卡（取第一个地点）、单个地点对象或 { "place": { … } }。'));
+    const pastePreview = node('div', { class: 'fpl-stack', role: 'tabpanel', id: 'fpl-paste-preview', 'aria-labelledby': 'fpl-tab-preview', 'aria-live': 'polite' });
+    const showPasteTab = (preview) => {
+      pasteEdit.hidden = preview;
+      pastePreview.hidden = !preview;
+      for (const [tab, selected] of [[editTab, !preview], [previewTab, preview]]) {
+        tab.setAttribute('aria-selected', String(selected));
+        tab.setAttribute('tabindex', selected ? '0' : '-1');
+      }
+      if (!preview) return;
+      try {
+        const draft = parsePlace(pasteText.value);
+        const issues = placePreviewIssues(draft);
+        pastePreview.replaceChildren(node('article', { class: 'fpl-card fpl-stack' },
+          node('h4', {}, draft.name), note(`分类：${kindLabel(draft)} · 可逛项目：${list(draft.areas).length} 项`),
+          note(`餐饮项：${list(draft.food?.items).join('、') || '无'}`), draft.desc ? note(draft.desc) : null,
+          issues.length ? node('div', { class: 'fpl-error', role: 'alert' }, node('p', {}, '校验提示：'),
+            node('ul', {}, issues.map((issue) => node('li', {}, issue)))) : note('未发现超长或方向词；保存时仍由后端最终校验。')));
+      } catch (error) {
+        pastePreview.replaceChildren(node('p', { class: 'fpl-error', role: 'alert' }, error.message));
+      }
+    };
+    const editTab = button('编辑', () => showPasteTab(false), { role: 'tab', id: 'fpl-tab-edit', 'aria-controls': 'fpl-paste-edit' });
+    const previewTab = button('预览', () => showPasteTab(true), { role: 'tab', id: 'fpl-tab-preview', 'aria-controls': 'fpl-paste-preview' });
+    const pasteTabs = node('div', { class: 'fpl-tabs', role: 'tablist', 'aria-label': '粘贴导入模式' }, editTab, previewTab);
+    pasteTabs.addEventListener('keydown', (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const preview = event.key === 'End' || (event.key !== 'Home' && previewTab.getAttribute('aria-selected') !== 'true');
+      showPasteTab(preview);
+      (preview ? previewTab : editTab).focus();
+    });
+    showPasteTab(false);
+    const pastePanel = node('section', { class: 'fpl-card fpl-stack fpl-paste', 'aria-label': '粘贴导入地点' },
+      pasteTabs, pasteEdit, pastePreview,
+      row(button('直接导入', () => void run(() => importPlace(parsePlace(pasteText.value)), { write: true }), { class: 'fpl-primary' }),
+        button('填入新建表单', () => void run(async () => {
+          const draft = parsePlace(pasteText.value);
+          go('create', draft);
+          tell('已填入新建表单，微调后点击「添加地点」保存。');
+        })),
+        button('取消粘贴', () => { pastePanel.hidden = true; pasteButton.setAttribute('aria-expanded', 'false'); pasteButton.focus(); })));
+    pastePanel.hidden = true;
+    const pasteButton = button('粘贴导入', () => {
+      pastePanel.hidden = !pastePanel.hidden;
+      pasteButton.setAttribute('aria-expanded', String(!pastePanel.hidden));
+      if (!pastePanel.hidden) { showPasteTab(false); pasteText.focus(); }
+    }, { class: 'fpl-import', 'aria-expanded': 'false' });
     importFile.addEventListener('change', () => {
       const file = importFile.files?.[0]; importFile.value = '';
       if (!file) return;
       void run(async () => {
-        let parsed;
+        let text;
         try {
           if (String(file.type).toLowerCase() === 'image/png' || /\.png$/iu.test(file.name)) {
             const encoded = decodePngTextChunk(new Uint8Array(await file.arrayBuffer()), 'cortico-fun-place');
             if (!encoded) throw new Error('这张 PNG 没有地点卡元数据。');
-            parsed = JSON.parse(new TextDecoder().decode(base64ToBytes(encoded)));
-          } else parsed = JSON.parse(String(await file.text()).replace(/^\uFEFF/, ''));
+            text = new TextDecoder().decode(base64ToBytes(encoded));
+          } else text = await file.text();
         } catch (error) { throw new Error(error?.message || '地点卡文件无法读取。'); }
-        const imported = parsed?.format === 'little-world' ? parsed.state?.places?.[0] : parsed?.place ?? parsed;
-        if (!imported || typeof imported !== 'object' || !String(imported.name || '').trim()) throw new Error('地点卡缺少地点名称。');
-        const input = { ...imported };
-        delete input.id; delete input.cover; delete input.coverFocus;
-        delete input.kindLabel; delete input.storyBound; delete input.userPlace; delete input.effectiveStyle; delete input.isHome;
-        const result = await call('create', { input, revision: snapshot?.revision });
-        accept(result); tell(`已导入地点「${imported.name}」。`); render();
+        await importPlace(parsePlace(text));
       }, { write: true });
     });
     const paintView = () => {
@@ -334,15 +423,17 @@ export function mountPlaces(ctx) {
     };
     const display = () => {
       const query = browseFilter.text.trim().toLocaleLowerCase();
+      const now = new Date();
       const matches = places().filter((place) => quickMatch(place, browseFilter.quick)
+        && browseFilter.chips.every((key) => chipMatch(place, key, now))
         && (!browseFilter.kind || categoryValue(place) === browseFilter.kind)
         && (!query || [place.name, place.desc, ...list(place.aliases), ...list(place.tags)].some((text) => String(text ?? '').toLocaleLowerCase().includes(query))));
-      const filtered = browseFilter.quick || browseFilter.kind || browseFilter.text.trim();
+      const filtered = browseFilter.quick || browseFilter.kind || browseFilter.text.trim() || browseFilter.chips.length;
       count.textContent = filtered ? `${matches.length} 处地点（共 ${places().length} 处）` : `${matches.length} 处地点 · 按分类浏览`;
       const empty = () => createEmptyState({ doc: document, title: '没有符合条件的地点。',
         description: filtered ? '试试清除筛选，或者把喜欢的新地方加进来。' : '从一处喜欢的地方开始，写下名字和一句介绍就好。',
         actionLabel: filtered ? '清除筛选' : '添加地点', onAction: () => {
-          browseFilter = { text: '', kind: '', quick: '' }; go(filtered ? 'browse' : 'create');
+          browseFilter = { text: '', kind: '', quick: '', chips: [] }; go(filtered ? 'browse' : 'create');
         } });
       const rows = matches.map(browseMode === 'grid' ? thumbnail : listRow);
       listResults.replaceChildren(...(browseMode === 'list' ? (rows.length ? rows.map((entry) => entry.rowNode) : [empty()]) : []));
@@ -352,10 +443,20 @@ export function mountPlaces(ctx) {
     };
     search.addEventListener('input', () => { browseFilter.text = search.value; display(); });
     category.addEventListener('change', () => { browseFilter.kind = category.value; display(); });
+    const chips = node('div', { class: 'fpl-filters', role: 'group', 'aria-label': '快捷筛选' }, FILTER_CHIPS.map(([key, label]) => {
+      const toggle = button(label, () => {
+        browseFilter.chips = browseFilter.chips.includes(key) ? browseFilter.chips.filter((item) => item !== key) : [...browseFilter.chips, key];
+        toggle.setAttribute('aria-pressed', String(browseFilter.chips.includes(key)));
+        display();
+      }, { class: 'fpl-chip-toggle', 'aria-pressed': String(browseFilter.chips.includes(key)) });
+      return toggle;
+    }));
     display();
     return node('section', { class: 'fpl-stack' },
       node('div', { class: 'fpl-toolbar' }, node('label', { class: 'fpl-search' }, search), category),
-      node('div', { class: 'fpl-panehead' }, count, viewToggle, importButton, importFile),
+      chips,
+      node('div', { class: 'fpl-panehead' }, count, viewToggle, importButton, pasteButton, importFile),
+      pastePanel,
       listResults, tileResults,
       node('p', { class: 'fpl-pane-hint' }, '有「能逛的」就是可玩场所，留空也能作为地点保留。'));
   }
@@ -460,8 +561,17 @@ export function mountPlaces(ctx) {
       ? node('div', { class: 'fpl-stack' }, node('h4', {}, place.food.verb === '喝' ? '能喝的' : '能吃的'),
         row(place.food.items.map(chip)))
       : null;
+    const diffValue = (value) => value == null ? '（未设置）' : typeof value === 'string' ? value || '（空）' : JSON.stringify(value, null, 2);
+    const diff = place.preset && place.overridden && Array.isArray(place.overrideDiff) && place.overrideDiff.length
+      ? node('details', { class: 'fpl-diff' }, node('summary', {}, '查看改动（Diff）'),
+        place.overrideDiff.filter((entry) => entry && typeof entry === 'object').map((entry) =>
+          node('section', { class: 'fpl-diff-field' }, node('h4', {}, entry.label || entry.field || entry.key || '字段'),
+            node('pre', { class: 'fpl-diff-before' }, `- 原预设：${diffValue(Object.hasOwn(entry, 'before') ? entry.before : entry.original)}`),
+            node('pre', { class: 'fpl-diff-after' }, `+ 我的修改：${diffValue(Object.hasOwn(entry, 'after') ? entry.after : entry.current)}`))))
+      : null;
     return node('section', { class: 'fpl-card fpl-stack' }, row(node('h3', { tabindex: -1 }, place.name), ...facts.map(chip)),
       coverPreview(place), node('p', { class: 'fpl-wrap' }, place.desc || '还没有地点描写。'),
+      diff,
       node('div', { class: 'fpl-stack' },
         note(`开放时间：${place.hours?.open || '—'}–${place.hours?.close || '—'} · ${CROWD_LABEL[place.crowd] ?? '人不算多'}`),
         place.recommendedOutfit ? note(`推荐穿搭：${place.recommendedOutfit}`) : null,
@@ -481,35 +591,49 @@ export function mountPlaces(ctx) {
         button('导出地点卡 (PNG)', () => {
           if (!downloadBytes(placeCardBytes(place), `${place.id || 'place-card'}.png`, 'image/png')) tell('当前环境不支持下载 PNG 地点卡。', true);
         }),
+        button('导出 JSON', () => {
+          const bytes = new TextEncoder().encode(JSON.stringify(placeBundle(place), null, 2));
+          if (!downloadBytes(bytes, `${place.name}.json`, 'application/json;charset=utf-8')) tell('当前环境不支持下载 JSON。', true);
+        }),
         isHome(place) ? confirm('取消住所', `取消把「${place.name}」设为住所？`, () => submit('setHome', { id: null }, '已取消住所。', () => { detail = find(place.id) ?? detail; render(); }))
           : confirm('设为住所', `将「${place.name}」设为住所？当前出游位置会保持原样。`, () => submit('setHome', { id: place.id }, '已更新住所。', () => { detail = find(place.id) ?? detail; render(); })),
         !place.preset ? confirm('删除这处', `删除「${place.name}」？它会从地点表里移除，历史行程与回忆不受影响。`, () => submit('remove', { id: place.id }, '已删除地点。', () => { detail = undefined; detailId = undefined; go('browse'); })) : null,
         place.preset && place.overridden ? confirm('恢复预设', `把「${place.name}」恢复成预设？你改过的字段会丢掉。`, () => submit('reset', { id: place.id }, '已恢复预设。', async () => { await readDetail(place.id); render(); })) : null,
         button('返回浏览', () => go('browse'))));
   }
-  function editor(place) {
+  function editor(place, draft) {
     // 预设的分类和场景名是内置定义的一部分（覆盖层只开放叙事/场所字段），这里锁住。
     const locked = Boolean(place?.preset);
-    const name = node('input', { value: place?.name || '', required: true, maxlength: 40 });
-    const aliases = node('input', { value: list(place?.aliases).join('、') });
-    const kind = node('input', { value: place?.kind || '', placeholder: '例如：附近', maxlength: 40, ...(locked ? { readonly: '' } : {}) });
-    const desc = node('textarea', { rows: place ? 4 : 2, maxlength: 400, required: !place,
-      placeholder: '例如：一间临河的小书店，窗边总有阳光。' }, place?.desc || '');
-    const tags = node('input', { value: list(place?.tags).join('、') });
-    const scene = node('input', { value: place?.scene || '', maxlength: 40, ...(locked ? { readonly: '' } : {}) });
-    const open = node('input', { value: place?.hours?.open || '09:00', placeholder: 'HH:MM', maxlength: 5 });
-    const close = node('input', { value: place?.hours?.close || '21:00', placeholder: 'HH:MM', maxlength: 5 });
+    const source = place ?? draft;
+    const setHome = node('input', { type: 'checkbox', checked: false, 'aria-label': '顺便设为住所' });
+    const name = node('input', { value: source?.name || '', required: true });
+    const aliases = node('input', { value: list(source?.aliases).join('、') });
+    const kind = node('input', { value: source?.kind || '', placeholder: '例如：附近', maxlength: 40, ...(locked ? { readonly: '' } : {}) });
+    const desc = node('textarea', { rows: place ? 4 : 2, required: !place,
+      placeholder: '例如：一间临河的小书店，窗边总有阳光。' }, source?.desc || '');
+    const tags = node('input', { value: list(source?.tags).join('、') });
+    const scene = node('input', { value: source?.scene || '', maxlength: 40, ...(locked ? { readonly: '' } : {}) });
+    const open = node('input', { value: source?.hours?.open || '09:00', placeholder: 'HH:MM', maxlength: 5 });
+    const close = node('input', { value: source?.hours?.close || '21:00', placeholder: 'HH:MM', maxlength: 5 });
     const crowd = node('select', {}, option('quiet', '人不多'), option('normal', '人不算多'), option('packed', '人很多'));
-    crowd.value = place?.crowd ?? 'normal';
-    const outfit = node('input', { value: place?.recommendedOutfit || '', maxlength: 40, placeholder: '可选，例如「外出外套」' });
-    const areas = node('textarea', { rows: 4, placeholder: '一行一处，至少一处才算能逛的场所' }, lines(place?.areas));
-    const souvenirs = node('textarea', { rows: 2, placeholder: '一行一样' }, lines(place?.souvenirs));
-    const photoSpots = node('textarea', { rows: 2, placeholder: '一行一处' }, lines(place?.photoSpots));
-    const randomEvents = node('textarea', { rows: 2, placeholder: '一行一条，可选' }, lines(place?.randomEvents));
+    crowd.value = source?.crowd ?? 'normal';
+    const outfit = node('input', { value: source?.recommendedOutfit || '', maxlength: 40, placeholder: '可选，例如「外出外套」' });
+    const areas = node('textarea', { rows: 4, placeholder: '一行一处，至少一处才算能逛的场所' }, lines(source?.areas));
+    const souvenirs = node('textarea', { rows: 2, placeholder: '一行一样' }, lines(source?.souvenirs));
+    const photoSpots = node('textarea', { rows: 2, placeholder: '一行一处' }, lines(source?.photoSpots));
+    const randomEvents = node('textarea', { rows: 2, placeholder: '一行一条，可选' }, lines(source?.randomEvents));
     const foodVerb = node('select', {}, option('none', '没有'), option('喝', '喝的'), option('吃', '吃的'));
-    foodVerb.value = place?.food?.verb === '喝' ? '喝' : (place?.food?.verb === '吃' ? '吃' : 'none');
-    const foodItems = node('textarea', { rows: 2, placeholder: '品类名，一行一样；别写味道' }, lines(place?.food?.items));
-    const style = node('textarea', { rows: 2, maxlength: 160 }, place?.style || '');
+    foodVerb.value = source?.food?.verb === '喝' ? '喝' : (source?.food?.verb === '吃' ? '吃' : 'none');
+    const foodItems = node('textarea', { rows: 2, placeholder: '品类名，一行一样；别写味道' }, lines(source?.food?.items));
+    const style = node('textarea', { rows: 2 }, source?.style || '');
+    const validation = new Map();
+    const countedField = (label, control, key, hint) => {
+      const counter = node('span', { class: 'fpl-counter', id: `fpl-${key}-count` });
+      const message = node('span', { class: 'fpl-error', id: `fpl-${key}-issues`, 'aria-live': 'polite' });
+      control.setAttribute('aria-describedby', `fpl-${key}-count fpl-${key}-issues`);
+      validation.set(key, { control, counter, message });
+      return field(label, [control, counter, message], hint);
+    };
     const relations = node('div', { class: 'fpl-stack' });
     const relationRows = [];
     const addRelation = (existing) => {
@@ -525,7 +649,7 @@ export function mountPlaces(ctx) {
       return target;
     };
     const addButton = button('添加地点关联', () => addRelation()?.focus(), { disabled: !places().some((item) => item.id !== place?.id) });
-    for (const existing of list(place?.relations)) addRelation(existing);
+    for (const existing of list(source?.relations)) addRelation(existing);
 
     // 四组控件只建一次，切组只切显隐：未保存的内容不会因为换组丢掉。
     let group = 0;
@@ -546,14 +670,20 @@ export function mountPlaces(ctx) {
     // 草稿是否与载入值不同：只用来提示，不阻止保存（服务端仍会校验）。
     const controls = () => ({ name, aliases, tags, desc, scene, kind, open, close, crowd, outfit, areas, souvenirs,
       photoSpots, randomEvents, foodVerb, foodItems, style, relationRows });
-    const initial = JSON.stringify(editorValues(place));
-    const dirty = () => JSON.stringify(editorValues(place, controls())) !== initial;
+    const initial = JSON.stringify(editorValues(place, controls()));
+    const dirty = () => setHome.checked || JSON.stringify(editorValues(place, controls())) !== initial;
     function paint() {
       for (const [index, panel] of panels.entries()) panel.hidden = Boolean(place) && index !== group;
       headTitle.textContent = GROUPS[group][0];
       headNote.textContent = GROUPS[group][1];
       statusText.textContent = dirty() ? '有未保存的修改' : '还没有改动';
       statusLine.setAttribute('data-dirty', String(dirty()));
+      for (const [key, { control, counter, message }] of validation) {
+        counter.textContent = `${Array.from(control.value).length} / ${PLACE_LIMITS[key]}`;
+        const issues = placeTextIssues(control.value, key);
+        message.textContent = issues.join('；');
+        control.setAttribute('aria-invalid', String(issues.length > 0));
+      }
     }
     nav.append(...GROUPS.map(([label], index) => button(`${index + 1}. ${label}`, () => { group = index; paint(); }, { 'aria-current': group === index ? 'page' : null })));
 
@@ -589,19 +719,26 @@ export function mountPlaces(ctx) {
       };
       if (!locked) venue.kind = kind.value.trim();
       const values = { venue, style: style.value.trim(), relations: relationValues };
+      const makeHome = !place && setHome.checked;
       void submit(place ? 'update' : 'create', place ? { id: place.id, patch: values } : { input: { ...venue, style: values.style, relations: values.relations } },
-        place ? '已保存地点。' : '已添加地点。', async (result) => {
+        place ? '已保存地点。' : makeHome ? '已添加地点并设为住所。' : '已添加地点。', async (result) => {
           const id = place?.id ?? result.place?.id ?? result.id;
           if (!id) { go('browse'); return; }
+          let homeError;
+          if (makeHome) {
+            try { accept(await call('setHome', { id, revision: snapshot?.revision })); }
+            catch (error) { homeError = new Error(`地点已添加，但设为住所失败：${error?.message || '请稍后在详情页重试。'}`); }
+          }
           await readDetail(id);
           if (live()) { detailId = id; go('detail'); }
+          if (homeError) throw homeError;
         });
     } });
 
     body.append(
       groupPanel(0,
-        node('div', { class: 'fpl-grid' }, place ? field('名字', name) : null, field('别名', aliases, '用顿号或逗号分隔。'), field('分类', kind, locked ? '预设分类由内置定义决定。' : null), field('标签', tags, '用顿号或逗号分隔。')),
-        place ? field('描写', desc, '只写空间与陈设，别写她在干什么。') : null,
+        node('div', { class: 'fpl-grid' }, place ? countedField('名字', name, 'name') : null, field('别名', aliases, '用顿号或逗号分隔。'), field('分类', kind, locked ? '预设分类由内置定义决定。' : null), field('标签', tags, '用顿号或逗号分隔。')),
+        place ? countedField('描写', desc, 'desc', '只写空间与陈设，别写她在干什么。') : null,
         field('场景名（可选）', scene, locked ? '预设的场景名由内置素材决定。' : '素材库里的正名；不知道就留空。'),
         locked ? note('这是预设地点：改名、描写、时间、能逛的、纪念品这些会存成覆盖层，预设本身不动；分类和场景名由内置定义决定。') : null),
       groupPanel(1,
@@ -611,7 +748,7 @@ export function mountPlaces(ctx) {
         field('可能碰上的小事', randomEvents),
         node('div', { class: 'fpl-grid' }, field('能吃能喝', foodVerb), field('能吃能喝的品类', foodItems, '只写品类名，味道归「鱼的每一天」。'))),
       groupPanel(2,
-        field('地点画风', style, '留空时使用全局默认画风。画风更新后，封面仍使用已保存的图片。'),
+        countedField('地点画风', style, 'style', '留空时使用全局默认画风。画风更新后，封面仍使用已保存的图片。'),
         note('封面在浏览列表里打开一处地点后点「编辑封面」上传；这里只改画风。')),
       groupPanel(3,
         note('以文字记录两处地点的联系，不生成路线或距离。'),
@@ -621,20 +758,49 @@ export function mountPlaces(ctx) {
     if (!place) {
       for (const panel of panels) { panel.remove(); more.append(panel); }
       body.replaceChildren(node('section', { class: 'fpl-formgroup fpl-stack' },
-        field('地点名称（必填）', name), field('一句话介绍（必填）', desc, '写写这里的空间与陈设。')), more);
+        countedField('地点名称（必填）', name, 'name'), countedField('一句话介绍（必填）', desc, 'desc', '写写这里的空间与陈设。')), more);
       form.addEventListener('invalid', () => { more.open = true; }, true);
     }
 
-    for (const control of [name, aliases, tags, desc, scene, kind, open, close, crowd, outfit, areas, souvenirs, photoSpots, randomEvents, foodVerb, foodItems, style]) {
+    for (const control of [name, aliases, tags, desc, scene, kind, open, close, crowd, outfit, areas, souvenirs, photoSpots, randomEvents, foodVerb, foodItems, style, setHome]) {
       control.addEventListener?.('input', paint);
       control.addEventListener?.('change', paint);
     }
 
     savebar.append(statusLine,
+      !place ? node('label', { class: 'fpl-check fpl-home-check' }, setHome, '顺便设为住所') : null,
       row(node('button', { type: 'submit', class: 'fpl-primary' }, place ? '保存地点' : '添加地点'),
         place?.preset && place.overridden ? button('恢复预设', () => confirm('恢复预设', `把「${place.name}」恢复成预设？你改过的字段会丢掉。`, () => submit('reset', { id: place.id }, '已恢复预设。', async () => { await readDetail(place.id); render(); }))) : null,
         !place?.preset && place ? button('删除这处', () => confirm('删除这处', `删除「${place.name}」？它会从地点表里移除，历史行程与回忆不受影响。`, () => submit('remove', { id: place.id }, '已删除地点。', () => { detail = undefined; detailId = undefined; go('browse'); }))) : null,
         button('取消编辑', () => go(place ? 'detail' : 'browse'))));
+    if (!place) {
+      const templateConfirm = node('div', { class: 'fpl-notice fpl-stack', role: 'status' });
+      templateConfirm.hidden = true;
+      const applyTemplate = (draft) => {
+        for (const [key, control] of Object.entries({ name, aliases, tags, desc, scene, kind, crowd, areas, souvenirs, photoSpots, randomEvents, style })) {
+          const value = draft[key] ?? (key === 'crowd' ? 'normal' : '');
+          control.value = Array.isArray(value) ? value.join('\n') : value;
+        }
+        open.value = '09:00'; close.value = '21:00'; outfit.value = '';
+        foodVerb.value = draft.food?.verb ?? 'none'; foodItems.value = lines(draft.food?.items);
+        relationRows.splice(0); relations.replaceChildren(); setHome.checked = false;
+        templateConfirm.hidden = true;
+        paint(); name.focus();
+      };
+      const templates = node('section', { class: 'fpl-card fpl-stack', 'aria-label': '地点模板' }, node('h4', {}, '地点模板'),
+        note('填入可修改的骨架，检查后再保存。'), row(PLACE_TEMPLATES.map(([label, draft]) => {
+          const pick = button(label, () => {
+            if (!dirty()) { applyTemplate(draft); return; }
+            templateConfirm.hidden = false;
+            const apply = button('确认使用模板', () => applyTemplate(draft), { class: 'fpl-primary' });
+            templateConfirm.replaceChildren(node('p', {}, `当前表单有未保存的修改。使用「${label}」将替换表单内容。`),
+              row(apply, button('保留当前内容', () => { templateConfirm.hidden = true; pick.focus(); })));
+            apply.focus();
+          });
+          return pick;
+        })), templateConfirm);
+      form.append(templates);
+    }
     form.append(body, savebar);
 
     const wrapper = node('div', { class: place ? 'fpl-editor' : 'fpl-create fpl-stack' },
@@ -744,7 +910,7 @@ export function mountPlaces(ctx) {
     const browsing = BROWSE_VIEWS.includes(view);
     const counts = new Map(RAIL_FILTERS.map(([key]) => [key, snapshot ? places().filter((place) => quickMatch(place, key)).length : '—']));
     railFilters.replaceChildren(...RAIL_FILTERS.map(([key, label]) => railButton(label, counts.get(key),
-      browsing && browseFilter.quick === key, () => { tell(); browseFilter.quick = key; browseFilter.text = ''; browseFilter.kind = ''; go('browse'); })));
+      browsing && browseFilter.quick === key, () => { tell(); browseFilter.quick = key; go('browse'); })));
     railSettings.replaceChildren(
       ...RAIL_SETTINGS.map(([id, label]) => node('button', {
         type: 'button', class: `fpl-rail-set${view === id ? ' on' : ''}`, 'aria-current': view === id ? 'true' : null,
@@ -761,7 +927,7 @@ export function mountPlaces(ctx) {
     else if (view === 'settings') contents = settings();
     else if (view === 'artwork') contents = artworkView();
     else if (view === 'migration') contents = migration.render();
-    else if (view === 'create') contents = editor();
+    else if (view === 'create') contents = editor(undefined, createDraft);
     else if (view === 'edit' && detail) contents = editor(detail);
     else if (view === 'cover' && detail) contents = coverEditor(detail);
     else if (view === 'detail' && detail) contents = describePlace(detail);

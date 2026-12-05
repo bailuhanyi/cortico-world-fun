@@ -1,5 +1,42 @@
 export const list = (value) => Array.isArray(value) ? value : [];
 
+export const PLACE_LIMITS = { name: 40, desc: 400, style: 160, scene: 40, kind: 40, aliases: 40, tags: 24, note: 80 };
+export const DIRECTION_PATTERN = /路线|导航|坐标|左转|右转|距离|路程|公里|千米|几分钟|[\d一二三四五六七八九十百几]+\s*(?:米|分钟|小时)|(?:向|往|朝|正)[东西南北]|[东西南北](?:侧|面|边|方)|(?:左|右)(?:侧|边|面)|\b(?:routes?|navigation|coordinates?|distance|east|west|north|south)\b/i;
+
+export function placeTextIssues(value, key) {
+  const text = String(value ?? '').replace(/\s+/gu, ' ').trim();
+  const issues = [];
+  if (PLACE_LIMITS[key] && Array.from(text).length > PLACE_LIMITS[key]) issues.push(`超过 ${PLACE_LIMITS[key]} 字上限`);
+  if (DIRECTION_PATTERN.test(text)) issues.push('含方向或路线词，请改为空间与陈设描写');
+  return issues;
+}
+
+export function placePreviewIssues(place) {
+  const issues = [];
+  const visit = (value, path, key) => {
+    if (typeof value === 'string') issues.push(...placeTextIssues(value, key).map((issue) => `${path}：${issue}`));
+    else if (Array.isArray(value)) value.forEach((item, index) => visit(item, `${path}[${index + 1}]`, key));
+    else if (value && typeof value === 'object') {
+      for (const [child, entry] of Object.entries(value)) visit(entry, path ? `${path}.${child}` : child, child);
+    }
+  };
+  visit(place, '', '');
+  return issues;
+}
+
+export function placeOpenNow(place, now = new Date()) {
+  const minutes = (value) => {
+    if (typeof value !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
+    const [hour, minute] = value.split(':').map(Number);
+    return hour * 60 + minute;
+  };
+  const open = minutes(place.hours?.open);
+  const close = minutes(place.hours?.close);
+  if (open === null || close === null) return true;
+  const current = now.getHours() * 60 + now.getMinutes();
+  return close <= open ? current >= open || current < close : current >= open && current < close;
+}
+
 export function dom(document) {
   function node(tag, attributes, ...children) {
     const element = document.createElement(tag);

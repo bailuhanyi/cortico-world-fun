@@ -48,6 +48,20 @@ export const STYLES = `
 .fpl input:not([type=checkbox]), .fpl textarea, .fpl select { width: 100%; }
 .fpl input[type=range], .fpl input[type=checkbox] { accent-color: var(--fpl-accent); }
 .fpl textarea { resize: vertical; }
+.fpl-paste textarea { min-height: 180px; font-family: ui-monospace, monospace; font-size: 13px; }
+.fpl-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--fpl-line); padding-bottom: 6px; }
+.fpl .fpl-tabs [aria-selected=true] { background: var(--fpl-soft); border-color: var(--fpl-accent); font-weight: 600; }
+.fpl-counter { justify-self: end; color: var(--fpl-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.fpl [aria-invalid=true] { border-color: var(--destructive, #ae4141); }
+.fpl-field .fpl-error { font-size: 12px; font-weight: 400; }
+.fpl-diff { border: 1px solid var(--fpl-line); border-radius: 8px; overflow: hidden; }
+.fpl-diff summary, .fpl-diff h4 { padding: 8px 12px; background: var(--fpl-soft); }
+.fpl-diff-field { border-top: 1px solid var(--fpl-line); }
+.fpl-diff pre { margin: 0; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.7 ui-monospace, monospace; }
+.fpl-diff-before { background: #ffebe9; color: #82071e; }
+.fpl-diff-after { background: #dafbe1; color: #116329; }
+.fpl .fpl-home-check { align-items: center; cursor: pointer; }
+.fpl-home-check input { width: 18px; height: 18px; margin: 0; }
 .fpl button { cursor: pointer; }
 .fpl button:hover:not(:disabled), .fpl button[aria-current=page] { border-color: var(--fpl-accent); background: var(--fpl-soft); }
 .fpl button.fpl-primary { background: var(--fpl-primary); border-color: var(--fpl-primary); color: var(--fpl-primary-ink); font-weight: 600; }
@@ -115,7 +129,7 @@ export const STYLES = `
 .fpl-search { display: flex; align-items: center; flex: 1; min-width: 0; }
 .fpl-search input { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--fpl-line); border-radius: 9px; background: var(--fpl-card); }
 .fpl-toolbar select { flex: none; width: 132px; max-width: 100%; padding: 9px 10px; border: 1px solid var(--fpl-line); border-radius: 9px; background: var(--fpl-card); }
-.fpl-panehead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.fpl-panehead { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
 .fpl-pane-count { margin: 0; font-size: 11px; color: var(--fpl-muted); }
 .fpl-viewtoggle { min-height: 0; padding: 4px 8px; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--fpl-muted); font-size: 11.5px; }
 .fpl button.fpl-viewtoggle { border-color: transparent; background: none; }

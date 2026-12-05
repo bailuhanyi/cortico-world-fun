@@ -41,10 +41,12 @@ async function mountHomePanel(t, prepare, options = {}) {
   const root = document.createElement('div');
   const calls = [];
   let pending = 0;
+  let tick;
   const mounted = mountHome({
     root,
+    pageId: options.pageId,
     signal: { aborted: false, addEventListener() {}, removeEventListener() {} },
-    interval() { return { dispose() {} }; },
+    interval(callback) { tick = callback; return { dispose() {} }; },
     async invoke(method, args) {
       calls.push({ method, args });
       pending += 1;
@@ -72,7 +74,7 @@ async function mountHomePanel(t, prepare, options = {}) {
     assert.ok(found, `找不到按钮：${label}`);
     return found;
   };
-  return { root, calls, mounted, button, buttons, settle, document, clock, dir, world };
+  return { root, calls, mounted, button, buttons, settle, document, clock, dir, world, tick: () => tick() };
 }
 
 function decorate(h, tab = '摆件与心愿') {
@@ -82,6 +84,55 @@ function decorate(h, tab = '摆件与心愿') {
 }
 
 const poseButtons = (h) => h.root.querySelectorAll('div').find((node) => node.className === 'fhm-pose-pop').querySelectorAll('button');
+
+for (const pageId of [undefined, '', 'world:鱼的家 /?#']) {
+  test(`HUD 显示当前住所并使用宿主哈希链接：${JSON.stringify(pageId)}`, async (t) => {
+    const h = await mountHomePanel(t, async ({ world }) => {
+      const locations = await world.webUi().invoke('locations', 'list', []);
+      const result = await world.webUi().invoke('locations', 'setHome', [{ id: locations.places[0].id, revision: locations.revision }]);
+      assert.equal(result.ok, true, result.error);
+    }, { pageId });
+    const snapshot = await h.world.webUi().invoke('home', 'state', []);
+    assert.ok(snapshot.place?.name);
+    const hud = h.root.querySelectorAll('div').find((node) => node.className === 'fhm-hud');
+    const link = hud.querySelector('a');
+    assert.equal(link.textContent, `住所：${snapshot.place.name}`);
+    assert.equal(link.getAttribute('href'), `#/provider/${encodeURIComponent(pageId || 'world:fun')}/outing`);
+    assert.equal(link.getAttribute('aria-label'), `住所：${snapshot.place.name}，前往出游 / 地点册`);
+    assert.equal(link.getAttribute('title'), `住所：${snapshot.place.name} · 前往出游 / 地点册`);
+    assert.equal(hud.querySelector('strong').textContent, '鱼的家');
+    assert.equal(hud.querySelectorAll('p').find((node) => node.className === 'fhm-place').textContent, '在家');
+  });
+}
+
+test('HUD 未设住所时只显示轻量选择链接，轮询同步住所切换与清空', async (t) => {
+  const h = await mountHomePanel(t, async ({ world }) => {
+    const result = await world.webUi().invoke('locations', 'setHome', [{ id: null, revision: 0 }]);
+    assert.equal(result.ok, true);
+  });
+  const hud = () => h.root.querySelectorAll('div').find((node) => node.className === 'fhm-hud');
+  const link = () => hud().querySelector('a');
+  assert.equal((await h.world.webUi().invoke('home', 'state', [])).place, null);
+  assert.equal(link().textContent, '去选一处住所');
+  assert.equal(link().getAttribute('href'), '#/provider/world%3Afun/outing');
+  assert.doesNotMatch(hud().textContent, /住所：|null|undefined|还没设住所/);
+  const locations = await h.world.webUi().invoke('locations', 'list', []);
+  const residence = locations.places.find((place) => place.name === '家（底边小屋）') ?? locations.places[0];
+  const selected = await h.world.webUi().invoke('locations', 'setHome', [{ id: residence.id, revision: locations.revision }]);
+  assert.equal(selected.ok, true);
+  await h.tick();
+  assert.equal(link().textContent, `住所：${residence.name}`);
+  await h.world.tools().find((tool) => tool.name === 'fun_go').handler({ place: '海洋馆' });
+  await h.tick();
+  assert.equal(link().textContent, `住所：${residence.name}`);
+  assert.match(hud().textContent, /去海洋馆逛着了/);
+  const cleared = await h.world.webUi().invoke('locations', 'setHome', [{ id: null, revision: selected.revision }]);
+  assert.equal(cleared.ok, true);
+  await h.tick();
+  assert.equal(link().textContent, '去选一处住所');
+  assert.equal(link().getAttribute('href'), '#/provider/world%3Afun/outing');
+  assert.doesNotMatch(hud().textContent, /住所：|底边小屋/);
+});
 
 test('没上传素材也能打开：内置插画房间、十个活动、时段默认活动', async (t) => {
   const h = await mountHomePanel(t);

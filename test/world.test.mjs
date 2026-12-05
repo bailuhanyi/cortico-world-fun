@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DEFAULTS } from '../src/config.js';
 import { FunWorld } from '../src/world.js';
 import { VENUES } from '../src/venues.js';
+import { OutingService } from '../src/outing-service.js';
 import funDefinition from '../src/definition.js';
 import { cleanupAll, tempDir, trackWorld } from './tmp.mjs';
 
@@ -209,7 +210,7 @@ test('outingGo 缺少、拒绝或抛错的 pushEvent 不破坏已保存的出游
   }
 });
 
-test('出游回执：关闭或省略开关逐字节兼容，开启保留契约且达到长度目标', async () => {
+test('出游回执：长版仅增加纪念品收尾，精简版保留契约且达到长度目标', async () => {
   const fixtures = JSON.parse(await readFile(new URL('./fixtures/outing-receipts.json', import.meta.url), 'utf8'));
   for (const fixture of fixtures) {
     const venue = VENUES.find(({ id }) => id === fixture.place);
@@ -222,7 +223,14 @@ test('出游回执：关闭或省略开关逐字节兼容，开启保留契约�
         const result = await b.tool(name)(args);
         assert.equal(result.failed, undefined, result.text);
         receipts.push(result.text);
-        if (!funTerseReceipts) assert.equal(result.text, fixture.receipts[index], `${fixture.place}/${name}`);
+        if (!funTerseReceipts) {
+          let expected = fixture.receipts[index];
+          if (name === 'fun_home') {
+            const souvenir = fixture.calls[1][1].buy;
+            expected = expected.replace('\n', `\n买回的纪念品（${souvenir}）已收进纪念册（可用 fun_journal view:"shelf" 查看，也可在「鱼的家」摆件槽位摆出来）。\n`);
+          }
+          assert.equal(result.text, expected, `${fixture.place}/${name}`);
+        }
         else assert.ok(result.text.length <= [120, 120, 150][index], `${fixture.place}/${name}: ${result.text.length}\n${result.text}`);
       }
       if (funTerseReceipts) {
@@ -235,10 +243,10 @@ test('出游回执：关闭或省略开关逐字节兼容，开启保留契约�
           assert.ok(receipts[1].includes(name), name);
           assert.ok(receipts[2].includes(name), name);
         }
-        lengths.push(receipts.map((receipt) => receipt.length));
       }
+      lengths.push(receipts.map((receipt) => receipt.length));
     }
-    console.log(`回执长度 ${fixture.place} 关=${fixture.receipts.map((receipt) => receipt.length).join('/')} 开=${lengths[0].join('/')}`);
+    console.log(`回执长度 ${fixture.place} 关=${lengths[1].join('/')} 开=${lengths[2].join('/')}`);
   }
 });
 
@@ -309,6 +317,10 @@ test('describe 不再声明事件：自己出门只是许可，叫醒归「鱼�
   assert.equal(funDefinition.id, 'fun');
   assert.equal(funDefinition.label, '从0开始的肥鱼大冒险');
   for (const t of funDefinition.describe.tools) {
+    if (t.name === 'fun_place_save') {
+      assert.match(t.description, /^新建或修改用户自建地点，不可修改内置预设，不支持删除。/);
+      continue;
+    }
     assert.ok(t.summary?.zh, `${t.name} 缺中文 summary`);
     assert.ok(t.summary?.en, `${t.name} 缺英文 summary`);
   }
@@ -324,33 +336,33 @@ test('故事公共查询工具已分离声明为只读', () => {
   }
 });
 
-test('默认 14 件（文字通道开、作者闸关）；两个开关各自生效', () => {
-  const noText = ['fun_go', 'fun_home', 'fun_home_room', 'fun_journal', 'fun_places', 'fun_story_candidates', 'fun_story_detail', 'fun_wander'];
+test('默认 15 件（文字通道开、作者闸关）；两个开关各自生效', () => {
+  const noText = ['fun_go', 'fun_home', 'fun_home_room', 'fun_journal', 'fun_place_save', 'fun_places', 'fun_story_candidates', 'fun_story_detail', 'fun_wander'];
 
   // 默认：文字通道开着（群友反馈聊天里要能玩），只藏作者工具。
   const def = funDefinition.create({ cfg: {}, dataDir: process.cwd(), timezone: TZ });
   const defNames = def.tools().map((t) => t.name);
-  assert.equal(defNames.length, 14);
+  assert.equal(defNames.length, 15);
   for (const name of ['fun_story_start', 'fun_story_act', 'fun_story_places', 'fun_story_current', 'fun_story_recap', 'fun_story_schedule']) {
     assert.ok(defNames.includes(name), `默认应该有 ${name}`);
   }
   assert.ok(!defNames.includes('fun_story'), '作者工具默认不挂');
 
-  // 关掉文字通道：保留 6 个非故事工具与 candidates / detail 两个故事查询。
+  // 关掉文字通道：保留 7 个非故事工具与 candidates / detail 两个故事查询。
   const off = funDefinition.create({ cfg: { funStoryTextOn: false }, dataDir: process.cwd(), timezone: TZ });
   assert.deepEqual(off.tools().map((t) => t.name).sort(), noText);
   assert.ok(!off.tools().some((t) => t.name === 'fun_story'), '作者工具仍不挂');
 
-  // 关文字通道 + 开作者闸：9 件，作者工具回来、文字通道那批仍不在。
+  // 关文字通道 + 开作者闸：10 件，作者工具回来、文字通道那批仍不在。
   const authorOnly = funDefinition.create({ cfg: { funStoryTextOn: false, funStoryAuthorInChat: true }, dataDir: process.cwd(), timezone: TZ });
   const authorNames = authorOnly.tools().map((t) => t.name);
-  assert.equal(authorNames.length, 9);
+  assert.equal(authorNames.length, 10);
   assert.ok(authorNames.includes('fun_story'));
   assert.ok(!authorNames.includes('fun_story_start'));
 
-  // 作者闸也开：15 条声明全部暴露。
+  // 作者闸也开：16 条声明全部暴露。
   const both = funDefinition.create({ cfg: { funStoryAuthorInChat: true }, dataDir: process.cwd(), timezone: TZ });
-  assert.equal(both.tools().length, 15);
+  assert.equal(both.tools().length, 16);
 });
 
 test('envPromptVars 不常驻完整地点清单，关闭时同样为空', async () => {
@@ -444,6 +456,34 @@ test('fun_places all=true 列全所有场所，kind 能只看一类', async () =
   assert.match(bad.text, /室内/);
 });
 
+test('详细推荐展示当前时段的样子，now 推荐保持精简', async () => {
+  const b = await boot({ now: at('2026-11-15T06:30:00+08:00') });
+  const dawn = await b.tool('fun_places')({ kind: '江边' });
+  assert.match(dawn.text, /样子：江面上还压着一层薄雾，对岸的楼只剩下轮廓；/);
+  assert.doesNotMatch(dawn.text, /样子：江边/);
+  b.setNow(at('2026-11-15T22:00:00+08:00'));
+  const night = await b.tool('fun_places')({ kind: '江边' });
+  assert.match(night.text, /样子：江面变成一整块黑，只有对岸的灯和船的航灯在上面拖出线；/);
+  assert.doesNotMatch(night.text, /薄雾/);
+  const compact = await b.tool('fun_places')({ now: true });
+  assert.doesNotMatch(compact.text, /样子：|现在能逛：/);
+});
+
+test('推荐样子取首句、去前缀、限长，缺描述不留空标签', () => {
+  const service = new OutingService({ getTimezone: () => TZ, now: () => at('2026-11-15T14:00:00+08:00') });
+  for (const [desc, expected] of [
+    ['小屋：窗边有书。门外有人。', '窗边有书'],
+    ['窗边有书！门外有人。', '窗边有书'],
+    ['小屋：' + '木'.repeat(61) + '；门外有人。', '木'.repeat(59) + '…'],
+    ['', ''],
+  ]) {
+    const pick = { venue: { name: '小屋', desc, hours: { open: '00:00', close: '23:59' } }, state: 'open', areas: [] };
+    const line = service.recommendationLine(pick, true);
+    assert.equal(line, `- 小屋（开着，人不少）；00:00–23:59${expected ? `；样子：${expected}` : ''}`);
+    assert.equal(service.recommendationLine(pick, false), '- 小屋（开着，人不少）');
+  }
+});
+
 test('kind 筛选三档都能用：大类 / 感受 / 正名', async () => {
   const b = await boot();
   const names = (r) => r.text.split('\n').filter((l) => l.startsWith('- '))
@@ -451,7 +491,7 @@ test('kind 筛选三档都能用：大类 / 感受 / 正名', async () => {
 
   // 「吃饭喝东西」这个大类要按 hasFood 判：夜市是 market 大类但也能吃，必须一起出来
   const eat = names(await b.tool('fun_places')({ kind: '吃饭喝东西' }));
-  for (const must of ['咖啡店', '奶茶店', '餐厅', '夜市']) {
+  for (const must of ['咖啡店', '奶茶店', '餐厅', '夜市', '漫展']) {
     assert.ok(eat.includes(must), `「吃饭喝东西」应当包含 ${must}，实际：${eat.join('、')}`);
   }
 
@@ -619,6 +659,55 @@ test('串味的纪念品/拍照点会被拦下：海洋馆里买不到漫展的�
   assert.match(ok.text, /买了：鲸鱼挂件/);
   assert.match(ok.text, /拍了张照：海底隧道正中间/);
   assert.doesNotMatch(ok.text, /不是海洋馆/);
+});
+
+test('漫展可原地喝四种饮品，回家摘要和落盘保留且默认不提 feast', async () => {
+  for (const funTerseReceipts of [false, true]) {
+    for (const item of ['瓶装水', '冰美式', '热奶茶', '运动饮料']) {
+      const b = await boot({ cfg: { funTerseReceipts } });
+      const go = await b.tool('fun_go')({ place: '漫展' });
+      assert.match(go.text, /可喝：瓶装水、冰美式、热奶茶、运动饮料。/);
+      const wander = await b.tool('fun_wander')({ area: '餐饮区', consume: item });
+      assert.ok(wander.text.includes(`喝了：${item}。`), wander.text);
+      const session = JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session;
+      assert.equal(session.placeId, 'con');
+      assert.deepEqual(session.ate.map(({ verb, item }) => ({ verb, item })), [{ verb: '喝', item }]);
+      const home = await b.tool('fun_home')({});
+      assert.ok(home.text.split('\n')[0].includes(`喝了${item}`), home.text);
+      for (const result of [go, wander, home]) {
+        assert.notEqual(result.failed, true, result.text);
+        assert.doesNotMatch(result.text, /feast_/);
+      }
+      const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+      assert.equal(saved.session, null);
+      assert.equal(saved.trips[0].placeId, 'con');
+      assert.deepEqual(saved.trips[0].ate.map(({ verb, item }) => ({ verb, item })), [{ verb: '喝', item }]);
+      assert.doesNotMatch(home.text, /买回的纪念品/);
+    }
+  }
+});
+
+test('纪念品回家明确收尾且架子可查，精简版和未购买不增加说明', async () => {
+  for (const funTerseReceipts of [false, true]) {
+    const b = await boot({ cfg: { funTerseReceipts }, now: at('2026-11-15T10:00:00+08:00') });
+    await b.tool('fun_go')({ place: '旧货市场' });
+    await b.tool('fun_wander')({ area: '旧书摊', buy: '一本旧书' });
+    await b.tool('fun_wander')({ area: '磁带和唱片', buy: '一盘磁带' });
+    const home = await b.tool('fun_home')({});
+    assert.match(home.text, /买了一本旧书、一盘磁带/);
+    if (funTerseReceipts) {
+      assert.doesNotMatch(home.text, /买回的纪念品|fun_journal|摆件槽位/);
+      assert.ok(home.text.length <= 150, home.text);
+    } else {
+      assert.ok(home.text.includes('买回的纪念品（一本旧书、一盘磁带）已收进纪念册（可用 fun_journal view:"shelf" 查看，也可在「鱼的家」摆件槽位摆出来）。'), home.text);
+    }
+    const shelf = await b.tool('fun_journal')({ view: 'shelf' });
+    assert.match(shelf.text, /一本旧书/);
+    assert.match(shelf.text, /一盘磁带/);
+    await b.tool('fun_go')({ place: '旧货市场' });
+    const emptyHome = await b.tool('fun_home')({});
+    assert.doesNotMatch(emptyHome.text, /买回的纪念品|摆件槽位/);
+  }
 });
 
 test('吃喝：进门就说这儿有什么，逛的时候把味道交回给鱼的每一天', async () => {
@@ -845,6 +934,153 @@ test('去过的痕迹：以前买过的东西，不会再抽到同一件小事�
   }
 });
 
+test('fun_place_save 创建多项目住所，字段落盘且重启可用', { timeout: 5000 }, async () => {
+  const b = await boot();
+  const input = {
+    name: '鱼的小家', desc: '有柔软沙发和书桌的小屋。', aliases: ['小鱼窝'], tags: ['室内', '家'], kind: 'home',
+    hours: { open: '00:00', close: '23:59' }, crowd: 'quiet', recommendedOutfit: '居家服',
+    areas: ['客厅', '书房', '厨房'], souvenirs: ['手绘书签'], photoSpots: ['窗台'], randomEvents: ['猫咪伸了个懒腰'],
+    food: { verb: '喝', items: ['茶'] }, style: '温暖水彩', setHome: true,
+  };
+  const before = await b.world.webUi().invoke('locations', 'list', []);
+  const saved = await b.tool('fun_place_save')(input);
+  assert.equal(saved.ok, true, saved.text);
+  assert.match(saved.place.id, /^user-/);
+  assert.equal(saved.place.playable, true);
+  assert.equal(saved.place.isHome, true);
+  assert.equal(saved.homeId, saved.place.id);
+  assert.ok(saved.revision > before.revision);
+  assert.deepEqual(JSON.parse(saved.text).place, saved.place);
+  for (const key of Object.keys(input).filter((key) => !['setHome', 'food'].includes(key))) {
+    assert.deepEqual(saved.place[key], input[key], key);
+  }
+  assert.deepEqual(saved.place.food, { label: '喝的', ...input.food });
+  const disk = JSON.parse(await readFile(join(b.dir, 'fun', 'venues.json'), 'utf8'));
+  assert.deepEqual(disk.venues.find(({ id }) => id === saved.place.id).areas, input.areas);
+  const original = await b.world.webUi().invoke('locations', 'list', []);
+  await b.world.stop();
+  const restarted = await boot({ dir: b.dir });
+  const snapshot = await restarted.world.webUi().invoke('locations', 'list', []);
+  assert.equal(snapshot.homeId, saved.place.id);
+  assert.deepEqual(snapshot.places.find(({ id }) => id === saved.place.id),
+    original.places.find(({ id }) => id === saved.place.id));
+  assert.match((await restarted.tool('fun_places')({ all: true })).text, /鱼的小家/);
+  assert.notEqual((await restarted.tool('fun_go')({ place: '小鱼窝' })).failed, true);
+  assert.notEqual((await restarted.tool('fun_wander')({ area: '书房' })).failed, true);
+  assert.notEqual((await restarted.tool('fun_home')({})).failed, true);
+});
+
+test('fun_place_save 部分编辑、画风、清空吃喝、住所切换及旧自建 ID', async () => {
+  const b = await boot();
+  const save = b.tool('fun_place_save');
+  const first = await save({ name: '小屋', desc: '安静的小屋。', style: '铅笔画', food: { verb: '吃', items: ['面包'] }, setHome: true });
+  const second = await save({ name: '树屋', desc: '枝叶环绕的树屋。', setHome: false });
+  assert.equal(first.ok, true, first.text);
+  assert.equal(second.ok, true, second.text);
+  assert.equal(first.place.playable, false);
+  assert.equal(second.homeId, first.place.id);
+  const updated = await save({ id: second.place.id, areas: ['小吊床', '茶桌'], style: '水彩', setHome: true });
+  assert.equal(updated.ok, true, updated.text);
+  assert.equal(updated.place.playable, true);
+  assert.equal(updated.place.desc, second.place.desc);
+  assert.equal(updated.place.style, '水彩');
+  assert.equal(updated.homeId, second.place.id);
+  const cleared = await save({ id: first.place.id, food: null, style: '', setHome: false });
+  assert.equal(cleared.ok, true, cleared.text);
+  assert.equal(cleared.place.food, null);
+  assert.equal(cleared.place.style, '');
+  assert.equal(cleared.homeId, second.place.id);
+  const styleOnly = await save({ id: first.place.id, style: '油画' });
+  assert.equal(styleOnly.ok, true, styleOnly.text);
+  assert.ok(styleOnly.revision > cleared.revision);
+  const unplayable = await save({ id: second.place.id, areas: [] });
+  assert.equal(unplayable.place.playable, false);
+  const legacy = await b.world.webUi().invoke('places', 'save', [{ id: 'place-old-home', name: '旧家', desc: '旧书围绕的小屋。' }]);
+  assert.equal(legacy.ok, true, legacy.error);
+  const edited = await save({ id: legacy.venue.id, desc: '放满新书的小屋。', setHome: true });
+  assert.equal(edited.ok, true, edited.text);
+  assert.equal(edited.homeId, legacy.venue.id);
+});
+
+test('fun_place_save 拒绝预设、不存在及非法 ID，不能用扩展字段改预设或删除', async () => {
+  const b = await boot();
+  const before = await b.world.webUi().invoke('locations', 'list', []);
+  const file = join(b.dir, 'fun', 'venues.json');
+  const bytes = await readFile(file, 'utf8').catch(() => null);
+  for (const args of [
+    { id: VENUES[0].id, desc: '试图修改预设', setHome: true },
+    { id: 'user-missing', name: '不能变成新建', desc: '小屋。', setHome: true },
+    { id: 'place-missing', style: '水彩' }, { id: 'other', name: '小屋' },
+    { id: '' }, { id: null }, { id: 1 }, { id: ' user-missing ' },
+    { name: '小屋', desc: '小屋。', action: 'remove' },
+    { name: '小屋', desc: '小屋。', playable: true },
+    { name: '小屋', desc: '小屋。', scene: '虚构素材' },
+    { name: '小屋', desc: '小屋。', relations: [] },
+  ]) {
+    const result = await b.tool('fun_place_save')(args);
+    assert.equal(result.failed, true, JSON.stringify(args));
+    assert.equal(result.ok, false);
+    assert.ok(result.error);
+  }
+  assert.deepEqual(await b.world.webUi().invoke('locations', 'list', []), before);
+  assert.equal(await readFile(file, 'utf8').catch(() => null), bytes);
+});
+
+test('fun_place_save 复用重名、文本和时段校验；无效补充字段在写入前拒绝', async () => {
+  const b = await boot();
+  const save = b.tool('fun_place_save');
+  const first = await save({ name: 'My Home', desc: '温暖的小屋。' });
+  assert.equal(first.ok, true, first.text);
+  const before = await b.world.webUi().invoke('locations', 'list', []);
+  const file = join(b.dir, 'fun', 'venues.json');
+  const bytes = await readFile(file, 'utf8');
+  for (const args of [
+    {}, { name: '小屋' }, { desc: '温暖的小屋。' }, { name: '小屋', desc: ' ' },
+    { name: '小屋', desc: 1 }, { name: '小屋', desc: '温暖的小屋。', setHome: 'true' },
+    { name: '小屋', desc: '向东走三百米。' }, { name: '小屋', desc: '<script>小屋</script>' },
+    { name: '小屋', desc: '温暖的小屋。', hours: { open: '25:00', close: '12:00' } },
+    { name: 'My Home', desc: '另一个家。' }, { name: 'ＭＹ ＨＯＭＥ', desc: '另一个家。' },
+    { name: VENUES[0].name, desc: '同名预设。' },
+    { id: first.place.id, name: VENUES[0].name },
+    { id: first.place.id, desc: '不应写入。', style: '坐标 1,2' },
+    { id: first.place.id, desc: '不应写入。', style: 1 },
+    { id: first.place.id, aliases: '错误类型' },
+  ]) {
+    const result = await save(args);
+    assert.equal(result.failed, true, JSON.stringify(args));
+    assert.ok(result.error);
+  }
+  assert.deepEqual(await b.world.webUi().invoke('locations', 'list', []), before);
+  assert.equal(await readFile(file, 'utf8'), bytes);
+  const results = await Promise.all([
+    save({ name: '并发小屋', desc: '第一间小屋。' }), save({ name: '并发小屋', desc: '第二间小屋。' }),
+  ]);
+  assert.equal(results.filter(({ ok }) => ok).length, 1);
+  assert.equal(results.find(({ failed }) => failed).code, 'NAME_CONFLICT');
+});
+
+test('fun_place_save 刷新故事查询缓存并使 WebUI 旧 revision 失效', async () => {
+  const b = await boot();
+  const query = b.tool('fun_story_places');
+  assert.equal((await query({})).ok, true);
+  assert.equal((await query({})).unchanged, true);
+  const before = await b.world.webUi().invoke('locations', 'list', []);
+  const saved = await b.tool('fun_place_save')({ name: '书屋', desc: '堆满书的屋子。' });
+  assert.equal(saved.ok, true, saved.text);
+  assert.notEqual((await query({})).unchanged, true);
+  const stale = await b.world.webUi().invoke('locations', 'update', [{ id: saved.place.id, revision: before.revision, patch: { venue: { desc: '旧面板写入' } } }]);
+  assert.equal(stale.code, 'STALE_LOCATION');
+  assert.equal((await query({})).unchanged, true);
+  const edited = await b.tool('fun_place_save')({ id: saved.place.id, desc: '添了书桌的小屋。', setHome: true });
+  assert.equal(edited.ok, true, edited.text);
+  assert.ok(edited.revision > saved.revision);
+  assert.notEqual((await query({})).unchanged, true);
+  assert.equal((await query({})).unchanged, true);
+  const styled = await b.tool('fun_place_save')({ id: saved.place.id, style: '水彩' });
+  assert.equal(styled.ok, true, styled.text);
+  assert.notEqual((await query({})).unchanged, true);
+});
+
 test('自填地点：保存后能进门、能逛、能回家', async () => {
   const b = await boot();
   const saved = await b.world.webUi('zh').invoke('places', 'save', [{
@@ -923,7 +1159,10 @@ test('B 阶段：预设能改，落的是稀疏覆盖层，且不能删', async 
 
   // 落盘形状：只有改过的字段，且带 id
   const raw = JSON.parse(await readFile(join(b.dir, 'fun', 'venues.json'), 'utf8'));
-  assert.deepEqual(Object.keys(raw.overrides.con), ['souvenirs'], '覆盖层必须稀疏，否则会锁死预设升级');
+  assert.deepEqual(raw.overrides.con, {
+    souvenirs: ['我自己写的吧唧'],
+    food: { label: '喝的', verb: '喝', items: ['瓶装水', '冰美式', '热奶茶', '运动饮料'] },
+  }, '覆盖层仅含修改的纪念品和保存时规范化标签的 food');
   assert.deepEqual(raw.venues, [], '自填列表没动');
 
   // 预设删不掉

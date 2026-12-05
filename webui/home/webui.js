@@ -88,8 +88,7 @@ function statusOf(snapshot) {
 
 function placeOf(snapshot) {
   if (snapshot.trip?.mode === 'out') return { text: `去${snapshot.trip.placeName}逛着了`, out: true };
-  if (snapshot.place?.name) return { text: snapshot.place.name, out: false };
-  return { text: '还没设住所', out: false };
+  return { text: '在家', out: false };
 }
 
 export function mountHome(ctx) {
@@ -225,6 +224,7 @@ export function mountHome(ctx) {
     const hadSnapshot = Boolean(snapshot);
     const wasReadOnly = readOnly();
     const previousTrip = `${snapshot?.trip?.mode}:${snapshot?.trip?.placeName}`;
+    const previousResidence = snapshot?.place?.name;
     try {
       const result = await call('state');
       if (!accept(result)) throw new Error('房间状态返回不完整。');
@@ -232,6 +232,7 @@ export function mountHome(ctx) {
       const hadRefreshHint = Boolean(refreshHint);
       refreshHint = '';
       if (!hadSnapshot || wasReadOnly !== readOnly() || hadRefreshHint
+        || previousResidence !== snapshot.place?.name
         || previousTrip !== `${snapshot.trip?.mode}:${snapshot.trip?.placeName}`) {
         render();
         return;
@@ -418,7 +419,15 @@ export function mountHome(ctx) {
     const placeNode = el(document, 'p', { class: 'fhm-place', 'data-out': place.out ? '1' : '0', text: place.text });
     refs.status = status;
     refs.place = placeNode;
-    stage.append(el(document, 'div', { class: 'fhm-hud' }, el(document, 'strong', { text: '鱼的家' }), status, placeNode));
+    const residenceText = snapshot.place?.name ? `住所：${snapshot.place.name}` : '去选一处住所';
+    const residence = el(document, 'a', {
+      class: 'fhm-residence',
+      href: `#/provider/${encodeURIComponent(ctx.pageId || 'world:fun')}/outing`,
+      text: residenceText,
+      title: `${residenceText} · 前往出游 / 地点册`,
+      'aria-label': `${residenceText}，前往出游 / 地点册`,
+    });
+    stage.append(el(document, 'div', { class: 'fhm-hud' }, el(document, 'strong', { text: '鱼的家' }), status, residence, placeNode));
 
     // 时段色罩：纯 CSS，不依赖素材；四段光由服务端算。
     stage.append(el(document, 'div', {

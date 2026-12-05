@@ -451,6 +451,10 @@ export class FunWorld {
     this.#ensureStarted();
     switch (name) {
       case 'fun_places': return args?.now === true ? this.#outing.startTool() : this.#outing.placesTool(args);
+      case 'fun_place_save': {
+        const result = await this.#locations.savePlaceTool(args);
+        return { ...result, text: JSON.stringify(result), ...(result.ok ? {} : { failed: true }) };
+      }
       case 'fun_go': return this.#outing.goOuting(args);
       case 'fun_wander': return await this.#outing.wanderTool(args, this.#state.session?.storyRun?.participation === 'duo' ? 'fish' : undefined);
       case 'fun_home': {
