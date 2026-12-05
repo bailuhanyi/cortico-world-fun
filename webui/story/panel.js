@@ -90,6 +90,10 @@ export function mountPanel(root, ctx) {
   let noteDraft = { tripId: '', saved: '', value: '' };
   let autoPreset = true;
   let participationFilter = 'all';
+  let storySearch = '';
+  let storyModeFilter = 'all';
+  let memorySearch = '';
+  let memoryBranchFilter = 'all';
   let batchSteps = 1;
   // 出游页的两种读法：默认对话式（钉住头尾、中间滚），顶栏可切到「沉浸」的一屏一幕。
   let immersive = false;
@@ -175,7 +179,10 @@ export function mountPanel(root, ctx) {
   function timeline(items, empty = '还没有发生的片段。', memory, state) {
     if (!list(items).length) return note(empty);
     return node('ol', { class: 'sw-route' }, list(items).map((item) => node('li', {},
-      item.area ? node('small', {}, text(item.area)) : null, node('p', {}, text(item.text)),
+      item.area ? node('small', {}, text(item.area)) : null,
+      item.actor === 'fish' || item.actor === 'owner'
+        ? node('span', { class: `sw-choice-actor ${item.actor === 'fish' ? 'sw-choice-actor-fish' : 'sw-choice-actor-owner'}` }, actor(item.actor)) : null,
+      node('p', {}, text(item.text)),
       memory && item.checkpointId ? replayButton(memory, item.checkpointId, state) : null)));
   }
 
@@ -233,7 +240,7 @@ export function mountPanel(root, ctx) {
     return list(items).map((choice) => node('div', { class: 'sw-choice-record' },
       node('strong', {}, text(choice.label, text(choice.option, '已确认选择'))),
       choice.result ? node('p', {}, text(choice.result)) : null,
-      node('small', {}, actor(choice.actor)),
+      node('span', { class: `sw-choice-actor ${choice.actor === 'fish' ? 'sw-choice-actor-fish' : choice.actor === 'owner' ? 'sw-choice-actor-owner' : 'sw-choice-actor-unknown'}` }, actor(choice.actor)),
       choice.reason ? node('p', { class: 'sw-note' }, `当时的想法：${text(choice.reason)}`) : null));
   }
   function empty(title, message, action) {
@@ -280,7 +287,8 @@ export function mountPanel(root, ctx) {
         node('p', {}, current ? `${text(current.placeName)} · ${text(current.area, '等待继续')}` : '选一个地方，亲自出发；也可以让鱼自己走一趟。')),
       button(current ? '继续这趟故事' : '看看地点与故事', () => navigate(current ? 'play' : 'stories'), { primary: true, icon: 'arrow', key: 'home-primary' })));
     left.append(hero);
-    const firstStory = list(snapshot.catalog)[0];
+    const catalog = list(snapshot.catalog);
+    const firstStory = catalog.find((story) => story.available === true) ?? catalog[0];
     left.append(firstStory
       ? node('section', {}, sectionHead(t.storyCatalogTitle), storyCard(firstStory, state, true))
       : empty(t.storyEmptyTitle, t.storyEmptyBody, button(t.storyWrite, () => openAuthor(true), { primary: true, icon: 'book', key: 'home-write' })));
@@ -304,7 +312,15 @@ export function mountPanel(root, ctx) {
   function stories(state) {
     const snapshot = state.snapshot;
     const all = list(snapshot.catalog);
-    const matches = all.filter((story) => participationFilter === 'all' || (story.participation ?? 'solo') === participationFilter);
+    const query = storySearch.trim().toLocaleLowerCase();
+    const matches = all.filter((story) => {
+      const isFree = story.mode === 'free' || story.formatVersion === 3;
+      const matchesParticipation = participationFilter === 'all' || (story.participation ?? 'solo') === participationFilter;
+      const matchesMode = storyModeFilter === 'all' || (storyModeFilter === 'free' ? isFree
+        : storyModeFilter === 'option' ? !isFree : story.available === true);
+      const searchable = [story.title, story.description, story.placeName].map((value) => text(value).toLocaleLowerCase()).join('\n');
+      return matchesParticipation && matchesMode && (!query || searchable.includes(query));
+    });
     const freeStories = matches.filter((story) => story.mode === 'free' || story.formatVersion === 3);
     const optionStories = matches.filter((story) => !freeStories.includes(story));
     const intro = node('div', { class: 'sw-lead' }, node('h2', {}, '选一篇，就能开演'), node('p', {}, '先选单人或双人，再点故事上的「出发」。第一次推荐选项故事，跟着按钮就能玩。'));
@@ -340,15 +356,30 @@ export function mountPanel(root, ctx) {
       ? trackedDetails('option-stories', node('summary', {}, '选项故事'),
         node('div', { class: 'sw-story-grid', 'aria-label': '选项故事' }, optionStories.map((story) => storyCard(story, state))))
       : null;
+    const selection = node('section', { class: 'sw-story-selection', 'aria-label': '故事目录' },
+      node('div', { class: 'sw-section-head' }, node('h3', {}, '02 · 选一篇故事'), badge(`${matches.length} 篇可浏览`)),
+      note('下面是可直接出发的故事；已收录故事包在本区块之后单独管理。'),
+      node('label', { class: 'sw-search-field' }, node('span', {}, '搜索故事'),
+        (() => {
+          const input = node('input', { type: 'search', class: 'sw-search-input', 'aria-label': '搜索故事标题、简介或地点', 'data-focus': 'story-search', placeholder: '标题、简介或地点' });
+          input.value = storySearch;
+          input.addEventListener('input', () => { storySearch = input.value; render(); });
+          return input;
+        })()),
+      node('div', { class: 'sw-filter', role: 'group', 'aria-label': '故事模式筛选' },
+        [['all', '全部模式'], ['option', '选项式'], ['free', '自由叙事'], ['available', '可立即游玩']].map(([id, label]) => button(label, () => { storyModeFilter = id; render(); },
+          { small: true, pressed: storyModeFilter === id, key: `story-mode-${id}` }))),
+      optionFold, freeFold,
+      !matches.length ? empty(all.length ? participationFilter !== 'all' && storyModeFilter === 'all' && !query ? '还没有这种参与方式的故事' : '没有符合条件的故事' : t.storyEmptyTitle,
+        all.length ? participationFilter !== 'all' && storyModeFilter === 'all' && !query ? '切回全部故事看看，也可以编写自己的故事。' : '可以放宽搜索条件，或一键清除全部筛选。' : t.storyEmptyBody,
+        all.length ? participationFilter !== 'all' && storyModeFilter === 'all' && !query
+          ? button('查看全部故事', () => { participationFilter = 'all'; render(); }, { key: 'participation-reset' })
+          : button('重置筛选', () => { participationFilter = 'all'; storyModeFilter = 'all'; storySearch = ''; render(); }, { key: 'story-filter-reset' })
+          : button(t.storyWrite, () => openAuthor(true), { primary: true, icon: 'book', key: 'stories-empty-write' })) : null);
     return node('div', { class: 'sw-stack' }, intro,
       snapshot.trip ? button('继续这趟故事', () => navigate('play'), { primary: true, key: 'stories-continue' }) : null,
       preset,
-      node('div', { class: 'sw-section-head' }, node('h3', {}, '02 · 选一篇故事'), badge(`${matches.length} 篇可浏览`)),
-      optionFold,
-      freeFold,
-      !matches.length ? empty(all.length ? '还没有这种参与方式的故事' : t.storyEmptyTitle,
-        all.length ? '切回全部故事看看，也可以编写自己的故事。' : t.storyEmptyBody,
-        all.length ? button('查看全部故事', () => { participationFilter = 'all'; render(); }, { key: 'participation-reset' }) : null) : null,
+      selection,
       freeNotice,
       partyEditor(snapshot),
       trackedDetails('story-host-help', node('summary', {}, '高级主持设置'),
@@ -678,7 +709,22 @@ export function mountPanel(root, ctx) {
     left.append(node('div', { class: 'sw-play-context' }, `此刻 · ${text(current.area, current.placeName)}`,
       node('span', { class: 'sw-dot-sep', 'aria-hidden': 'true' }, '·'), `${events.length} 个片段 · ${choices.length} 次选择`));
     left.append(scene(null, text(current.area, current.placeName), '', { location: current.locationArt, class: 'sw-play-scene sw-play-strip', tag: text(current.placeName, '当前地点') }));
+    const returnToBottom = button('回到底部', () => {
+      const scroller = main.querySelector('[data-focus="play-reading"]');
+      if (!scroller) return;
+      scroller.scrollTop = Number(scroller.scrollHeight) || 0;
+      playScroll = { key: playKey(current), top: Number(scroller.scrollTop) || 0, atBottom: true };
+      render();
+    }, { small: true, key: 'play-return-bottom' });
+    returnToBottom.hidden = playScroll.atBottom;
     const reading = node('div', { class: 'sw-reading', 'data-focus': 'play-reading' });
+    reading.addEventListener('scroll', () => {
+      const top = Number(reading.scrollTop) || 0;
+      const atBottom = top + (Number(reading.clientHeight) || 0) >= (Number(reading.scrollHeight) || 0) - 24;
+      playScroll = { key: playKey(current), top, atBottom };
+      returnToBottom.hidden = atBottom;
+    });
+    reading.append(returnToBottom);
     reading.append(node('div', { class: 'sw-kicker' }, '已经发生的片段'));
     // 选择记录整体折起来：聊天区只滚「发生了什么」，最新一条事件才是底部。
     if (choices.length) reading.append(trackedDetails('play-choices', node('summary', {}, `这趟的 ${choices.length} 次选择`), ...choiceRecords(choices)));
@@ -900,7 +946,13 @@ export function mountPanel(root, ctx) {
   function memories(state) {
     const items = list(state.snapshot.memories);
     const trash = list(state.snapshot.trash);
-    const candidates = items.filter((item) => memoryFilter === 'all' || (memoryFilter === 'complete' ? item.complete : !item.complete));
+    const query = memorySearch.trim().toLocaleLowerCase();
+    const candidates = items.filter((item) => {
+      const matchesCompletion = memoryFilter === 'all' || (memoryFilter === 'complete' ? item.complete : !item.complete);
+      const matchesBranch = memoryBranchFilter === 'all' || item.canonical === true;
+      const searchable = [item.title, item.placeName, item.summary].map((value) => text(value).toLocaleLowerCase()).join('\n');
+      return matchesCompletion && matchesBranch && (!query || searchable.includes(query));
+    });
     const branchesByPack = new Map();
     for (const memory of candidates) {
       if (!memory.packId) continue;
@@ -914,10 +966,22 @@ export function mountPanel(root, ctx) {
       return item.id === (branches.some((memory) => memory.id === selected) ? selected : branches[0].id);
     });
     const fragment = node('div', {}, node('div', { class: 'sw-lead' }, node('h2', {}, '走过的路，都有回声'), node('p', {}, '只收录真实发生的片段。每次出发，都会留下自己的一页。')),
-      node('div', { class: 'sw-filter', 'aria-label': '筛选回忆' }, [['all', `全部 ${items.length}`], ['complete', '完整故事'], ['partial', '中途回家']].map(([id, title]) =>
-        node('button', { type: 'button', class: 'sw-btn', 'aria-pressed': String(memoryFilter === id), 'data-focus': `filter-${id}`, onclick: () => { memoryFilter = id; render(); } }, title))));
+      node('label', { class: 'sw-search-field', 'aria-label': '搜索故事标题、地点或事实摘要' }, node('span', {}, '搜索足迹'),
+        (() => {
+          const input = node('input', { type: 'search', class: 'sw-search-input', 'aria-label': '搜索故事标题、地点或事实摘要', 'data-focus': 'memory-search', placeholder: '故事、地点或事实摘要' });
+          input.value = memorySearch;
+          input.addEventListener('input', () => { memorySearch = input.value; render(); });
+          return input;
+        })()),
+      node('div', { class: 'sw-filter', role: 'group', 'aria-label': '筛选回忆' }, [['all', `全部 ${items.length}`], ['complete', '完整故事'], ['partial', '中途回家']].map(([id, title]) =>
+        button(title, () => { memoryFilter = id; render(); }, { small: true, pressed: memoryFilter === id, key: `filter-${id}` })),
+      [['all', '全部记录'], ['canonical', '仅正史']].map(([id, title]) => button(title, () => { memoryBranchFilter = id; render(); },
+        { small: true, pressed: memoryBranchFilter === id, key: `memory-branch-${id}` }))));
     if (!filtered.length) {
-      fragment.append(empty(items.length ? '这里暂时没有这样的回忆' : '纪念册的第一页，留给下一次出发', items.length ? '换一个筛选条件看看。' : '完成一趟短短的旅程，或中途回家，已经发生的片段都会留在这里。', button('看看故事', () => navigate('stories'), { icon: 'arrow', primary: true, key: 'memories-start' })));
+      const hasFilters = Boolean(query) || memoryFilter !== 'all' || memoryBranchFilter !== 'all';
+      fragment.append(empty(items.length ? '这里暂时没有这样的回忆' : '纪念册的第一页，留给下一次出发', items.length ? '换一个筛选条件看看。' : '完成一趟短短的旅程，或中途回家，已经发生的片段都会留在这里。',
+        hasFilters ? button('重置筛选', () => { memorySearch = ''; memoryFilter = 'all'; memoryBranchFilter = 'all'; render(); }, { key: 'memory-filter-reset' })
+          : button('看看故事', () => navigate('stories'), { icon: 'arrow', primary: true, key: 'memories-start' })));
       fragment.append(trashSection(trash));
       return fragment;
     }
@@ -1284,8 +1348,8 @@ export function mountPanel(root, ctx) {
     top.replaceChildren(node('div', { class: 'sw-brand' }, node('span', { class: 'sw-logo' }, icon('fish')), node('div', {}, node('strong', {}, t.storyTitle), node('small', {}, '把日常，慢慢过成故事'))),
       node('div', { class: 'sw-top-actions' }, node('span', { class: 'sw-status' }, node('span', { class: 'sw-dot' }), snapshot?.trip ? '旅途进行中' : '欢迎回家'),
         autoImageSwitch(snapshot),
-        button(immersive ? '沉浸中' : '沉浸', () => { immersive = !immersive; drawerOpen = false; render(); },
-          { quiet: !immersive, primary: immersive, small: true, icon: immersive ? 'book' : 'image', key: 'immersive', pressed: immersive, ariaLabel: immersive ? '退出沉浸模式，回到对话式' : '切换沉浸模式：一屏一幕' }),
+        view === 'play' ? button(immersive ? '沉浸中' : '沉浸', () => { immersive = !immersive; drawerOpen = false; render(); },
+          { quiet: !immersive, primary: immersive, small: true, icon: immersive ? 'book' : 'image', key: 'immersive', pressed: immersive, ariaLabel: immersive ? '退出沉浸模式，回到对话式' : '切换沉浸模式：一屏一幕' }) : null,
         button('刷新', () => controller?.refresh(), { quiet: true, small: true, icon: 'refresh', disabled: !state || state.loading || Boolean(state.busy) || state.recovering, key: 'refresh' })));
     const tabDefs = [['home', '故事首页', 'home'], ['stories', '作品库', 'leaf'], ['play', '出游', 'pin'], ['memories', '故事足迹', 'book'], ['settings', t.settingsTab, 'image'], ['author', t.storyWrite, 'book']];
     nav.replaceChildren(...tabDefs.map(([id, title, glyph]) =>
@@ -1307,7 +1371,8 @@ export function mountPanel(root, ctx) {
         : ({ home, stories, play, memories }[view] ?? home)(state);
       // 「作品库」页签下面接一份已收录故事包（启用 / 导出 / 移除都在那儿），取不到故事状态时也照给。
       const packs = view === 'stories' && sharedAuthor && typeof ctx.packNode === 'function' ? ctx.packNode() : null;
-      main.replaceChildren(...(packs ? [content, packs] : [content]));
+      main.replaceChildren(...(packs ? [content, node('section', { class: 'sw-pack-library', 'aria-label': '已收录故事包' },
+        node('div', { class: 'sw-pack-library-head' }, node('h2', {}, '已收录故事包'), node('p', {}, '这里管理已经收录的故事包，与上方的可出发故事目录分开展示。')), packs)] : [content]));
     }
     main.setAttribute('aria-busy', String(Boolean(state?.loading || state?.recovering)));
     const nextScroller = main.querySelector('[data-focus="play-reading"]');

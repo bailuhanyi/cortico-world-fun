@@ -845,6 +845,59 @@ test('R3 英文新增作者文案与存储不可用回退', async () => {
   } finally { globalThis.localStorage = previousStorage; }
 });
 
+test('0.9.4 故事创作区：一键模板与脏表单确认、实时字数、JSON 编辑/预览双页签', async () => {
+  const { root } = await mountStoriesView({ invoke: async () => storyViewData() });
+  root.querySelector('.fun-story-editor-toggle').fire();
+  const title = root.querySelector('.fun-story-author-title');
+  const counters = root.querySelectorAll('.fun-story-counter');
+  assert.ok(counters.length >= 4, '选项式表单应有实时字数统计');
+  const soloBtn = root.findAll((n) => n.tagName === 'BUTTON' && n.textContent === '单人选项短篇')[0];
+  assert.ok(soloBtn, '存在单人选项短篇模板按钮');
+  soloBtn.fire();
+  assert.equal(title.value, '公园里的纸飞机');
+
+  // 脏表单时点击双人模板：先拒绝覆盖，再允许覆盖
+  const prevConfirm = globalThis.confirm;
+  let confirmCalls = 0;
+  globalThis.confirm = () => { confirmCalls += 1; return confirmCalls > 1; };
+  try {
+    const duoBtn = root.findAll((n) => n.tagName === 'BUTTON' && n.textContent === '双人共决小品')[0];
+    duoBtn.fire();
+    assert.equal(title.value, '公园里的纸飞机', '取消确认时不覆盖已修改表单');
+    duoBtn.fire();
+    assert.equal(title.value, '一起决定的雨夜', '确认后填入双人模板');
+  } finally {
+    globalThis.confirm = prevConfirm;
+  }
+
+  // 切换到自由叙事模式并测试自由叙事模板
+  const freeTab = root.findAll((n) => n.tagName === 'BUTTON' && n.textContent === '自由场景包')[0];
+  freeTab.fire();
+  const freeBtn = root.findAll((n) => n.tagName === 'BUTTON' && n.textContent === '自由叙事模板')[0];
+  assert.ok(freeBtn, '存在自由叙事模板按钮');
+  const prevConfirm2 = globalThis.confirm;
+  globalThis.confirm = () => true;
+  try { freeBtn.fire(); } finally { globalThis.confirm = prevConfirm2; }
+  assert.equal(root.querySelector('.fun-story-free-title').value, '夜半灯塔小记');
+
+  // 切换到 JSON 导入并验证编辑/预览双页签
+  const jsonTab = root.findAll((n) => n.tagName === 'BUTTON' && n.textContent === '从文件导入')[0];
+  jsonTab.fire();
+  const draft = root.querySelector('.fun-story-json');
+  draft.value = JSON.stringify({
+    version: 2, id: 'user-preview', title: '预览测试故事', description: '一段测试简介',
+    placeId: 'missing-place', start: 'start', nodes: [{ id: 'start', event: '开场' }],
+  });
+  draft.fire('input');
+  const previewTab = root.findAll((n) => n.tagName === 'BUTTON' && n.textContent === '预览')[0];
+  previewTab.fire();
+  const previewBox = root.querySelector('.fun-story-preview');
+  assert.equal(previewBox.hidden, false);
+  assert.match(previewBox.textContent, /预览测试故事/);
+  assert.match(previewBox.textContent, /选项式/);
+  assert.match(previewBox.textContent, /missing-place/);
+});
+
 test('places 面板真挂：画出了全部场所、标了开没开、有一趟正在逛', async () => {
   const { mount, world, tool } = await mountPanels();
   await tool('fun_go')({ place: '漫展' });

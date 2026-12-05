@@ -6,13 +6,13 @@ import { createCard, createBadge } from './shared/components.js';
 import { SHARED_CSS } from './shared/styles.js';
 import { base64ToBytes, bytesToBase64, createCoverPng, decodePngTextChunk, encodePngTextChunk } from './shared/png-card.js';
 const CSS = `
-.fun-stories{--fs-line:var(--border,#e3e4e3);--fs-ink:var(--foreground,#1b1a1e);--fs-dim:var(--muted-foreground,#5c5c60);--fs-card:var(--surface,#fbfbfb);--fs-soft:color-mix(in srgb,var(--fs-card) 93%,var(--fs-ink));--fs-accent:var(--accent,#00a870);--fs-error:var(--destructive,#b23b35);font:14px/1.65 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--fs-ink);padding:8px 4px 24px;overflow-wrap:anywhere}
+.fun-stories{--fs-line:var(--border,#dfe6df);--fs-ink:var(--foreground,#243b38);--fs-dim:var(--muted-foreground,#6a7c76);--fs-card:var(--surface,#fffefa);--fs-soft:color-mix(in srgb,var(--fs-card) 93%,var(--fs-ink));--fs-accent:var(--accent,#397568);--fs-error:var(--destructive,#b34a45);font:14px/1.7 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--fs-ink);padding:8px 4px 24px;overflow-wrap:anywhere}
 .fun-stories *{box-sizing:border-box}
 .fun-stories h2,.fun-stories h3,.fun-stories h4,.fun-stories p{margin:0}
 .fun-stories h2{font-size:20px}.fun-stories h3{font-size:15px}.fun-stories h4{font-size:14px}
 .fun-story-heading{margin-bottom:14px;padding:4px 0 12px;border-bottom:1px solid var(--fs-line)}
 .fun-story-note,.fun-story-field,.fun-story-feedback{color:var(--fs-dim);font-size:12px}
-.fun-story-editor,.fun-story-pack{border:1px solid var(--fs-line);border-radius:12px;background:var(--fs-card);padding:12px;margin-bottom:9px}
+.fun-story-editor,.fun-story-pack{border:1px solid var(--fs-line);border-radius:16px;background:var(--fs-card);padding:16px;margin-bottom:12px;box-shadow:0 5px 18px color-mix(in srgb,var(--fs-ink) 5%,transparent)}
 .fun-story-editor{background:var(--fs-soft);margin-bottom:16px}
 .fun-stories [hidden]{display:none!important}.fun-story-authoring{min-width:0}.fun-story-editor-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.fun-story-editor-head h3{margin-right:auto}.fun-story-editor-toggle{white-space:normal}.fun-story-dirty{color:var(--fs-error);font-size:12px}.fun-stories :is(input,select,textarea,fieldset,section,details){min-width:0;max-width:100%}.fun-story-author-content{margin-top:10px}.fun-story-advanced{margin:8px 0 14px}.fun-story-advanced>summary{cursor:pointer;font-weight:600}.fun-story-editor>summary{cursor:pointer;font-weight:600}
 .fun-story-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:6px 10px;margin:8px 0}
@@ -37,6 +37,7 @@ const CSS = `
 .fun-story-unavailable{border-style:dashed}
 .fun-stories ul,.fun-stories ol{margin:3px 0;padding-inline-start:19px}
 .fun-story-feedback>:empty,.fun-story-result:empty,.fun-story-confirm:empty{display:none}
+.fun-story-counter{display:block;text-align:right;color:var(--fs-dim);font-size:11px;font-weight:400}.fun-story-inline-hint{display:block;color:var(--fs-dim);font-size:11px;font-weight:400}.fun-story-inline-hint[data-state=error]{color:var(--fs-error)}.fun-story-tabs,.fun-story-template-row{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0}.fun-story-tabs [aria-selected=true]{border-color:var(--fs-accent);background:var(--fs-soft);font-weight:700}.fun-story-preview{border:1px solid var(--fs-line);border-radius:12px;background:var(--fs-card);padding:12px}
 .fun-story-confirm,.fun-story-result{margin-top:8px}
 .fun-story-node{padding:5px 0;border-bottom:1px solid var(--fs-line)}
 .fun-story-node:last-child{border-bottom:0}
@@ -139,8 +140,17 @@ function previewGraph(result) {
     el('ol', {}, nodes));
 }
 
-function label(text, control) {
-  return el('label', { class: 'fun-story-field' }, text, control);
+function label(text, control, countMax, extra) {
+  const children = [text, control];
+  if (countMax !== undefined) {
+    const counter = el('span', { class: 'fun-story-counter', 'aria-live': 'polite' });
+    const update = () => { counter.textContent = String(control.value ?? '').length + (countMax ? ' / ' + countMax : '') + ' 字'; };
+    control.addEventListener('input', update);
+    update();
+    children.push(counter);
+  }
+  if (extra) children.push(extra);
+  return el('label', { class: 'fun-story-field' }, ...children);
 }
 
 function fillSelect(select, items, placeholder) {
@@ -151,7 +161,7 @@ function fillSelect(select, items, placeholder) {
   select.value = selected || '';
 }
 
-function simpleEditor(button, save, onDirty = () => {}, t = storyText()) {
+function simpleEditor(button, save, onDirty = () => {}, t = storyText(), confirmTemplate = () => true) {
   const select = (key) => el('select', { class: `fun-story-author-${key}`, 'data-story-field': key });
   const input = (key, max, type = 'text') => el('input', { class: `fun-story-author-${key}`, type, 'data-story-field': key, ...(max ? { maxlength: String(max) } : {}) });
   const place = select('place');
@@ -278,19 +288,51 @@ function simpleEditor(button, save, onDirty = () => {}, t = storyText()) {
     update();
     return { node: detail, update };
   };
+  const placeHint = el('span', { class: 'fun-story-inline-hint', 'data-state': 'ok' });
   const gWork = group(t.storyGroupWork, [place, area, id, title, author, release, genre, synopsis, participation],
     el('div', {},
-      el('div', { class: 'fun-story-grid' }, label('地点', place), label('起始区域', area), label('故事标题', title), label('故事标识', id)),
+      el('div', { class: 'fun-story-grid' }, label('地点', place, undefined, placeHint), label('起始区域', area), label('故事标题', title, 80), label('故事标识', id)),
       el('div', { class: 'fun-story-grid' }, label('作者', author), label('作品版本', release), label('类型', genre), label('参与方式', participation)),
-      el('div', { class: 'fun-story-grid' }, label('无剧透简介', synopsis), label('试玩时长（分钟，可留空；留空显示未知）', duration), label('能力要求（可选，用逗号分隔）', requirements))), true);
+      el('div', { class: 'fun-story-grid' }, label('无剧透简介', synopsis, 240), label('试玩时长（分钟，可留空；留空显示未知）', duration), label('能力要求（可选，用逗号分隔）', requirements))), true);
   const gStart = group(t.storyGroupStart, [event, prompt],
-    el('div', {}, el('div', { class: 'fun-story-grid' }, label('起始事件', event), label('选择提问', prompt)), duoSettings), true);
+    el('div', {}, el('div', { class: 'fun-story-grid' }, label('起始事件', event, 120), label('选择提问', prompt, 160)), duoSettings), true);
   const gBranches = group(t.storyGroupBranches, branches.flatMap((branch) => [branch.choice, branch.result, branch.event]),
     el('div', { class: 'fun-story-grid fun-story-branches' }, branches.map((branch) => branch.node)), false);
   const gTiming = group(t.storyGroupTiming, [from, to],
     el('div', { class: 'fun-story-grid' }, label('开始时间', from), label('结束时间', to)), false, true);
+  const syncPlaceHint = () => {
+    if (!place.value) {
+      placeHint.setAttribute('data-state', 'error');
+      placeHint.textContent = '请先选择一处绑定地点';
+    } else if (places.length && !places.some((item) => item.id === place.value)) {
+      placeHint.setAttribute('data-state', 'error');
+      placeHint.textContent = `当前地点「${place.value}」不在本地地点库中`;
+    } else {
+      placeHint.setAttribute('data-state', 'ok');
+      placeHint.textContent = '';
+    }
+  };
+  place.addEventListener('change', syncPlaceHint);
   stickyStatus = el('span', { class: 'fun-story-sticky-status', role: 'status', 'aria-live': 'polite' });
-  const stickyActions = el('div', { class: 'fun-story-sticky-actions' },
+  const storyFields = {
+    title, synopsis, event, prompt, participation,
+    'a-label': branches[0].choice, 'a-result': branches[0].result, 'a-event': branches[0].event,
+    'b-label': branches[1].choice, 'b-result': branches[1].result, 'b-event': branches[1].event,
+  };
+  const templateButtons = el('div', { class: 'fun-story-template-row', 'aria-label': '一键故事模板' },
+    ...['单人选项短篇', '双人共决小品'].map((name, index) => button(name, () => {
+      if (!confirmTemplate()) return;
+      const values = index
+        ? { title: '一起决定的雨夜', synopsis: '两个人在雨夜的车站做一个共同决定。', event: '末班车还有十分钟，站台广播忽然停了。', prompt: '你们要先找工作人员，还是一起查看时刻表？', 'a-label': '找工作人员', 'a-result': '你们决定一起求助。', 'a-event': '工作人员拿来一张手绘线路图。', 'b-label': '查看时刻表', 'b-result': '你们一起发现临时改道。', 'b-event': '广播重新响起。', participation: 'duo' }
+        : { title: '公园里的纸飞机', synopsis: '一架纸飞机落在长椅边，里面夹着一句邀请。', event: '午后的风把纸飞机送到你们脚边。', prompt: '要沿着纸飞机上的线索走，还是先找找是谁折的？', 'a-label': '沿线索寻找', 'a-result': '你发现了藏在树下的小画。', 'a-event': '画背面写着湖边见。', 'b-label': '寻找折纸的人', 'b-result': '远处有人朝你挥手。', 'b-event': '一场小小的惊喜开始了。', participation: 'solo' };
+      for (const [key, value] of Object.entries(values)) { if (storyFields[key]) storyFields[key].value = value; }
+      id.value = 'user-story-template'; author.value = '故事工坊'; genre.value = '日常'; release.value = '1.0.0';
+      place.value = places[0]?.id ?? ''; updateAreas(); syncPlaceHint();
+      area.value = places[0]?.areas?.[0] ?? ''; for (const branch of branches) branch.area.value = area.value;
+      for (const field of controls) { field.dispatchEvent?.(new Event('input')); field.fire?.('input'); }
+      markDirty();
+    })));
+  const stickyActions = el('div', { class: 'fun-story-sticky-actions' }, templateButtons,
     el('div', { class: 'fun-story-row' }, saveButton, previewButton, playtestButton, stickyStatus));
   const node = el('section', { class: 'fun-story-simple', 'aria-label': t.storySimpleForm },
     gWork.node, gStart.node, gBranches.node, gTiming.node, stickyActions, report.node, playtestBox);
@@ -300,6 +342,7 @@ function simpleEditor(button, save, onDirty = () => {}, t = storyText()) {
     places = items;
     fillSelect(place, items.map((item) => ({ value: item.id, label: item.name || item.id })), '选择地点');
     updateAreas();
+    syncPlaceHint();
     gWork.update();
   }
   update([]);
@@ -317,7 +360,7 @@ function simpleEditor(button, save, onDirty = () => {}, t = storyText()) {
  * 自由模式（v3 场景包）的结构化表单：只写大方向、正史、人物和收尾条件。
  * 字段多于表单能力的部分仍去 JSON 编辑器写；这里保证「填完就能玩」。
  */
-function freeEditor(button, save, onDirty = () => {}, t = storyText()) {
+function freeEditor(button, save, onDirty = () => {}, t = storyText(), confirmTemplate = () => true) {
   const input = (key, max, type = 'text') => el('input', { class: `fun-story-free-${key}`, type, 'data-free-field': key, ...(max ? { maxlength: String(max) } : {}) });
   const area = (key, rows = 3) => el('textarea', { class: `fun-story-free-${key}`, rows: String(rows), 'data-free-field': key });
   const select = (key) => el('select', { class: `fun-story-free-${key}`, 'data-free-field': key });
@@ -450,13 +493,13 @@ function freeEditor(button, save, onDirty = () => {}, t = storyText()) {
   const node = el('section', { class: 'fun-story-simple fun-story-free-form', 'aria-label': '自由场景包表单' },
     el('p', { class: 'fun-story-free-note' }, '只写大方向、正史、人物和收尾条件；每一回合怎么演交给主持。写到一半可以展开下面的 JSON 看结构。'),
     group('作品资料', el('div', {},
-      el('div', { class: 'fun-story-grid' }, label('地点', place), label('故事标题', title), label('故事标识', id), label('参与方式', participation)),
+      el('div', { class: 'fun-story-grid' }, label('地点', place), label('故事标题', title, 80), label('故事标识', id), label('参与方式', participation)),
       el('div', { class: 'fun-story-grid' }, label('作者', author), label('作品版本', release), label('类型', genre), label('回合上限', maxTurns)),
-      el('div', { class: 'fun-story-grid' }, label('无剧透简介', synopsis)))),
+      el('div', { class: 'fun-story-grid' }, label('无剧透简介', synopsis, 240)))),
     group('大方向与正史', el('div', {},
       el('div', { class: 'fun-story-grid' }, label('大方向（premise）', premise)),
-      el('div', { class: 'fun-story-grid' }, label('开场白', opening)),
-      el('div', { class: 'fun-story-grid' }, label('正史：每行一条，至少三条，主持不能推翻', canon)),
+      el('div', { class: 'fun-story-grid' }, label('开场白', opening, 0)),
+      el('div', { class: 'fun-story-grid' }, label('正史：每行一条，至少三条，主持不能推翻', canon, 0)),
       el('div', { class: 'fun-story-grid' }, label('禁区：每行一条，可选', forbidden)))),
     group('人物与地点', el('div', {},
       el('div', { class: 'fun-story-grid' }, label('人物名字', castName), label('身份 / 关系', castRole), label('他的秘密（玩家不知道）', castSecret)),
@@ -467,6 +510,15 @@ function freeEditor(button, save, onDirty = () => {}, t = storyText()) {
       el('div', { class: 'fun-story-grid' }, label('目标文案', goalText), label('收尾文案', endText), label('收尾阈值', endThreshold)),
       el('p', { class: 'fun-story-note' }, '达成「进展标记」且计数到阈值时，主持才能请求收尾；程序判定通过才真的结束。'))),
     el('div', { class: 'fun-story-sticky-actions' },
+      el('div', { class: 'fun-story-template-row', 'aria-label': '自由叙事模板' }, button('自由叙事模板', () => {
+        if (!confirmTemplate()) return;
+        const freeFields = { title, synopsis, premise, opening, canon, 'cast-name': castName, 'loc-name': locName };
+        const values = { title: '夜半灯塔小记', synopsis: '在海边灯塔里听一段关于旧信件的自由故事。', premise: '夜色降临后，灯塔守望员正准备收拾桌面上的旧信封。', opening: '海风拍打着灯塔的玻璃窗，桌上的铜铃轻轻响了一声。', canon: '灯塔里一直保存着十年前寄出却被退回的信。\n守望员只在有人真诚询问时才提起信上的地址。\n天亮前潮水不会退去。', 'cast-name': '阿汐', 'loc-name': '海边灯塔' };
+        for (const [key, value] of Object.entries(values)) { if (freeFields[key]) freeFields[key].value = value; }
+        if (!place.value && place.options?.length > 1) place.value = place.options[1].value;
+        for (const field of controls) { field.dispatchEvent?.(new Event('input')); field.fire?.('input'); }
+        markDirty();
+      })),
       el('div', { class: 'fun-story-row' }, saveButton, previewButton, playtestButton, stickyStatus = el('span', { class: 'fun-story-sticky-status', role: 'status', 'aria-live': 'polite' }))),
     report.node, playtestBox);
   const controls = [...node.querySelectorAll('input'), ...node.querySelectorAll('select'), ...node.querySelectorAll('textarea')];
@@ -703,8 +755,13 @@ export function mountStories(ctx) {
       report.set(result.ok ? `已保存新故事包${result.id ? ` · ${result.id}` : ''}。` : '保存失败。', result);
       if (result.ok) await load();
     });
-  const simple = simpleEditor(button, savePack, updateDirty, t);
-  const free = freeEditor(button, savePack, updateDirty, t);
+  const confirmTemplate = () => {
+    if (!simple?.isDirty() && !free?.isDirty()) return true;
+    const confirm = root.ownerDocument?.defaultView?.confirm ?? globalThis.confirm;
+    return typeof confirm === 'function' && confirm.call(root.ownerDocument?.defaultView, '当前表单有未保存的修改，确定要用模板覆盖吗？');
+  };
+  const simple = simpleEditor(button, savePack, updateDirty, t, confirmTemplate);
+  const free = freeEditor(button, savePack, updateDirty, t, confirmTemplate);
 let authorMode = 'static';
   const MODES = [
     ['static', '选项式故事', '先选地点，再写开场、人物与分支。想让故事顺着走，也可以做一个只写设定的场景包。'],
@@ -763,6 +820,58 @@ let authorMode = 'static';
       }
     })();
   });
+  const jsonDraftLabel = el('label', { class: 'fun-story-field' }, '故事包 JSON', draft);
+  const jsonPreviewBox = el('div', { class: 'fun-story-preview', hidden: true });
+  let jsonSubTab = 'edit';
+  const renderJsonPreview = () => {
+    const raw = String(draft.value ?? '').trim();
+    if (!raw) {
+      jsonPreviewBox.replaceChildren(el('p', { class: 'fun-story-note' }, '还没有 JSON 内容，先在「编辑」页签粘贴或选择文件。'));
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      jsonPreviewBox.replaceChildren(el('p', { class: 'fun-story-inline-hint', 'data-state': 'error' }, 'JSON 格式有误，请切回「编辑」页签检查语法。'));
+      return;
+    }
+    const pack = parsed?.pack && typeof parsed.pack === 'object' ? parsed.pack : parsed;
+    const isFree = pack?.version === 3 || pack?.metadata?.mode === 'free';
+    const part = pack?.metadata?.participation === 'duo' ? '双人' : pack?.metadata?.participation === 'group' ? '多人' : '单人';
+    const nodeCount = Array.isArray(pack?.nodes) ? pack.nodes.length : isFree ? 1 : 0;
+    const placeId = String(pack?.placeId || '').trim();
+    const localPlaces = lastData?.places ?? [];
+    const matchedPlace = placeId ? localPlaces.find((item) => item.id === placeId) : null;
+    const placeStatus = !placeId
+      ? '未填写绑定地点（placeId）'
+      : localPlaces.length && !matchedPlace
+        ? `本地地点库未找到「${placeId}」（导入后可在作品卡上改绑）`
+        : matchedPlace?.name || placeId;
+    const warnings = [];
+    if (!pack?.title) warnings.push('缺少故事标题（title）');
+    if (!isFree && (!Array.isArray(pack?.nodes) || !pack.nodes.length)) warnings.push('选项式故事缺少 nodes 节点列表');
+    if (!isFree && !pack?.start) warnings.push('缺少起始节点（start）');
+    jsonPreviewBox.replaceChildren(
+      el('div', { class: 'fun-story-row' },
+        el('strong', {}, pack?.title || pack?.id || '未命名故事包'),
+        createBadge(isFree ? '自由叙事' : '选项式'),
+        createBadge(part)),
+      el('p', { class: 'fun-story-note' }, `节点数：${nodeCount} · 格式 v${pack?.version ?? 1} · 绑定地点：${placeStatus}`),
+      pack?.description ? el('p', {}, pack.description) : null,
+      warnings.length ? el('div', { class: 'fun-story-inline-hint', 'data-state': 'error' }, warnings.join('；')) : null);
+  };
+  const jsonEditTab = button('编辑', () => setJsonSubTab('edit'), { class: 'fun-story-tab-btn', role: 'tab', 'aria-selected': 'true' });
+  const jsonPreviewTab = button('预览', () => setJsonSubTab('preview'), { class: 'fun-story-tab-btn', role: 'tab', 'aria-selected': 'false' });
+  function setJsonSubTab(tab) {
+    jsonSubTab = tab;
+    jsonEditTab.setAttribute('aria-selected', String(tab === 'edit'));
+    jsonPreviewTab.setAttribute('aria-selected', String(tab === 'preview'));
+    jsonDraftLabel.hidden = tab !== 'edit';
+    jsonPreviewBox.hidden = tab !== 'preview';
+    if (tab === 'preview') renderJsonPreview();
+  }
+  draft.addEventListener('input', () => { if (jsonSubTab === 'preview') renderJsonPreview(); });
   const jsonPane = el('section', { class: 'fun-story-advanced fun-story-json-editor fun-story-json-pane fun-story-mode-pane', 'data-pane': 'json', 'aria-label': '从文件导入', hidden: true },
     el('div', { class: 'fun-story-file' }, jsonPick, jsonFile, jsonFileNote),
     el('div', { class: 'fun-story-row' }, el('h3', {}, '完整 JSON'), button(t.storyNewJson, () => loadJson(''))), editingLabel,
@@ -781,10 +890,13 @@ let authorMode = 'static';
           setAuthorMode('json');
           setExpanded(true, true);
           updateDirty();
+          if (jsonSubTab === 'preview') renderJsonPreview();
           editorReport.set('自由模式模板已填入：只写设定与收尾条件，不写分支。', result);
         });
       }, { class: 'fun-story-action' })),
-    el('label', { class: 'fun-story-field' }, '故事包 JSON', draft),
+    el('div', { class: 'fun-story-tabs', role: 'tablist', 'aria-label': 'JSON 导入视图' }, jsonEditTab, jsonPreviewTab),
+    jsonDraftLabel,
+    jsonPreviewBox,
     el('div', { class: 'fun-story-row' }, editAction('校验 JSON', 'validate', '正在校验…'),
       editAction('预览草稿', 'preview', '正在预览…'), editAction('导入故事包', 'import', '正在导入…'),
       el('label', { class: 'fun-story-field' }, overwrite, '覆盖同 ID 故事包')),

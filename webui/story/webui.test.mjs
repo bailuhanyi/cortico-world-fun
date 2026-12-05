@@ -214,6 +214,90 @@ test('manual first mount reads status, renders real choices, stores no progress'
   mounted.dispose();
   assert.equal(root.childNodes.length, 0);
 });
+test('作品库搜索与模式筛选和参与方式组合生效，并可一键重置', async () => {
+  const initial = snapshot();
+  initial.trip = null;
+  initial.catalog.push(
+    { ...initial.catalog[0], id: 'duo-option', title: '松林回声', description: '湖畔的一封信', placeName: '松林', mode: 'choice', participation: 'duo', available: false },
+    { ...initial.catalog[0], id: 'free-creek', title: '自由的小路', description: '沿着溪流散步', placeName: '傍晚溪边', mode: 'free', participation: 'solo', available: true },
+  );
+  const h = harness(null, initial); globalThis.document = h.env.document; globalThis.window = h.env.window;
+  const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+  root.querySelector('[data-focus="nav-stories"]').click();
+  assert.equal(root.querySelectorAll('.sw-story-card').length, 3);
+  root.querySelector('[data-focus="story-mode-free"]').click();
+  assert.equal(root.querySelectorAll('.sw-story-card').length, 1);
+  root.querySelector('[data-focus="participation-duo"]').click();
+  assert.equal(root.querySelectorAll('.sw-story-card').length, 0);
+  assert.ok(root.querySelector('[data-focus="story-filter-reset"]'));
+  root.querySelector('[data-focus="story-filter-reset"]').click();
+  assert.equal(root.querySelectorAll('.sw-story-card').length, 3);
+  const search = root.querySelector('[data-focus="story-search"]'); search.value = '溪边'; search.dispatchEvent(new Event('input'));
+  assert.equal(root.querySelectorAll('.sw-story-card').length, 2, '标题、简介和地点搜索与筛选共同生效');
+  mounted.dispose();
+});
+test('故事首页优先展示可立即游玩的故事', async () => {
+  const initial = snapshot(); initial.trip = null;
+  initial.catalog.unshift({ ...initial.catalog[0], id: 'unavailable-first', title: '暂不可玩', available: false });
+  initial.catalog[1].available = true;
+  const h = harness(null, initial); globalThis.document = h.env.document; globalThis.window = h.env.window;
+  const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+  root.querySelector('[data-focus="nav-home"]').click();
+  assert.ok(root.querySelector('[data-focus="start-letter"]'));
+  assert.equal(root.querySelector('[data-focus="start-unavailable-first"]'), null);
+  mounted.dispose();
+});
+test('非出游页隐藏沉浸按钮', async () => {
+  const h = harness(); globalThis.document = h.env.document; globalThis.window = h.env.window;
+  const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+  assert.equal(root.querySelector('[data-focus="immersive"]'), null);
+  root.querySelector('[data-focus="nav-play"]').click();
+  assert.ok(root.querySelector('[data-focus="immersive"]'));
+  root.querySelector('[data-focus="nav-home"]').click();
+  assert.equal(root.querySelector('[data-focus="immersive"]'), null);
+  mounted.dispose();
+});
+test('出游阅读区在上翻历史时显示回到底部快捷按钮', async () => {
+  const h = harness(); globalThis.document = h.env.document; globalThis.window = h.env.window;
+  const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+  TinyElement.metrics = { scrollHeight: 200, clientHeight: 100 };
+  root.querySelector('[data-focus="nav-play"]').click();
+  let reading = root.querySelector('[data-focus="play-reading"]');
+  const shortcut = root.querySelector('[data-focus="play-return-bottom"]');
+  assert.equal(shortcut.hidden, true);
+  reading.scrollTop = 0; reading.dispatchEvent(new Event('scroll'));
+  assert.equal(shortcut.hidden, false);
+  shortcut.click();
+  reading = root.querySelector('[data-focus="play-reading"]');
+  assert.equal(reading.scrollTop, reading.scrollHeight);
+  assert.equal(root.querySelector('[data-focus="play-return-bottom"]').hidden, true);
+  TinyElement.metrics = { scrollHeight: 0, clientHeight: 0 };
+  mounted.dispose();
+});
+test('足迹搜索匹配摘要，正史筛选可组合并在空结果时重置', async () => {
+  const initial = snapshot(); initial.trip = null;
+  initial.memories = [
+    { id: 'main', packId: 'pack', canonical: true, title: '山路来信', summary: '主线暗号甲', complete: true, placeName: '山路', choices: [{ actor: 'fish', label: '沿山路前行' }], timeline: [{ actor: 'owner', text: '你在岔路口停下。' }], checkpoints: [] },
+    { id: 'branch', packId: 'pack', canonical: false, title: '山路来信', summary: '支线暗号乙', complete: true, placeName: '山路', choices: [{ actor: 'owner', label: '转进林间' }], timeline: [], checkpoints: [] },
+    { id: 'other', canonical: true, title: '林间散步', summary: '雨后松针', complete: false, placeName: '松林', choices: [], timeline: [], checkpoints: [] },
+  ];
+  const h = harness(null, initial); globalThis.document = h.env.document; globalThis.window = h.env.window;
+  const root = document.createElement('div'); const mounted = mountPanel(root, h.ctx); await flush();
+  root.querySelector('[data-focus="nav-memories"]').click();
+  assert.equal(root.querySelectorAll('.sw-memory').length, 2);
+  const search = root.querySelector('[data-focus="memory-search"]'); search.value = '暗号乙'; search.dispatchEvent(new Event('input'));
+  assert.equal(root.querySelectorAll('.sw-memory').length, 1, '按事实摘要搜索到符合的分支记录');
+  assert.match(root.querySelector('.sw-memory').textContent, /支线暗号乙/);
+  root.querySelector('[data-focus="memory-branch-canonical"]').click();
+  assert.equal(root.querySelectorAll('.sw-memory').length, 0);
+  assert.ok(root.querySelector('[data-focus="memory-filter-reset"]'));
+  root.querySelector('[data-focus="memory-filter-reset"]').click();
+  assert.equal(root.querySelectorAll('.sw-memory').length, 2);
+  const details = root.querySelector('[data-details="memory-main"]'); details.open = true; details.dispatchEvent(new Event('toggle'));
+  assert.ok(details.querySelector('.sw-choice-actor-fish'));
+  assert.ok(details.querySelector('.sw-choice-actor-owner'));
+  mounted.dispose();
+});
 test('quick start puts play modes and open choice stories before folded free stories and authoring', async () => {
   const initial = snapshot(); initial.trip = null; initial.showFreeDefault = true;
   initial.catalog.push(...Array.from({ length: 5 }, (_, index) => ({ ...initial.catalog[0],
@@ -230,8 +314,9 @@ test('quick start puts play modes and open choice stories before folded free sto
   const option = root.querySelector('[data-details="option-stories"]');
   assert.equal(option.open, true, '选项故事默认展开，即开即玩');
   const content = root.querySelector('.sw-stack');
-  assert.ok(content.childNodes.indexOf(root.querySelector('.sw-start-guide')) < content.childNodes.indexOf(option));
-  assert.ok(content.childNodes.indexOf(option) < content.childNodes.indexOf(free));
+  const selection = root.querySelector('.sw-story-selection');
+  assert.ok(content.childNodes.indexOf(root.querySelector('.sw-start-guide')) < content.childNodes.indexOf(selection));
+  assert.ok(selection.childNodes.indexOf(option) < selection.childNodes.indexOf(free));
   assert.equal(root.querySelector('[data-details="story-host-help"]').open, false);
   assert.match(root.querySelector('.sw-start-guide').textContent, /宿主直接带玩/);
   assert.match(option.textContent, /自建溪边故事/);

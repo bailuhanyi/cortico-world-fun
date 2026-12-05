@@ -734,13 +734,13 @@ function bytesToBase64(bytes2) {
 
 // webui/stories.js
 var CSS = `
-.fun-stories{--fs-line:var(--border,#e3e4e3);--fs-ink:var(--foreground,#1b1a1e);--fs-dim:var(--muted-foreground,#5c5c60);--fs-card:var(--surface,#fbfbfb);--fs-soft:color-mix(in srgb,var(--fs-card) 93%,var(--fs-ink));--fs-accent:var(--accent,#00a870);--fs-error:var(--destructive,#b23b35);font:14px/1.65 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--fs-ink);padding:8px 4px 24px;overflow-wrap:anywhere}
+.fun-stories{--fs-line:var(--border,#dfe6df);--fs-ink:var(--foreground,#243b38);--fs-dim:var(--muted-foreground,#6a7c76);--fs-card:var(--surface,#fffefa);--fs-soft:color-mix(in srgb,var(--fs-card) 93%,var(--fs-ink));--fs-accent:var(--accent,#397568);--fs-error:var(--destructive,#b34a45);font:14px/1.7 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--fs-ink);padding:8px 4px 24px;overflow-wrap:anywhere}
 .fun-stories *{box-sizing:border-box}
 .fun-stories h2,.fun-stories h3,.fun-stories h4,.fun-stories p{margin:0}
 .fun-stories h2{font-size:20px}.fun-stories h3{font-size:15px}.fun-stories h4{font-size:14px}
 .fun-story-heading{margin-bottom:14px;padding:4px 0 12px;border-bottom:1px solid var(--fs-line)}
 .fun-story-note,.fun-story-field,.fun-story-feedback{color:var(--fs-dim);font-size:12px}
-.fun-story-editor,.fun-story-pack{border:1px solid var(--fs-line);border-radius:12px;background:var(--fs-card);padding:12px;margin-bottom:9px}
+.fun-story-editor,.fun-story-pack{border:1px solid var(--fs-line);border-radius:16px;background:var(--fs-card);padding:16px;margin-bottom:12px;box-shadow:0 5px 18px color-mix(in srgb,var(--fs-ink) 5%,transparent)}
 .fun-story-editor{background:var(--fs-soft);margin-bottom:16px}
 .fun-stories [hidden]{display:none!important}.fun-story-authoring{min-width:0}.fun-story-editor-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.fun-story-editor-head h3{margin-right:auto}.fun-story-editor-toggle{white-space:normal}.fun-story-dirty{color:var(--fs-error);font-size:12px}.fun-stories :is(input,select,textarea,fieldset,section,details){min-width:0;max-width:100%}.fun-story-author-content{margin-top:10px}.fun-story-advanced{margin:8px 0 14px}.fun-story-advanced>summary{cursor:pointer;font-weight:600}.fun-story-editor>summary{cursor:pointer;font-weight:600}
 .fun-story-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:6px 10px;margin:8px 0}
@@ -765,6 +765,7 @@ var CSS = `
 .fun-story-unavailable{border-style:dashed}
 .fun-stories ul,.fun-stories ol{margin:3px 0;padding-inline-start:19px}
 .fun-story-feedback>:empty,.fun-story-result:empty,.fun-story-confirm:empty{display:none}
+.fun-story-counter{display:block;text-align:right;color:var(--fs-dim);font-size:11px;font-weight:400}.fun-story-inline-hint{display:block;color:var(--fs-dim);font-size:11px;font-weight:400}.fun-story-inline-hint[data-state=error]{color:var(--fs-error)}.fun-story-tabs,.fun-story-template-row{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0}.fun-story-tabs [aria-selected=true]{border-color:var(--fs-accent);background:var(--fs-soft);font-weight:700}.fun-story-preview{border:1px solid var(--fs-line);border-radius:12px;background:var(--fs-card);padding:12px}
 .fun-story-confirm,.fun-story-result{margin-top:8px}
 .fun-story-node{padding:5px 0;border-bottom:1px solid var(--fs-line)}
 .fun-story-node:last-child{border-bottom:0}
@@ -868,8 +869,19 @@ function previewGraph(result) {
     el("ol", {}, nodes)
   );
 }
-function label(text2, control) {
-  return el("label", { class: "fun-story-field" }, text2, control);
+function label(text2, control, countMax, extra) {
+  const children = [text2, control];
+  if (countMax !== void 0) {
+    const counter = el("span", { class: "fun-story-counter", "aria-live": "polite" });
+    const update = () => {
+      counter.textContent = String(control.value ?? "").length + (countMax ? " / " + countMax : "") + " 字";
+    };
+    control.addEventListener("input", update);
+    update();
+    children.push(counter);
+  }
+  if (extra) children.push(extra);
+  return el("label", { class: "fun-story-field" }, ...children);
 }
 function fillSelect(select, items, placeholder) {
   const selected = select.value;
@@ -881,7 +893,7 @@ function fillSelect(select, items, placeholder) {
   select.value = selected || "";
 }
 function simpleEditor(button2, save, onDirty = () => {
-}, t = storyText()) {
+}, t = storyText(), confirmTemplate = () => true) {
   const select = (key) => el("select", { class: `fun-story-author-${key}`, "data-story-field": key });
   const input = (key, max, type = "text") => el("input", { class: `fun-story-author-${key}`, type, "data-story-field": key, ...max ? { maxlength: String(max) } : {} });
   const place = select("place");
@@ -1076,22 +1088,23 @@ function simpleEditor(button2, save, onDirty = () => {
     update2();
     return { node: detail, update: update2 };
   };
+  const placeHint = el("span", { class: "fun-story-inline-hint", "data-state": "ok" });
   const gWork = group(
     t.storyGroupWork,
     [place, area, id, title, author, release, genre, synopsis, participation],
     el(
       "div",
       {},
-      el("div", { class: "fun-story-grid" }, label("地点", place), label("起始区域", area), label("故事标题", title), label("故事标识", id)),
+      el("div", { class: "fun-story-grid" }, label("地点", place, void 0, placeHint), label("起始区域", area), label("故事标题", title, 80), label("故事标识", id)),
       el("div", { class: "fun-story-grid" }, label("作者", author), label("作品版本", release), label("类型", genre), label("参与方式", participation)),
-      el("div", { class: "fun-story-grid" }, label("无剧透简介", synopsis), label("试玩时长（分钟，可留空；留空显示未知）", duration), label("能力要求（可选，用逗号分隔）", requirements))
+      el("div", { class: "fun-story-grid" }, label("无剧透简介", synopsis, 240), label("试玩时长（分钟，可留空；留空显示未知）", duration), label("能力要求（可选，用逗号分隔）", requirements))
     ),
     true
   );
   const gStart = group(
     t.storyGroupStart,
     [event, prompt],
-    el("div", {}, el("div", { class: "fun-story-grid" }, label("起始事件", event), label("选择提问", prompt)), duoSettings),
+    el("div", {}, el("div", { class: "fun-story-grid" }, label("起始事件", event, 120), label("选择提问", prompt, 160)), duoSettings),
     true
   );
   const gBranches = group(
@@ -1107,10 +1120,62 @@ function simpleEditor(button2, save, onDirty = () => {
     false,
     true
   );
+  const syncPlaceHint = () => {
+    if (!place.value) {
+      placeHint.setAttribute("data-state", "error");
+      placeHint.textContent = "请先选择一处绑定地点";
+    } else if (places.length && !places.some((item) => item.id === place.value)) {
+      placeHint.setAttribute("data-state", "error");
+      placeHint.textContent = `当前地点「${place.value}」不在本地地点库中`;
+    } else {
+      placeHint.setAttribute("data-state", "ok");
+      placeHint.textContent = "";
+    }
+  };
+  place.addEventListener("change", syncPlaceHint);
   stickyStatus = el("span", { class: "fun-story-sticky-status", role: "status", "aria-live": "polite" });
+  const storyFields = {
+    title,
+    synopsis,
+    event,
+    prompt,
+    participation,
+    "a-label": branches[0].choice,
+    "a-result": branches[0].result,
+    "a-event": branches[0].event,
+    "b-label": branches[1].choice,
+    "b-result": branches[1].result,
+    "b-event": branches[1].event
+  };
+  const templateButtons = el(
+    "div",
+    { class: "fun-story-template-row", "aria-label": "一键故事模板" },
+    ...["单人选项短篇", "双人共决小品"].map((name, index) => button2(name, () => {
+      if (!confirmTemplate()) return;
+      const values = index ? { title: "一起决定的雨夜", synopsis: "两个人在雨夜的车站做一个共同决定。", event: "末班车还有十分钟，站台广播忽然停了。", prompt: "你们要先找工作人员，还是一起查看时刻表？", "a-label": "找工作人员", "a-result": "你们决定一起求助。", "a-event": "工作人员拿来一张手绘线路图。", "b-label": "查看时刻表", "b-result": "你们一起发现临时改道。", "b-event": "广播重新响起。", participation: "duo" } : { title: "公园里的纸飞机", synopsis: "一架纸飞机落在长椅边，里面夹着一句邀请。", event: "午后的风把纸飞机送到你们脚边。", prompt: "要沿着纸飞机上的线索走，还是先找找是谁折的？", "a-label": "沿线索寻找", "a-result": "你发现了藏在树下的小画。", "a-event": "画背面写着湖边见。", "b-label": "寻找折纸的人", "b-result": "远处有人朝你挥手。", "b-event": "一场小小的惊喜开始了。", participation: "solo" };
+      for (const [key, value] of Object.entries(values)) {
+        if (storyFields[key]) storyFields[key].value = value;
+      }
+      id.value = "user-story-template";
+      author.value = "故事工坊";
+      genre.value = "日常";
+      release.value = "1.0.0";
+      place.value = places[0]?.id ?? "";
+      updateAreas();
+      syncPlaceHint();
+      area.value = places[0]?.areas?.[0] ?? "";
+      for (const branch of branches) branch.area.value = area.value;
+      for (const field of controls) {
+        field.dispatchEvent?.(new Event("input"));
+        field.fire?.("input");
+      }
+      markDirty();
+    }))
+  );
   const stickyActions = el(
     "div",
     { class: "fun-story-sticky-actions" },
+    templateButtons,
     el("div", { class: "fun-story-row" }, saveButton, previewButton, playtestButton, stickyStatus)
   );
   const node2 = el(
@@ -1130,6 +1195,7 @@ function simpleEditor(button2, save, onDirty = () => {
     places = items;
     fillSelect(place, items.map((item) => ({ value: item.id, label: item.name || item.id })), "选择地点");
     updateAreas();
+    syncPlaceHint();
     gWork.update();
   }
   update([]);
@@ -1146,7 +1212,7 @@ function simpleEditor(button2, save, onDirty = () => {
   return { node: node2, update, isDirty: () => fingerprint() !== baseline };
 }
 function freeEditor(button2, save, onDirty = () => {
-}, t = storyText()) {
+}, t = storyText(), confirmTemplate = () => true) {
   const input = (key, max, type = "text") => el("input", { class: `fun-story-free-${key}`, type, "data-free-field": key, ...max ? { maxlength: String(max) } : {} });
   const area = (key, rows = 3) => el("textarea", { class: `fun-story-free-${key}`, rows: String(rows), "data-free-field": key });
   const select = (key) => el("select", { class: `fun-story-free-${key}`, "data-free-field": key });
@@ -1332,16 +1398,16 @@ function freeEditor(button2, save, onDirty = () => {
     group("作品资料", el(
       "div",
       {},
-      el("div", { class: "fun-story-grid" }, label("地点", place), label("故事标题", title), label("故事标识", id), label("参与方式", participation)),
+      el("div", { class: "fun-story-grid" }, label("地点", place), label("故事标题", title, 80), label("故事标识", id), label("参与方式", participation)),
       el("div", { class: "fun-story-grid" }, label("作者", author), label("作品版本", release), label("类型", genre), label("回合上限", maxTurns)),
-      el("div", { class: "fun-story-grid" }, label("无剧透简介", synopsis))
+      el("div", { class: "fun-story-grid" }, label("无剧透简介", synopsis, 240))
     )),
     group("大方向与正史", el(
       "div",
       {},
       el("div", { class: "fun-story-grid" }, label("大方向（premise）", premise)),
-      el("div", { class: "fun-story-grid" }, label("开场白", opening)),
-      el("div", { class: "fun-story-grid" }, label("正史：每行一条，至少三条，主持不能推翻", canon)),
+      el("div", { class: "fun-story-grid" }, label("开场白", opening, 0)),
+      el("div", { class: "fun-story-grid" }, label("正史：每行一条，至少三条，主持不能推翻", canon, 0)),
       el("div", { class: "fun-story-grid" }, label("禁区：每行一条，可选", forbidden))
     )),
     group("人物与地点", el(
@@ -1361,6 +1427,20 @@ function freeEditor(button2, save, onDirty = () => {
     el(
       "div",
       { class: "fun-story-sticky-actions" },
+      el("div", { class: "fun-story-template-row", "aria-label": "自由叙事模板" }, button2("自由叙事模板", () => {
+        if (!confirmTemplate()) return;
+        const freeFields = { title, synopsis, premise, opening, canon, "cast-name": castName, "loc-name": locName };
+        const values = { title: "夜半灯塔小记", synopsis: "在海边灯塔里听一段关于旧信件的自由故事。", premise: "夜色降临后，灯塔守望员正准备收拾桌面上的旧信封。", opening: "海风拍打着灯塔的玻璃窗，桌上的铜铃轻轻响了一声。", canon: "灯塔里一直保存着十年前寄出却被退回的信。\n守望员只在有人真诚询问时才提起信上的地址。\n天亮前潮水不会退去。", "cast-name": "阿汐", "loc-name": "海边灯塔" };
+        for (const [key, value] of Object.entries(values)) {
+          if (freeFields[key]) freeFields[key].value = value;
+        }
+        if (!place.value && place.options?.length > 1) place.value = place.options[1].value;
+        for (const field of controls) {
+          field.dispatchEvent?.(new Event("input"));
+          field.fire?.("input");
+        }
+        markDirty();
+      })),
       el("div", { class: "fun-story-row" }, saveButton, previewButton, playtestButton, stickyStatus = el("span", { class: "fun-story-sticky-status", role: "status", "aria-live": "polite" }))
     ),
     report.node,
@@ -1625,8 +1705,13 @@ function mountStories(ctx) {
       if (result.ok) await load();
     }
   );
-  const simple = simpleEditor(button2, savePack, updateDirty, t);
-  const free = freeEditor(button2, savePack, updateDirty, t);
+  const confirmTemplate = () => {
+    if (!simple?.isDirty() && !free?.isDirty()) return true;
+    const confirm = root.ownerDocument?.defaultView?.confirm ?? globalThis.confirm;
+    return typeof confirm === "function" && confirm.call(root.ownerDocument?.defaultView, "当前表单有未保存的修改，确定要用模板覆盖吗？");
+  };
+  const simple = simpleEditor(button2, savePack, updateDirty, t, confirmTemplate);
+  const free = freeEditor(button2, savePack, updateDirty, t, confirmTemplate);
   let authorMode = "static";
   const MODES = [
     ["static", "选项式故事", "先选地点，再写开场、人物与分支。想让故事顺着走，也可以做一个只写设定的场景包。"],
@@ -1682,6 +1767,60 @@ function mountStories(ctx) {
       }
     })();
   });
+  const jsonDraftLabel = el("label", { class: "fun-story-field" }, "故事包 JSON", draft);
+  const jsonPreviewBox = el("div", { class: "fun-story-preview", hidden: true });
+  let jsonSubTab = "edit";
+  const renderJsonPreview = () => {
+    const raw = String(draft.value ?? "").trim();
+    if (!raw) {
+      jsonPreviewBox.replaceChildren(el("p", { class: "fun-story-note" }, "还没有 JSON 内容，先在「编辑」页签粘贴或选择文件。"));
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      jsonPreviewBox.replaceChildren(el("p", { class: "fun-story-inline-hint", "data-state": "error" }, "JSON 格式有误，请切回「编辑」页签检查语法。"));
+      return;
+    }
+    const pack = parsed?.pack && typeof parsed.pack === "object" ? parsed.pack : parsed;
+    const isFree = pack?.version === 3 || pack?.metadata?.mode === "free";
+    const part = pack?.metadata?.participation === "duo" ? "双人" : pack?.metadata?.participation === "group" ? "多人" : "单人";
+    const nodeCount = Array.isArray(pack?.nodes) ? pack.nodes.length : isFree ? 1 : 0;
+    const placeId = String(pack?.placeId || "").trim();
+    const localPlaces = lastData?.places ?? [];
+    const matchedPlace = placeId ? localPlaces.find((item) => item.id === placeId) : null;
+    const placeStatus = !placeId ? "未填写绑定地点（placeId）" : localPlaces.length && !matchedPlace ? `本地地点库未找到「${placeId}」（导入后可在作品卡上改绑）` : matchedPlace?.name || placeId;
+    const warnings = [];
+    if (!pack?.title) warnings.push("缺少故事标题（title）");
+    if (!isFree && (!Array.isArray(pack?.nodes) || !pack.nodes.length)) warnings.push("选项式故事缺少 nodes 节点列表");
+    if (!isFree && !pack?.start) warnings.push("缺少起始节点（start）");
+    jsonPreviewBox.replaceChildren(
+      el(
+        "div",
+        { class: "fun-story-row" },
+        el("strong", {}, pack?.title || pack?.id || "未命名故事包"),
+        createBadge(isFree ? "自由叙事" : "选项式"),
+        createBadge(part)
+      ),
+      el("p", { class: "fun-story-note" }, `节点数：${nodeCount} · 格式 v${pack?.version ?? 1} · 绑定地点：${placeStatus}`),
+      pack?.description ? el("p", {}, pack.description) : null,
+      warnings.length ? el("div", { class: "fun-story-inline-hint", "data-state": "error" }, warnings.join("；")) : null
+    );
+  };
+  const jsonEditTab = button2("编辑", () => setJsonSubTab("edit"), { class: "fun-story-tab-btn", role: "tab", "aria-selected": "true" });
+  const jsonPreviewTab = button2("预览", () => setJsonSubTab("preview"), { class: "fun-story-tab-btn", role: "tab", "aria-selected": "false" });
+  function setJsonSubTab(tab) {
+    jsonSubTab = tab;
+    jsonEditTab.setAttribute("aria-selected", String(tab === "edit"));
+    jsonPreviewTab.setAttribute("aria-selected", String(tab === "preview"));
+    jsonDraftLabel.hidden = tab !== "edit";
+    jsonPreviewBox.hidden = tab !== "preview";
+    if (tab === "preview") renderJsonPreview();
+  }
+  draft.addEventListener("input", () => {
+    if (jsonSubTab === "preview") renderJsonPreview();
+  });
   const jsonPane = el(
     "section",
     { class: "fun-story-advanced fun-story-json-editor fun-story-json-pane fun-story-mode-pane", "data-pane": "json", "aria-label": "从文件导入", hidden: true },
@@ -1709,11 +1848,14 @@ function mountStories(ctx) {
           setAuthorMode("json");
           setExpanded(true, true);
           updateDirty();
+          if (jsonSubTab === "preview") renderJsonPreview();
           editorReport.set("自由模式模板已填入：只写设定与收尾条件，不写分支。", result);
         });
       }, { class: "fun-story-action" })
     ),
-    el("label", { class: "fun-story-field" }, "故事包 JSON", draft),
+    el("div", { class: "fun-story-tabs", role: "tablist", "aria-label": "JSON 导入视图" }, jsonEditTab, jsonPreviewTab),
+    jsonDraftLabel,
+    jsonPreviewBox,
     el(
       "div",
       { class: "fun-story-row" },
@@ -2748,8 +2890,7 @@ var STYLES = SHARED_CSS + `
 @container (max-width:400px){.sw-tabs{gap:0;justify-content:space-between}.sw-tab{font-size:12px;padding-bottom:10px;gap:4px}.sw-tab svg{width:14px;height:14px}.sw-brand strong{font-size:14px}.sw-brand small{font-size:10px}.sw-logo{width:32px;height:32px}.sw-top-actions{gap:1px}.sw-top-actions .sw-btn{padding:4px 7px}.sw-home-caption{align-items:flex-start;flex-direction:column}.sw-home-caption .sw-btn{width:100%}.sw-scene{min-height:0}.sw-scene-label{left:18px;right:18px}.sw-scene-label h2{font-size:24px}.sw-scene-label p{font-size:11px}.sw-notice{flex-wrap:wrap}.sw-notice .sw-btn{margin-left:25px}.sw-story-footer{align-items:flex-start}.sw-memory>.sw-card-pad{padding:16px}.sw-play-head .sw-badge{font-size:9px}.sw-reading{padding:17px}.sw-play-foot .sw-actions{width:100%}.sw-play-foot .sw-actions .sw-btn{flex:1}}
 @container fun-scene (max-width:320px){.sw-scene-label{bottom:10px;left:14px;right:14px}.sw-scene-label h2{font-size:20px;line-height:1.3;letter-spacing:.03em;margin:2px 0}.sw-scene-label p{font-size:11px;line-height:1.45}.sw-scene-tag{top:8px;left:10px}.sw-scene-art-note{top:8px;right:10px}}
 .sw-private-settings{min-width:0}.sw-settings-stack{display:flex;flex-direction:column;gap:16px;min-width:0}.sw-private-settings-card,.sw-settings-image-card{min-width:0}.sw-private-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px}.sw-setting-field{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px;margin:10px 0}.sw-setting-field input,.sw-delegation{display:block;min-width:0;width:100%;max-width:100%;padding:8px 10px;border:1px solid var(--sw-line);border-radius:8px;background:var(--sw-paper);color:var(--sw-ink);font:inherit}.sw-private-settings-card .sw-actions{margin-top:12px}.sw-private-settings h3{margin-top:20px}.sw-settings-error{color:var(--sw-error);font-size:12px;overflow-wrap:anywhere}.sw-generated-image{display:block;max-width:100%;height:auto;border-radius:10px;margin-top:12px}.sw-delegation{font:12px/1.6 ui-monospace,Consolas,monospace;resize:vertical;margin-top:10px}.sw-authoring-view{min-width:0;width:100%}.sw-main{min-width:0}.sw-tab{flex-shrink:0}.sw-image-result{min-width:0}.sw-tabs{max-width:100%}.sw-settings-card-head,.sw-settings-subhead{display:flex;justify-content:space-between;align-items:center;gap:12px;min-width:0;padding-bottom:12px;border-bottom:1px solid var(--sw-line);margin-bottom:14px}.sw-settings-card-title{display:flex;align-items:center;gap:10px;min-width:0}.sw-settings-card-title>svg{color:var(--sw-green)}.sw-settings-card-title h3,.sw-settings-subhead h3{font-size:15px;line-height:1.4}.sw-card-summary{color:var(--sw-muted);font-size:12px;line-height:1.55;margin-top:3px}.sw-settings-subhead{margin-top:20px;padding-bottom:8px;margin-bottom:10px}.sw-settings-help{margin:8px 0 12px;border:1px solid color-mix(in srgb,var(--sw-line) 80%,transparent);border-radius:9px;background:var(--sw-soft);overflow:hidden}.sw-settings-help>summary{cursor:pointer;list-style:none;padding:7px 10px;color:var(--sw-green);font-size:11.5px;font-weight:600}.sw-settings-help>summary::-webkit-details-marker{display:none}.sw-settings-help>summary:before{content:'ⓘ';margin-right:7px}.sw-settings-help[open]>.sw-note{margin:0;padding:0 10px 10px;line-height:1.65}.sw-settings-actions{padding:9px;border:1px solid var(--sw-line);border-radius:10px;background:var(--sw-soft)}.sw-settings-actions .sw-actions{margin:0}.sw-private-settings .sw-setting-field{margin:7px 0}.sw-private-settings .sw-setting-field input{height:36px;padding:7px 10px;border-radius:8px}.sw-settings-error{padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--sw-error) 8%,var(--sw-paper))}.sw-settings-card-head .sw-badge{white-space:nowrap}@media(max-width:520px){.sw-settings-card-head,.sw-settings-subhead{align-items:flex-start}.sw-settings-card-head{gap:8px}.sw-settings-card-title{align-items:flex-start}.sw-settings-actions{padding:7px}.sw-settings-actions .sw-actions{gap:6px}.sw-settings-actions .sw-btn{flex:1;min-width:0;padding-inline:7px;font-size:11px}.sw-private-grid{gap:6px}}
-.sw-settings-card-head,.sw-settings-subhead{display:flex;justify-content:space-between;align-items:center;gap:12px;min-width:0;padding-bottom:12px;border-bottom:1px solid var(--sw-line);margin-bottom:14px}.sw-settings-card-title{display:flex;align-items:center;gap:10px;min-width:0}.sw-settings-card-title>svg{color:var(--sw-green)}.sw-settings-card-title h3,.sw-settings-subhead h3{font-size:15px;line-height:1.4}.sw-card-summary{color:var(--sw-muted);font-size:12px;line-height:1.55;margin-top:3px}.sw-settings-subhead{margin-top:20px;padding-bottom:8px;margin-bottom:10px}.sw-settings-state{flex:none}.sw-settings-state-on{color:var(--sw-green)}.sw-settings-help{margin:8px 0 12px;border:1px solid color-mix(in srgb,var(--sw-line) 80%,transparent);border-radius:9px;background:var(--sw-soft);overflow:hidden}.sw-settings-help>summary{cursor:pointer;list-style:none;padding:7px 10px;color:var(--sw-green);font-size:11.5px;font-weight:600}.sw-settings-help>summary::-webkit-details-marker{display:none}.sw-settings-help>summary:before{content:'ⓘ';margin-right:7px}.sw-settings-help[open]>.sw-note{margin:0;padding:0 10px 10px;line-height:1.65}.sw-settings-actions{padding:9px;border:1px solid var(--sw-line);border-radius:10px;background:var(--sw-soft)}.sw-settings-actions .sw-actions{margin:0}.sw-private-settings .sw-setting-field{margin:7px 0}.sw-private-settings .sw-setting-field input{height:36px;padding:7px 10px;border-radius:8px}.sw-settings-error{padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--sw-error) 8%,var(--sw-paper))}.sw-settings-card-head .sw-badge{white-space:nowrap}
-@media (max-width:520px){.sw-settings-card-head,.sw-settings-subhead{align-items:flex-start}.sw-settings-card-head{gap:8px}.sw-settings-card-title{align-items:flex-start}.sw-settings-actions{padding:7px}.sw-settings-actions .sw-actions{gap:6px}.sw-settings-actions .sw-btn{flex:1;min-width:0;padding-inline:7px;font-size:11px}.sw-private-grid{gap:6px}}
+.sw-settings-state{flex:none}.sw-settings-state-on{color:var(--sw-green)}
 @media (prefers-reduced-motion:reduce){.sw *{animation:none!important;transition:none!important}.sw-loader{background:var(--sw-soft)}}
 .sw-trash{margin-top:18px}.sw-trash>summary{cursor:pointer;font-size:12px;color:var(--sw-muted);padding:9px 0;list-style:none}.sw-trash>summary::-webkit-details-marker{display:none}.sw-trash>summary:before{content:'›';display:inline-block;margin-right:6px;transition:transform .15s}.sw-trash[open]>summary:before{transform:rotate(90deg)}.sw-trash-body{margin-top:8px}.sw-trash-list{display:flex;flex-direction:column;gap:10px;margin:10px 0}.sw-trash-row{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px dashed var(--sw-line);padding-top:10px}.sw-trash-row:first-child{border-top:0;padding-top:0}.sw-trash-meta{display:flex;flex-direction:column;gap:3px;min-width:0}.sw-trash-meta small{color:var(--sw-muted);font-size:10px}.sw-trash-meta .sw-badge{align-self:flex-start}
 .sw-free-log{list-style:none;padding:0;margin:0}.sw-free-log li+li{border-top:1px dashed var(--sw-line);padding-top:14px;margin-top:14px}.sw-free-log small{display:block;color:var(--sw-muted);font-size:10px;margin-bottom:5px}.sw-free-say{font-size:13px;color:var(--sw-green);margin-bottom:6px;overflow-wrap:anywhere}.sw-free-state .sw-story-meta{margin-top:6px}.sw-free-input{width:100%;min-height:76px;resize:vertical;font:inherit;font-size:13px;line-height:1.7;padding:10px 12px;border:1px solid var(--sw-line);border-radius:9px;background:var(--sw-paper);color:var(--sw-ink)}.sw-free-compose{align-items:flex-start}.sw-free-compose .sw-stack{flex:1;min-width:min(100%,260px)}
@@ -2766,7 +2907,7 @@ var STYLES = SHARED_CSS + `
 .sw-play .sw-free-mode{flex:none;gap:6px;padding-bottom:8px}
 .sw-play .sw-free-mode .sw-mode{padding:7px 11px}
 .sw-play .sw-free-compose .sw-quick-replies{margin-bottom:0}
-@media (max-height:860px){.sw-play .sw-play-strip,.sw-play .sw-play-context{display:none}}
+@media (max-height:860px){.sw-play .sw-play-strip{height:48px;min-height:48px}.sw-play .sw-play-context{display:flex}}
 .sw-play .sw-play-action .sw-choices{margin-top:0}
 .sw-play .sw-play-action .sw-prose{font-size:13px;line-height:1.8;max-width:none}
 .sw-play .sw-play-foot{flex:none}
@@ -2855,6 +2996,7 @@ var STYLES = SHARED_CSS + `
 .sw-author-note-input:focus-visible,.sw-quick-replies .sw-btn:focus-visible,.sw-branch-select:focus-visible{outline:2px solid var(--sw-green);outline-offset:2px}
 .sw .sw-trash{margin-top:24px;border-top:1px solid var(--sw-line);padding-top:14px}
 @container(max-width:520px){.sw .sw-start-guide{padding:14px}.sw-start-guide .sw-mode{gap:12px}.sw-story-grid{grid-template-columns:minmax(0,1fr)}.sw .sw-free-say{padding:9px 11px}}
+.sw-story-selection{padding-top:8px;border-top:1px solid var(--sw-line)}.sw-story-selection>.sw-note{margin:-6px 0 12px;font-size:12px;color:var(--sw-muted)}.sw-search-field{display:flex;flex-direction:column;gap:5px;margin:8px 0 10px;font-size:11px;font-weight:600;color:var(--sw-muted)}.sw-search-input{width:100%;min-height:39px;padding:7px 11px;border:1px solid var(--sw-line);border-radius:9px;background:var(--sw-paper);color:var(--sw-ink);font:inherit;font-size:12px}.sw-pack-library{margin-top:28px;padding-top:22px;border-top:2px solid var(--sw-line)}.sw-pack-library-head{margin-bottom:14px;padding:0 2px}.sw-pack-library-head h2{font-size:17px}.sw-pack-library-head p{margin-top:3px;color:var(--sw-muted);font-size:12px}.sw-choice-actor{display:inline-flex!important;align-items:center;width:max-content;padding:1px 7px;border:1px solid var(--sw-line);border-radius:99px;font-size:10px;font-weight:650;line-height:1.7}.sw-choice-actor-fish{background:color-mix(in srgb,var(--sw-warm) 10%,var(--sw-paper));color:var(--sw-warm-strong);border-color:color-mix(in srgb,var(--sw-warm-strong) 34%,var(--sw-line))}.sw-choice-actor-owner{background:var(--sw-soft);color:var(--sw-green-strong);border-color:color-mix(in srgb,var(--sw-green) 34%,var(--sw-line))}.sw-choice-actor-unknown{background:var(--sw-paper);color:var(--sw-muted)}.sw-return-bottom{position:sticky;top:0;z-index:1;float:right;margin:0 0 8px 10px;box-shadow:0 2px 12px color-mix(in srgb,var(--sw-ink) 10%,transparent)}.sw-reading:after{content:'';display:block;clear:both}
 `;
 
 // webui/story/panel.js
@@ -2945,6 +3087,10 @@ function mountPanel(root, ctx) {
   let noteDraft = { tripId: "", saved: "", value: "" };
   let autoPreset = true;
   let participationFilter = "all";
+  let storySearch = "";
+  let storyModeFilter = "all";
+  let memorySearch = "";
+  let memoryBranchFilter = "all";
   let batchSteps = 1;
   let immersive = false;
   let drawerOpen = false;
@@ -3040,6 +3186,7 @@ function mountPanel(root, ctx) {
       "li",
       {},
       item.area ? node("small", {}, text(item.area)) : null,
+      item.actor === "fish" || item.actor === "owner" ? node("span", { class: `sw-choice-actor ${item.actor === "fish" ? "sw-choice-actor-fish" : "sw-choice-actor-owner"}` }, actor(item.actor)) : null,
       node("p", {}, text(item.text)),
       memory && item.checkpointId ? replayButton(memory, item.checkpointId, state) : null
     )));
@@ -3132,7 +3279,7 @@ function mountPanel(root, ctx) {
       { class: "sw-choice-record" },
       node("strong", {}, text(choice.label, text(choice.option, "已确认选择"))),
       choice.result ? node("p", {}, text(choice.result)) : null,
-      node("small", {}, actor(choice.actor)),
+      node("span", { class: `sw-choice-actor ${choice.actor === "fish" ? "sw-choice-actor-fish" : choice.actor === "owner" ? "sw-choice-actor-owner" : "sw-choice-actor-unknown"}` }, actor(choice.actor)),
       choice.reason ? node("p", { class: "sw-note" }, `当时的想法：${text(choice.reason)}`) : null
     ));
   }
@@ -3209,7 +3356,8 @@ function mountPanel(root, ctx) {
       )
     );
     left.append(hero);
-    const firstStory = list(snapshot.catalog)[0];
+    const catalog = list(snapshot.catalog);
+    const firstStory = catalog.find((story) => story.available === true) ?? catalog[0];
     left.append(firstStory ? node("section", {}, sectionHead(t.storyCatalogTitle), storyCard(firstStory, state, true)) : empty(t.storyEmptyTitle, t.storyEmptyBody, button(t.storyWrite, () => openAuthor(true), { primary: true, icon: "book", key: "home-write" })));
     const right = node("aside", { class: "sw-stack sw-aside", "aria-label": "在家小记" });
     right.append(node(
@@ -3252,7 +3400,14 @@ function mountPanel(root, ctx) {
   function stories(state) {
     const snapshot = state.snapshot;
     const all = list(snapshot.catalog);
-    const matches = all.filter((story) => participationFilter === "all" || (story.participation ?? "solo") === participationFilter);
+    const query = storySearch.trim().toLocaleLowerCase();
+    const matches = all.filter((story) => {
+      const isFree = story.mode === "free" || story.formatVersion === 3;
+      const matchesParticipation = participationFilter === "all" || (story.participation ?? "solo") === participationFilter;
+      const matchesMode = storyModeFilter === "all" || (storyModeFilter === "free" ? isFree : storyModeFilter === "option" ? !isFree : story.available === true);
+      const searchable = [story.title, story.description, story.placeName].map((value) => text(value).toLocaleLowerCase()).join("\n");
+      return matchesParticipation && matchesMode && (!query || searchable.includes(query));
+    });
     const freeStories = matches.filter((story) => story.mode === "free" || story.formatVersion === 3);
     const optionStories = matches.filter((story) => !freeStories.includes(story));
     const intro = node("div", { class: "sw-lead" }, node("h2", {}, "选一篇，就能开演"), node("p", {}, "先选单人或双人，再点故事上的「出发」。第一次推荐选项故事，跟着按钮就能玩。"));
@@ -3320,23 +3475,60 @@ function mountPanel(root, ctx) {
       node("summary", {}, "选项故事"),
       node("div", { class: "sw-story-grid", "aria-label": "选项故事" }, optionStories.map((story) => storyCard(story, state)))
     ) : null;
+    const selection = node(
+      "section",
+      { class: "sw-story-selection", "aria-label": "故事目录" },
+      node("div", { class: "sw-section-head" }, node("h3", {}, "02 · 选一篇故事"), badge(`${matches.length} 篇可浏览`)),
+      note("下面是可直接出发的故事；已收录故事包在本区块之后单独管理。"),
+      node(
+        "label",
+        { class: "sw-search-field" },
+        node("span", {}, "搜索故事"),
+        (() => {
+          const input = node("input", { type: "search", class: "sw-search-input", "aria-label": "搜索故事标题、简介或地点", "data-focus": "story-search", placeholder: "标题、简介或地点" });
+          input.value = storySearch;
+          input.addEventListener("input", () => {
+            storySearch = input.value;
+            render();
+          });
+          return input;
+        })()
+      ),
+      node(
+        "div",
+        { class: "sw-filter", role: "group", "aria-label": "故事模式筛选" },
+        [["all", "全部模式"], ["option", "选项式"], ["free", "自由叙事"], ["available", "可立即游玩"]].map(([id, label2]) => button(
+          label2,
+          () => {
+            storyModeFilter = id;
+            render();
+          },
+          { small: true, pressed: storyModeFilter === id, key: `story-mode-${id}` }
+        ))
+      ),
+      optionFold,
+      freeFold,
+      !matches.length ? empty(
+        all.length ? participationFilter !== "all" && storyModeFilter === "all" && !query ? "还没有这种参与方式的故事" : "没有符合条件的故事" : t.storyEmptyTitle,
+        all.length ? participationFilter !== "all" && storyModeFilter === "all" && !query ? "切回全部故事看看，也可以编写自己的故事。" : "可以放宽搜索条件，或一键清除全部筛选。" : t.storyEmptyBody,
+        all.length ? participationFilter !== "all" && storyModeFilter === "all" && !query ? button("查看全部故事", () => {
+          participationFilter = "all";
+          render();
+        }, { key: "participation-reset" }) : button("重置筛选", () => {
+          participationFilter = "all";
+          storyModeFilter = "all";
+          storySearch = "";
+          render();
+        }, { key: "story-filter-reset" }) : button(t.storyWrite, () => openAuthor(true), { primary: true, icon: "book", key: "stories-empty-write" })
+      ) : null
+    );
     return node(
       "div",
       { class: "sw-stack" },
       intro,
       snapshot.trip ? button("继续这趟故事", () => navigate("play"), { primary: true, key: "stories-continue" }) : null,
       preset,
-      node("div", { class: "sw-section-head" }, node("h3", {}, "02 · 选一篇故事"), badge(`${matches.length} 篇可浏览`)),
-      optionFold,
-      freeFold,
-      !matches.length ? empty(
-        all.length ? "还没有这种参与方式的故事" : t.storyEmptyTitle,
-        all.length ? "切回全部故事看看，也可以编写自己的故事。" : t.storyEmptyBody,
-        all.length ? button("查看全部故事", () => {
-          participationFilter = "all";
-          render();
-        }, { key: "participation-reset" }) : null
-      ) : null,
+      selection,
       freeNotice,
       partyEditor(snapshot),
       trackedDetails(
@@ -3756,7 +3948,22 @@ function mountPanel(root, ctx) {
       `${events.length} 个片段 · ${choices.length} 次选择`
     ));
     left.append(scene(null, text(current.area, current.placeName), "", { location: current.locationArt, class: "sw-play-scene sw-play-strip", tag: text(current.placeName, "当前地点") }));
+    const returnToBottom = button("回到底部", () => {
+      const scroller = main.querySelector('[data-focus="play-reading"]');
+      if (!scroller) return;
+      scroller.scrollTop = Number(scroller.scrollHeight) || 0;
+      playScroll = { key: playKey(current), top: Number(scroller.scrollTop) || 0, atBottom: true };
+      render();
+    }, { small: true, key: "play-return-bottom" });
+    returnToBottom.hidden = playScroll.atBottom;
     const reading = node("div", { class: "sw-reading", "data-focus": "play-reading" });
+    reading.addEventListener("scroll", () => {
+      const top2 = Number(reading.scrollTop) || 0;
+      const atBottom = top2 + (Number(reading.clientHeight) || 0) >= (Number(reading.scrollHeight) || 0) - 24;
+      playScroll = { key: playKey(current), top: top2, atBottom };
+      returnToBottom.hidden = atBottom;
+    });
+    reading.append(returnToBottom);
     reading.append(node("div", { class: "sw-kicker" }, "已经发生的片段"));
     if (choices.length) reading.append(trackedDetails("play-choices", node("summary", {}, `这趟的 ${choices.length} 次选择`), ...choiceRecords(choices)));
     if (events.length) {
@@ -4066,7 +4273,13 @@ function mountPanel(root, ctx) {
   function memories(state) {
     const items = list(state.snapshot.memories);
     const trash = list(state.snapshot.trash);
-    const candidates = items.filter((item) => memoryFilter === "all" || (memoryFilter === "complete" ? item.complete : !item.complete));
+    const query = memorySearch.trim().toLocaleLowerCase();
+    const candidates = items.filter((item) => {
+      const matchesCompletion = memoryFilter === "all" || (memoryFilter === "complete" ? item.complete : !item.complete);
+      const matchesBranch = memoryBranchFilter === "all" || item.canonical === true;
+      const searchable = [item.title, item.placeName, item.summary].map((value) => text(value).toLocaleLowerCase()).join("\n");
+      return matchesCompletion && matchesBranch && (!query || searchable.includes(query));
+    });
     const branchesByPack = /* @__PURE__ */ new Map();
     for (const memory of candidates) {
       if (!memory.packId) continue;
@@ -4083,13 +4296,49 @@ function mountPanel(root, ctx) {
       "div",
       {},
       node("div", { class: "sw-lead" }, node("h2", {}, "走过的路，都有回声"), node("p", {}, "只收录真实发生的片段。每次出发，都会留下自己的一页。")),
-      node("div", { class: "sw-filter", "aria-label": "筛选回忆" }, [["all", `全部 ${items.length}`], ["complete", "完整故事"], ["partial", "中途回家"]].map(([id, title]) => node("button", { type: "button", class: "sw-btn", "aria-pressed": String(memoryFilter === id), "data-focus": `filter-${id}`, onclick: () => {
-        memoryFilter = id;
-        render();
-      } }, title)))
+      node(
+        "label",
+        { class: "sw-search-field", "aria-label": "搜索故事标题、地点或事实摘要" },
+        node("span", {}, "搜索足迹"),
+        (() => {
+          const input = node("input", { type: "search", class: "sw-search-input", "aria-label": "搜索故事标题、地点或事实摘要", "data-focus": "memory-search", placeholder: "故事、地点或事实摘要" });
+          input.value = memorySearch;
+          input.addEventListener("input", () => {
+            memorySearch = input.value;
+            render();
+          });
+          return input;
+        })()
+      ),
+      node(
+        "div",
+        { class: "sw-filter", role: "group", "aria-label": "筛选回忆" },
+        [["all", `全部 ${items.length}`], ["complete", "完整故事"], ["partial", "中途回家"]].map(([id, title]) => button(title, () => {
+          memoryFilter = id;
+          render();
+        }, { small: true, pressed: memoryFilter === id, key: `filter-${id}` })),
+        [["all", "全部记录"], ["canonical", "仅正史"]].map(([id, title]) => button(
+          title,
+          () => {
+            memoryBranchFilter = id;
+            render();
+          },
+          { small: true, pressed: memoryBranchFilter === id, key: `memory-branch-${id}` }
+        ))
+      )
     );
     if (!filtered.length) {
-      fragment.append(empty(items.length ? "这里暂时没有这样的回忆" : "纪念册的第一页，留给下一次出发", items.length ? "换一个筛选条件看看。" : "完成一趟短短的旅程，或中途回家，已经发生的片段都会留在这里。", button("看看故事", () => navigate("stories"), { icon: "arrow", primary: true, key: "memories-start" })));
+      const hasFilters = Boolean(query) || memoryFilter !== "all" || memoryBranchFilter !== "all";
+      fragment.append(empty(
+        items.length ? "这里暂时没有这样的回忆" : "纪念册的第一页，留给下一次出发",
+        items.length ? "换一个筛选条件看看。" : "完成一趟短短的旅程，或中途回家，已经发生的片段都会留在这里。",
+        hasFilters ? button("重置筛选", () => {
+          memorySearch = "";
+          memoryFilter = "all";
+          memoryBranchFilter = "all";
+          render();
+        }, { key: "memory-filter-reset" }) : button("看看故事", () => navigate("stories"), { icon: "arrow", primary: true, key: "memories-start" })
+      ));
       fragment.append(trashSection(trash));
       return fragment;
     }
@@ -4691,7 +4940,7 @@ function mountPanel(root, ctx) {
         { class: "sw-top-actions" },
         node("span", { class: "sw-status" }, node("span", { class: "sw-dot" }), snapshot?.trip ? "旅途进行中" : "欢迎回家"),
         autoImageSwitch(snapshot),
-        button(
+        view === "play" ? button(
           immersive ? "沉浸中" : "沉浸",
           () => {
             immersive = !immersive;
@@ -4699,7 +4948,7 @@ function mountPanel(root, ctx) {
             render();
           },
           { quiet: !immersive, primary: immersive, small: true, icon: immersive ? "book" : "image", key: "immersive", pressed: immersive, ariaLabel: immersive ? "退出沉浸模式，回到对话式" : "切换沉浸模式：一屏一幕" }
-        ),
+        ) : null,
         button("刷新", () => controller?.refresh(), { quiet: true, small: true, icon: "refresh", disabled: !state || state.loading || Boolean(state.busy) || state.recovering, key: "refresh" })
       )
     );
@@ -4729,7 +4978,12 @@ function mountPanel(root, ctx) {
     else {
       const content = !snapshot ? empty(state?.loading ? "正在打开故事世界" : "暂时没有读到故事状态", state?.loading ? "从实际记录中，找回这一刻。" : "请检查故事调用适配器或服务连接，再读取最新进度。") : ({ home, stories, play, memories }[view] ?? home)(state);
       const packs = view === "stories" && sharedAuthor && typeof ctx.packNode === "function" ? ctx.packNode() : null;
-      main.replaceChildren(...packs ? [content, packs] : [content]);
+      main.replaceChildren(...packs ? [content, node(
+        "section",
+        { class: "sw-pack-library", "aria-label": "已收录故事包" },
+        node("div", { class: "sw-pack-library-head" }, node("h2", {}, "已收录故事包"), node("p", {}, "这里管理已经收录的故事包，与上方的可出发故事目录分开展示。")),
+        packs
+      )] : [content]);
     }
     main.setAttribute("aria-busy", String(Boolean(state?.loading || state?.recovering)));
     const nextScroller = main.querySelector('[data-focus="play-reading"]');

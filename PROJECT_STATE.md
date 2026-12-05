@@ -1,8 +1,8 @@
-# PROJECT_STATE · cortico-world-fun (0.9.3 发布基线)
+# PROJECT_STATE · cortico-world-fun (0.9.4 发布基线)
 
-- **当前版本**：`0.9.3`
+- **当前版本**：`0.9.4`
 - **项目目录**：`E:\deep seek\fun-world`
-- **当前状态**：`0.9.3` 版本号、`CHANGELOG.md` 与全部功能/UI/体验修复已就绪，正在执行发布前校验、Git 提交与 npm 发布。
+- **当前状态**：已完成 `0.9.4` 故事手账全盘体验升级与独立验收，正在执行升版提交、推送与 npm 发布。
 - **记录规则**：严格区分「👤 用户已拍板决策」与「🔧 工人/实现备注」；明确确认的目标和验收结论放在前者，实现细节、自查与命令结果放在后者，不把实现推断写成用户决策。
 
 ## 👤 用户已拍板决策
@@ -13,8 +13,18 @@
 4. （0.9.3）新增桌宠工具 `fun_place_save`：仅允许新建和编辑用户自建地点（`user-*`），禁止修改内置 20 处预设，不开放删除；支持可选 `setHome: true` 将该地点设为住所。
 5. （0.9.3）WebUI 地点册体验优化三项全部实施：支持粘贴 JSON / 地点草稿快速导入（可直接导入或填入新建表单微调）、新建地点勾选「顺便设为住所」、地点详情支持「导出 JSON」。
 6. 记录规则：严格区分「👤 用户已拍板决策」与「🔧 工人/实现备注」，不将实现推断写成用户决策。
+7. （0.9.4）故事手账 WebUI 全盘体验升级（全部 5 项纳入）：作品库/首页检索与筛选、出游矮屏适配与回底按钮、故事足迹检索与正史筛选、创作区一键模板与导入编辑/预览双页签、样式去重与统一；尚未升版/发包，待验收拍板。
 
 ## 🔧 工人/实现备注
+
+- **0.9.4 故事手账面板（`webui/story/`）**：
+  - [webui/story/panel.js](file:///E:/deep%20seek/fun-world/webui/story/panel.js)：新增作品库关键词搜索与「选项式 / 自由叙事 / 可立即游玩」筛选胶囊、明确作品库与已收录故事包分区、首页优先展示可游玩故事；出游页补充历史区「回到底部」快捷按钮、非出游页隐藏「沉浸」按钮；故事足迹新增关键词搜索与「仅正史」筛选，并区分「鱼选择 / 你选择」徽章。
+  - [webui/story/styles.js](file:///E:/deep%20seek/fun-world/webui/story/styles.js)：修复 `max-height:860px` 下 `.sw-play-strip` 直接隐藏的问题（改为 `48px` 紧凑矮条并保留 `.sw-play-context`），并清理重复的 `.sw-settings-*` CSS 规则。
+  - [webui/story/webui.test.mjs](file:///E:/deep%20seek/fun-world/webui/story/webui.test.mjs)：补充 5 项新交互单测，63 项全部通过。
+- **0.9.4 故事创作与作品包（`webui/stories.js`）**：
+  - [webui/stories.js](file:///E:/deep%20seek/fun-world/webui/stories.js)：新增「单人选项短篇」「双人共决小品」「自由叙事模板」一键填入（含脏表单 `confirm` 保护）、字段实时字数统计与绑定地点行内提示、JSON 导入区「编辑 / 预览」双页签（解析标题/模式/节点数/地点匹配状态），并对齐 `.sw` 纸张视觉变量。
+  - [test/panels.test.mjs](file:///E:/deep%20seek/fun-world/test/panels.test.mjs)：新增创作区模板、字数统计与导入预览单测，88/88 通过。
+- **独立集成验收（2026-12-05）**：`npm.cmd run build:webui`（`dist/webui.js 797.3kb`）、`node webui/story/webui.test.mjs`（63/63）、`node test/panels.test.mjs`（88/88）、`npm.cmd run verify` 均通过；`npm test` 链跑至末尾 `compat-0.8.test.mjs`（3/3）均通过。
 
 - **0.9.3 后端（`fun_place_save`）**：
   - [src/world-decls.js](file:///E:/deep%20seek/fun-world/src/world-decls.js) 与 [describe.json](file:///E:/deep%20seek/fun-world/describe.json) 新增 `fun_place_save` 声明（共 16 个声明、默认 15 个运行时工具）。
