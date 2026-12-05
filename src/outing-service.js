@@ -107,7 +107,9 @@ export class OutingService {
     if (detailed) {
       bits.push(`${venue.hours.open}–${venue.hours.close}`);
       const nowMin = minutesIn(this.#ctx.getTimezone(), this.#ctx.now());
-      const scenery = descNow(venue, nowMin).split(/[；;。！？.!?]/)[0].replace(/^[^：:]*[：:]/, '').trim();
+      const first = descNow(venue, nowMin).split(/[；;。！？.!?]/)[0].trim();
+      const colon = first.startsWith(venue.name) ? first.search(/[：:]/) : -1;
+      const scenery = colon >= 0 ? first.slice(colon + 1).trim() : first;
       if (scenery) bits.push(`样子：${scenery.length > 60 ? scenery.slice(0, 59) + '…' : scenery}`);
     }
     if (areas.length && detailed) bits.push(`现在能逛：${areas.slice(0, 5).join('、')}`);

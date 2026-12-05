@@ -210,7 +210,7 @@ export class PlaceService {
     if (Object.hasOwn(args, 'setHome') && typeof args.setHome !== 'boolean') {
       return fail('INVALID_INPUT', 'setHome 必须是布尔值。');
     }
-    const editing = Object.hasOwn(args, 'id');
+    const editing = args.id !== undefined;
     const library = this.#locationLibrary;
     try {
       if (editing) {

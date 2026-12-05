@@ -1,8 +1,9 @@
 import * as fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
+import { RETIRED_SAMPLE_VENUE_ID } from './creek-letter.js';
 
-export const RETIRED_SAMPLE_VENUE_ID = 'user-story-creek-letter';
+export { RETIRED_SAMPLE_VENUE_ID };
 /** Places that shipped as user-written copies but are now built into the plugin.
  * They are only removed when the stored copy is byte-equivalent to the built-in definition,
  * so a place the user has since edited (or rebuilt later) is never touched. */
