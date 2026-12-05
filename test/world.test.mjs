@@ -1161,8 +1161,7 @@ test('B 阶段：预设能改，落的是稀疏覆盖层，且不能删', async 
   const raw = JSON.parse(await readFile(join(b.dir, 'fun', 'venues.json'), 'utf8'));
   assert.deepEqual(raw.overrides.con, {
     souvenirs: ['我自己写的吧唧'],
-    food: { label: '喝的', verb: '喝', items: ['瓶装水', '冰美式', '热奶茶', '运动饮料'] },
-  }, '覆盖层仅含修改的纪念品和保存时规范化标签的 food');
+  }, '覆盖层仅含修改的纪念品');
   assert.deepEqual(raw.venues, [], '自填列表没动');
 
   // 预设删不掉
