@@ -51,7 +51,7 @@ export const VENUES = [
     crowd: 'packed',
     hours: { open: '09:00', close: '21:00' },
     areas: ['过山车', '旋转木马', '摩天轮', '鬼屋', '碰碰车', '套圈摊位', '气球摊', '小吃车'],
-    food: { verb: '吃', label: '园区小吃车', items: ['热狗', '爆米花', '冰淇淋', '烤肠'] },
+    food: { label: '吃的', items: ['热狗', '爆米花', '冰淇淋', '烤肠'], verb: '吃' },
     souvenirs: ['气球', '棉花糖', '旋转木马票根', '一枚纪念币'],
     photoSpots: ['摩天轮轿厢里', '旋转木马前', '彩灯亮起来的铁架下'],
     randomEvents: [
@@ -116,7 +116,7 @@ export const VENUES = [
     crowd: 'packed',
     hours: { open: '17:00', close: '22:00' },
     areas: ['参道摊位', '捞金鱼', '套圈', '抽签处', '小吃摊', '太鼓台'],
-    food: { verb: '吃', label: '庙会小吃摊', items: ['糖炒栗子', '烤鱿鱼', '章鱼小丸子', '热豆花'] },
+    food: { label: '吃的', items: ['糖炒栗子', '烤鱿鱼', '章鱼小丸子', '热豆花'], verb: '吃' },
     souvenirs: ['一支签', '御守', '捞到的金鱼', '苹果糖'],
     photoSpots: ['鸟居正下方', '灯笼廊下', '太鼓台侧面'],
     randomEvents: [
@@ -149,7 +149,7 @@ export const VENUES = [
     crowd: 'packed',
     hours: { open: '10:00', close: '18:00' },
     areas: ['同人展台', '企业馆', '舞台区', '排队的通道', '海报墙', '餐饮区'],
-    food: { verb: '喝', label: '展馆餐饮区', items: ['瓶装水', '冰美式', '热奶茶', '运动饮料'] },
+    food: { label: '喝的', items: ['瓶装水', '冰美式', '热奶茶', '运动饮料'], verb: '喝' },
     souvenirs: ['同人本', '吧唧', '色纸', '文件夹', '立牌'],
     photoSpots: ['海报墙前', '立牌旁边', '展馆门口的横幅下'],
     randomEvents: [
@@ -184,7 +184,7 @@ export const VENUES = [
     crowd: 'normal',
     hours: { open: '10:00', close: '23:00' },
     areas: ['取票厅', '影厅', '爆米花柜台', '走廊的海报墙', '最后一排', '散场通道'],
-    food: { verb: '吃', label: '影院卖品部', items: ['爆米花', '可乐', '玉米片', '矿泉水'] },
+    food: { label: '吃的', items: ['爆米花', '可乐', '玉米片', '矿泉水'], verb: '吃' },
     souvenirs: ['电影票根', '爆米花桶', '海报', '联名饮料杯'],
     photoSpots: ['大厅的立牌前', '空影厅里', '海报墙下面'],
     randomEvents: [
@@ -217,7 +217,7 @@ export const VENUES = [
     crowd: 'packed',
     hours: { open: '08:30', close: '17:30' },
     areas: ['熊猫馆', '长颈鹿区', '猴山', '爬行动物馆', '园内小火车', '儿童乐园'],
-    food: { verb: '喝', label: '园区饮品亭', items: ['矿泉水', '酸梅汤', '冰镇汽水', '热豆浆'] },
+    food: { label: '喝的', items: ['矿泉水', '酸梅汤', '冰镇汽水', '热豆浆'], verb: '喝' },
     souvenirs: ['熊猫玩偶', '动物贴纸', '一张门票', '糖画'],
     photoSpots: ['长颈鹿区的木栏前', '猴山旁的长椅上', '园区大门口'],
     randomEvents: [
@@ -439,7 +439,7 @@ export const VENUES = [
     crowd: 'quiet',
     hours: { open: '11:00', close: '21:00' },
     areas: ['靠窗的坐垫', '猫爬架', '吧台', '书架角', '猫咪休息区'],
-    food: { verb: '喝', label: '猫咖吧台', items: ['手冲咖啡', '热可可', '抹茶拿铁', '蜂蜜柚子茶'] },
+    food: { label: '喝的', items: ['手冲咖啡', '热可可', '抹茶拿铁', '蜂蜜柚子茶'], verb: '喝' },
     souvenirs: ['一包猫条', '猫咪明信片', '店里的杯垫'],
     photoSpots: ['猫爬架旁边', '靠窗的坐垫上', '吧台前的暖灯下'],
     randomEvents: [

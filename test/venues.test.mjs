@@ -67,7 +67,7 @@ test('漫展餐饮区提供四种饮品品类', () => {
   assert.ok(CON.areas.includes('餐饮区'));
   assert.equal(hasFood(CON), true);
   assert.deepEqual(CON.food, {
-    verb: '喝', label: '展馆餐饮区', items: ['瓶装水', '冰美式', '热奶茶', '运动饮料'],
+    label: '喝的', items: ['瓶装水', '冰美式', '热奶茶', '运动饮料'], verb: '喝',
   });
 });
 
