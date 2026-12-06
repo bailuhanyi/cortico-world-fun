@@ -1,8 +1,8 @@
 {
   "name": "cortico-world-fun",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "type": "module",
-  "description": "给 Coo 的出门、房间、故事与回忆：二十多处可逛场所、四篇选项式与五篇自由故事、2D 房间与纪念品，数据只存本机。有建议发issues，或者加群1136924318。",
+  "description": "给 Coo 的出门、房间、故事与回忆：二十多处可逛场所、四篇选项式与五篇自由故事（故事可自定义）、2D 房间与纪念品，数据只存本机。有建议发issues，或者加群1136924318。",
   "license": "MIT",
   "author": "青",
   "repository": {
