@@ -5,8 +5,135 @@ import { join } from 'node:path';
 import { FunWorld } from '../src/world.js';
 import { jointActor, jointStage } from '../src/joint.js';
 import { cleanup } from './tmp.mjs';
+import { FUN_TOOL_DECLS } from '../src/world-decls.js';
+import { StoryRuntime } from '../src/story-runtime.js';
+import { storyFailure } from '../src/story-panel.js';
 
 const AT = '2026-11-22T14:00:00+08:00';
+
+function assertRecovery(reply) {
+  assert.equal(reply.failed, true);
+  const body = JSON.parse(reply.text);
+  assert.equal(body.ok, false);
+  assert.ok(body.error && body.current && body.nextActions.length);
+  for (const action of body.nextActions) {
+    assert.ok(['tool', 'panel', 'wait'].includes(action.channel));
+    if (action.channel !== 'tool') continue;
+    const schema = FUN_TOOL_DECLS.find(({ name }) => name === action.tool)?.parameters;
+    assert.ok(schema, action.tool);
+    for (const [key, value] of Object.entries(action.params)) {
+      assert.ok(schema.properties[key], `${action.tool}.${key}`);
+      if (schema.properties[key].enum) assert.ok(schema.properties[key].enum.includes(value));
+    }
+    assert.notEqual(action.params.confirm, true);
+  }
+  for (const field of ['catalog', 'memories', 'trash', 'images', 'dm', 'api', 'authorNote', 'activeLore', 'timeline', 'references']) {
+    assert.equal(Object.hasOwn(body.current, field), false, field);
+  }
+  return body;
+}
+
+test('storyFailure keeps legacy shape and optional context fields', () => {
+  assert.deepEqual(storyFailure('拒绝'), { ok: false, error: '拒绝' });
+  assert.deepEqual(storyFailure('拒绝', { code: 'STALE', current: { state: 'none' }, nextActions: [] }),
+    { ok: false, error: '拒绝', code: 'STALE', current: { state: 'none' }, nextActions: [] });
+});
+
+test('开局拒绝自包含可用候选、普通行程冲突和合法参数', async (t) => {
+  let now = Date.parse(AT);
+  const b = await boot(t, { now: () => now });
+  const empty = assertRecovery(await b.tool('fun_story_start', {}));
+  assert.equal(empty.current.state, 'none');
+  assert.ok(empty.current.startStamp);
+  const catalog = (await b.panel('story', 'status')).catalog;
+  assert.deepEqual(empty.current.availableStories.map(({ packId }) => packId), catalog.filter(({ available }) => available === true).slice(0, 5).map(({ id }) => id));
+  const chosen = empty.nextActions.find(({ tool }) => tool === 'fun_story_start');
+  assert.equal(chosen.needsUserConfirm, true);
+  await b.tool('fun_go', { place: b.venue.name });
+  const conflict = assertRecovery(await b.tool('fun_story_start', { ...chosen.params, confirm: true }));
+  assert.equal(conflict.current.outingConflict.placeName, b.venue.name);
+  assert.ok(conflict.nextActions.some(({ tool }) => tool === 'fun_home'));
+  assert.ok(!conflict.nextActions.some(({ tool }) => tool === 'fun_story_start'));
+  now += 24 * 60 * 60 * 1000;
+  const draft = assertRecovery(await b.tool('fun_story_start', { ...chosen.params, confirm: true }));
+  assert.ok(draft.current.outingConflict.draftId);
+  assert.ok(draft.nextActions.some(({ tool, params }) => tool === 'fun_go' && params.tripId === draft.current.outingConflict.draftId));
+  assert.ok(draft.nextActions.some(({ tool, params }) => tool === 'fun_home' && params.draftId === draft.current.outingConflict.draftId));
+  await b.world.stop();
+});
+
+test('STALE、提议与双人回家拦截都携带公开快照且不触发自动配图', async (t) => {
+  let now = Date.parse(AT);
+  const b = await boot(t, { now: () => now });
+  const started = await startPack(b, duoPack(b.venue.id));
+  const moved = await b.json('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'say' });
+  const proposal = await b.json('fun_story_act', { tripId: started.tripId, stamp: moved.stamp, intent: 'say', say: '朝亮的地方去' });
+  assert.equal(proposal.needConfirm, true);
+  const original = StoryRuntime.prototype.maybeAutoImageRequest;
+  let images = 0;
+  StoryRuntime.prototype.maybeAutoImageRequest = function (...args) { images++; return original.apply(this, args); };
+  try {
+    const stale = assertRecovery(await b.tool('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'say' }));
+    assert.equal(stale.code, 'STALE');
+    assert.equal(stale.current.stamp, moved.stamp);
+    assert.equal(stale.stamp, moved.stamp);
+    assert.equal(stale.step, 'choose');
+    assert.deepEqual(stale.current.proposal, { proposalId: proposal.proposalId, optionId: proposal.optionId, label: proposal.label });
+    assert.ok(stale.current.pending.options.length);
+    assert.doesNotMatch(stale.error, /fun_story_current/);
+    const home = assertRecovery(await b.tool('fun_home'));
+    assert.match(home.error, /双人故事由用户在故事面板明确结束/);
+    assert.equal(home.current.title, '桥边的两个人');
+    assert.equal(home.current.tripId, started.tripId);
+    assert.ok(home.nextActions.some(({ channel, action }) => channel === 'panel' && action === 'close'));
+    now += 11 * 60 * 1000;
+    const expired = assertRecovery(await b.tool('fun_story_act', { tripId: started.tripId, stamp: moved.stamp, intent: 'say', proposalId: proposal.proposalId }));
+    assert.equal(expired.current.proposal, undefined);
+    assert.equal(images, 0);
+  } finally { StoryRuntime.prototype.maybeAutoImageRequest = original; await b.world.stop(); }
+});
+
+test('同票拒绝按 canVote 区分可提交席位与等待用户，不伪造 as 参数', async (t) => {
+  const { b, trip } = await openJoint(t);
+  const empty = assertRecovery(await b.tool('fun_story_act', { tripId: trip.id, stamp: 'old', intent: 'say' }));
+  assert.deepEqual(empty.current.joint.canVote, { owner: true, fish: true });
+  const voted = await b.panel('story', 'choose', { tripId: trip.id, stamp: trip.stamp, choiceId: trip.pending.id, optionId: 'rail', as: 'fish' });
+  assert.equal(voted.ok, true);
+  const waiting = assertRecovery(await b.tool('fun_story_act', { tripId: trip.id, stamp: trip.stamp, intent: 'say' }));
+  assert.deepEqual(waiting.current.joint.canVote, { owner: true, fish: false });
+  assert.equal(waiting.current.joint.stage, 'waiting-owner');
+  assert.ok(waiting.nextActions.some(({ channel, actor }) => channel === 'wait' && actor === 'owner'));
+  assert.ok(waiting.nextActions.filter(({ tool }) => tool === 'fun_story_act').every(({ needsUserConfirm }) => needsUserConfirm));
+  await b.world.stop();
+});
+
+test('映射等待期间已提交新进度时，不创建旧戳提议，失败也重新采样', async (t) => {
+  for (const success of [true, false]) {
+    let b;
+    let latest;
+    const entered = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    b = await boot(t, { cognition: { request: async () => { entered.resolve(); return finish.promise; } } });
+    const started = await startPack(b, duoPack(b.venue.id));
+    const moved = await b.json('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'say' });
+    const runtime = StoryRuntime.prototype;
+    const original = runtime.mapSayToOption;
+    runtime.mapSayToOption = async function (...args) {
+      const pending = original.apply(this, args);
+      await entered.promise;
+      latest = await this.runStoryAction('choose', { tripId: started.tripId, stamp: moved.stamp, choiceId: moved.pending.id, optionId: 'left' });
+      finish.resolve(success ? { text: JSON.stringify({ optionId: 'left' }) } : { error: 'failed' });
+      return pending;
+    };
+    try {
+      const result = assertRecovery(await b.tool('fun_story_act', { tripId: started.tripId, stamp: moved.stamp, intent: 'say', say: '朝亮的地方去' }));
+      assert.equal(result.current.stamp, latest.trip.stamp);
+      assert.equal(result.current.step, 'move');
+      assert.equal(result.current.proposal, undefined);
+      if (success) assert.equal(result.code, 'STALE');
+    } finally { runtime.mapSayToOption = original; await b.world.stop(); }
+  }
+});
 
 async function boot(t, options = {}) {
   const dir = await mkdtemp(join(process.env.TEMP || process.cwd(), 'fun-text-'));

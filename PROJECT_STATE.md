@@ -1,8 +1,8 @@
-# PROJECT_STATE · cortico-world-fun (0.9.4 发布基线)
+# PROJECT_STATE · cortico-world-fun (0.9.5 发布基线)
 
-- **当前版本**：`0.9.4`
+- **当前版本**：`0.9.5`
 - **项目目录**：`E:\deep seek\fun-world`
-- **当前状态**：已完成 `0.9.4` 故事手账全盘体验升级与独立验收，正在执行升版提交、推送与 npm 发布。
+- **当前状态**：已完成 `0.9.5` 状态机自包含报错改造与 `ENV_PROMPT.md` / 工具描述减负、更新市场简介并提交打标签 `v0.9.5`。
 - **记录规则**：严格区分「👤 用户已拍板决策」与「🔧 工人/实现备注」；明确确认的目标和验收结论放在前者，实现细节、自查与命令结果放在后者，不把实现推断写成用户决策。
 
 ## 👤 用户已拍板决策
@@ -14,8 +14,15 @@
 5. （0.9.3）WebUI 地点册体验优化三项全部实施：支持粘贴 JSON / 地点草稿快速导入（可直接导入或填入新建表单微调）、新建地点勾选「顺便设为住所」、地点详情支持「导出 JSON」。
 6. 记录规则：严格区分「👤 用户已拍板决策」与「🔧 工人/实现备注」，不将实现推断写成用户决策。
 7. （0.9.4）故事手账 WebUI 全盘体验升级（全部 5 项纳入）：作品库/首页检索与筛选、出游矮屏适配与回底按钮、故事足迹检索与正史筛选、创作区一键模板与导入编辑/预览双页签、样式去重与统一；尚未升版/发包，待验收拍板。
+8. （0.9.5）状态机自包含报错改造（故事手账、出门逛街、2D 房间、纪念册与自建地点）+ `ENV_PROMPT.md` 与工具 Schema 减负：保留 `sourceRef` 联动契约并修正归属至 `feast_life_play`，为 `fun_story_act` 补齐可选 `as` 参数，同步更新 `describe.json`。
 
 ## 🔧 工人/实现备注
+
+- **0.9.5 状态机自包含报错与减负（2026-12-06）**：
+  - [src/ENV_PROMPT.md](file:///E:/deep%20seek/fun-world/src/ENV_PROMPT.md)、[src/world-decls.js](file:///E:/deep%20seek/fun-world/src/world-decls.js)、[describe.json](file:///E:/deep%20seek/fun-world/describe.json)：`ENV_PROMPT.md` 从 996 字符降至 661 字符（减负 ~34%），保留全部契约守卫锚点并将 `sourceRef` 明确归位至 `feast_life_play`；`fun_home_room` 10 种活动收口至 `activity.enum`，`fun_wander.consume` 改为中立描述，`fun_story_act` 补齐可选 `as: 'owner' | 'fish'` 并移除 `stamp` 中“变了重读，别猜”。
+  - [src/story-runtime.js](file:///E:/deep%20seek/fun-world/src/story-runtime.js)、[src/story-panel.js](file:///E:/deep%20seek/fun-world/src/story-panel.js)、[src/world.js](file:///E:/deep%20seek/fun-world/src/world.js)：打通 `commitStoryAction`、文字入口、面板自由模式 `say` 与 `world.js` 四层错误包装；所有故事拒绝/过期/冲突回执在 `text` JSON 中附带白名单裁剪的 `current`（禁用 `autoImage` 副作用）与 `nextActions`（严格区分聊天工具/面板操作/需用户确认）。
+  - [src/outing-service.js](file:///E:/deep%20seek/fun-world/src/outing-service.js)、[src/home-service.js](file:///E:/deep seek/fun-world/src/home-service.js)、[src/journal-service.js](file:///E:/deep%20seek/fun-world/src/journal-service.js)、[src/place-service.js](file:///E:/deep%20seek/fun-world/src/place-service.js)：`fun_home_room` 清除 3 处残留的 `fun_home_state` 幽灵工具名；`fun_go` / `fun_wander` / `fun_home` / `fun_journal` / `fun_place_save` 报错附带当前真实位置/进度/合法选项与下一步参数（不改正常成功回执）。
+  - **独立集成验收（2026-12-06，对齐 `test/world.test.mjs:566` 断言后）**：`npm.cmd run verify`（`check-webui`、`fix-ps1-bom`、`check-prompt`、`check-isolation`、`smoke`、`make-describe --check`）全部通过；`npm.cmd test` 链跑至末尾 `compat-0.8.test.mjs`（3/3）零失败通过。
 
 - **0.9.4 故事手账面板（`webui/story/`）**：
   - [webui/story/panel.js](file:///E:/deep%20seek/fun-world/webui/story/panel.js)：新增作品库关键词搜索与「选项式 / 自由叙事 / 可立即游玩」筛选胶囊、明确作品库与已收录故事包分区、首页优先展示可游玩故事；出游页补充历史区「回到底部」快捷按钮、非出游页隐藏「沉浸」按钮；故事足迹新增关键词搜索与「仅正史」筛选，并区分「鱼选择 / 你选择」徽章。

@@ -11,7 +11,7 @@ const LEASE_MS = 45_000;
 const CALL_LEASE_MS = 240_000;
 const MODEL_TIMEOUT_MS = 120_000;
 export const storyStamp = (input) => createHash('sha256').update(JSON.stringify(input)).digest('base64url');
-export const storyFailure = (error) => ({ ok: false, error });
+export const storyFailure = (error, extra = {}) => ({ ...extra, ok: false, error });
 
 export function describePack(row, venue, nowMin, visits, completedStoryIds = [], opts = {}) {
   const { pack, enabled } = row;

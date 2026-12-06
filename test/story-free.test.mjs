@@ -491,6 +491,11 @@ test('主持返回非法状态时这一回合不提交，进度和日志都不�
   const failed = await b.tool('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'say', say: '我想去栈桥' });
   assert.equal(failed.failed, true);
   assert.match(failed.text, /没有登记/);
+  const failure = JSON.parse(failed.text);
+  assert.match(failure.error, /这一回合没有提交.*调用额度已消耗/);
+  assert.equal(failure.current.stamp, started.stamp);
+  assert.equal(failure.current.free.turn, 0);
+  assert.ok(failure.nextActions.length);
   const state = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
   assert.equal(state.session.storyRun.free.turn, 0);
   assert.equal(state.session.storyRun.free.log.length, 0);
@@ -506,6 +511,10 @@ test('自由模式的回合上限来自用户设置与场景包的较小值', as
   const two = await b.tool('fun_story_act', { tripId: started.tripId, stamp: one.stamp ?? started.stamp, intent: 'say', say: '再问一句' });
   assert.equal(two.failed, true);
   assert.match(two.text, /回合数已经用完/);
+  const failure = JSON.parse(two.text);
+  assert.equal(failure.current.free.turnsLeft, 0);
+  assert.ok(failure.nextActions.some(({ channel, action }) => channel === 'panel' && action === 'segment'));
+  assert.ok(!failure.nextActions.some(({ params }) => params?.intent === 'say' || params?.intent === 'auto'));
 });
 
 test('面板也能推进自由模式：不受文字通道开关限制', async (t) => {
@@ -852,12 +861,53 @@ test('自由自演批量等待主持时可暂停，迟到旁白不提交且保�
   assert.equal(result.ok, false);
   assert.equal(result.batch.completed, 0);
   assert.equal(result.batch.remaining, 3);
+  assert.match(result.batch.reason, /这一回合没有提交.*调用额度已消耗/);
+  assert.doesNotMatch(result.batch.reason, /进度没有变化/);
+  assert.equal(result.current.tripId, started.tripId);
+  assert.equal(result.current.free.turn, 0);
+  assert.ok(result.nextActions.some(({ channel, action }) => channel === 'panel' && action === 'mode'));
   assert.equal(result.trip.free.turn, 0);
   assert.deepEqual([result.trip.budget.steps, result.trip.budget.calls], [0, 1]);
   const state = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
   assert.equal(state.session.storyRun.freeCalls, 1);
   assert.equal(state.session.storyRun.free.turn, 0);
   assert.equal(requests, 2);
+});
+
+test('面板自由 say 保留 STALE 与公开上下文，redo 空输入失败也自包含', async (t) => {
+  const b = await boot(t);
+  const started = await startFree(b);
+  const stale = await b.panel('story', 'say', { tripId: started.tripId, stamp: 'old', say: '看看灯' });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.code, 'STALE');
+  assert.equal(stale.stamp, started.stamp);
+  assert.equal(stale.current.stamp, started.stamp);
+  assert.deepEqual(Object.keys(stale.current.free).sort(), ['turn', 'maxTurns', 'turnsLeft', 'segment', 'segmentsLeft', 'canContinue', 'ended'].sort());
+  assert.ok(stale.nextActions.some(({ params }) => params?.intent === 'say'));
+  const redo = await b.json('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'redo' });
+  assert.equal(redo.ok, false);
+  assert.match(redo.error, /还没有可以退回/);
+  assert.equal(redo.current.free.turn, 0);
+  assert.ok(redo.nextActions.length);
+});
+
+test('主持等待时结束故事，失败回执重新采样且不冒充旧行程', async (t) => {
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const b = await boot(t, { request: async () => { entered.resolve(); return finish.promise; } });
+  const started = await startFree(b);
+  const running = b.tool('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'say', say: '看看灯' });
+  await entered.promise;
+  const closed = await b.json('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'close', confirm: true });
+  assert.equal(closed.ok, true);
+  finish.resolve({ text: '{invalid' });
+  const result = await running;
+  assert.equal(result.failed, true);
+  const failure = JSON.parse(result.text);
+  assert.equal(failure.current.state, 'none');
+  assert.equal(failure.current.tripId, undefined);
+  assert.ok(failure.current.startStamp);
+  assert.ok(failure.nextActions.some(({ tool }) => tool === 'fun_story_start'));
 });
 
 test('自由自演批量到本段回合上限停下，不能用 batch 搭配手动提交', async (t) => {

@@ -38,7 +38,7 @@
     },
     {
       "name": "fun_place_save",
-      "description": "新建或修改用户自建地点，不可修改内置预设，不支持删除。新建不传 id，name、desc 必填且不可重名；编辑须传已有自建地点 id，仅更新所传字段。areas 为可逛项目；可用 setHome:true 设为住所。描写只写场景，不写路线、坐标或方向。",
+      "description": "新建或修改自建地点，不可改内置预设或删除；不可重名，编辑仅更新所传字段。描写只写场景，不写路线、坐标或方向。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -186,7 +186,7 @@
     },
     {
       "name": "fun_go",
-      "description": "开始一趟出游，返回当下描写与可逛项目；续走未完行程时改填 tripId。steps>1 在同一地点批量逛，遇待选项或故事即停；不接受 area/note/buy/photo/consume，收获另用 fun_wander 记录。place 用 fun_places 给的地点名或别名。",
+      "description": "开始出游或按 tripId 续逛，地点用 fun_places 的正名或别名。批量逛遇待选项或故事即停，收获用 fun_wander 记录。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -251,7 +251,7 @@
           },
           "consume": {
             "type": "string",
-            "description": "只填这处真有的品类。只记名字不记味道——味道用 feast_menu/feast_eat 去「鱼的每一天」点。"
+            "description": "只填这处真有的品类；只记名字，不形容味道。"
           }
         },
         "additionalProperties": false
@@ -291,13 +291,25 @@
     },
     {
       "name": "fun_home_room",
-      "description": "读取房间状态；主对话开启或切换日常活动时，顺手调用本工具同步姿势与备注：sleeping 睡觉休息、reading 看书学习、watching 看剧看片、gaming 打游戏、painting 画画、cooking 做饭泡茶、cards 玩牌桌游、chatting 聊天、looking_outside 看窗外、idle 发呆放空。仅同步活动开启或切换，不因同一活动延续而重复调用，也不会写入出游经历。",
+      "description": "读取房间状态；主对话开启或切换活动时同步姿势与备注，延续不重复调用，不写入出游经历。",
       "parameters": {
         "type": "object",
         "properties": {
           "activity": {
             "type": "string",
-            "description": "可选：idle / reading / watching / cards / gaming / painting / cooking / looking_outside / sleeping / chatting。"
+            "enum": [
+              "idle",
+              "reading",
+              "watching",
+              "cards",
+              "gaming",
+              "painting",
+              "cooking",
+              "looking_outside",
+              "sleeping",
+              "chatting"
+            ],
+            "description": "可选：idle 发呆、reading 看书、watching 看剧、cards 玩牌、gaming 游戏、painting 画画、cooking 做饭、looking_outside 看窗外、sleeping 睡觉、chatting 聊天。"
           },
           "note": {
             "type": "string",
@@ -593,7 +605,7 @@
     },
     {
       "name": "fun_story_start",
-      "description": "在聊天里开始一段故事（需开「文字通道也能玩故事」）。先从 fun_story_candidates / detail 取 packId、revision，从 fun_story_current 取 startStamp；开始前会重校验。自由故事可传 party 群聊名单；选项式故事不接受 party。用户明确说要开始才填 confirm:true。",
+      "description": "在聊天里开始故事，需开「文字通道也能玩故事」。先查候选与当前状态，开始前重校验；仅用户明确要开始时确认。选项式故事不接受 party。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -654,7 +666,7 @@
     },
     {
       "name": "fun_story_act",
-      "description": "在聊天里推进当前故事。自由故事可用 say（≤1500 字）或 actions 一次汇总多人发言（每人≤500 字、合计≤1500 字），一组只推进一回合；早提交用 redo 重跑。选项式按回合身份提交：用户回合记 owner，鱼回合由鱼决定；原话对不上先返回 proposalId，确认后再带 proposalId+optionId。close 需 confirm:true。auto 携面板 mode 授权的 token，可用 batch:1–10 批量自演；须已开 autoplay，逐步验票计费，用户回合、待确认与 close 立即停。",
+      "description": "在聊天里推进故事。自由故事可用 say 或 actions 汇总多人发言，一组只推进一回合；早提交用 redo 重跑。选项式按回合身份：用户记 owner，鱼自行决定；原话不匹配先提议，确认后带 proposalId+optionId。close 需 confirm:true。auto 须已开 autoplay 并携面板 mode 授权 token，逐步验票计费；用户回合、待确认与 close 立即停。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -664,7 +676,7 @@
           },
           "stamp": {
             "type": "string",
-            "description": "fun_story_current 的进度戳；变了重读，别猜。"
+            "description": "fun_story_current 或报错回执返回的最新进度戳。"
           },
           "intent": {
             "type": "string",
@@ -713,6 +725,14 @@
               "additionalProperties": false
             }
           },
+          "as": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "fish"
+            ],
+            "description": "共同决定空票面或异票时声明投票席位，可选。"
+          },
           "proposalId": {
             "type": "string",
             "description": "上次返回的提议 ID。"
@@ -752,7 +772,7 @@
       "key": "worlds.fun.env",
       "title": "从0开始的肥鱼大冒险",
       "role": "envPrompt",
-      "content": "## 从0开始的肥鱼大冒险\n\n出游按 `fun_places` → `fun_go`（续逛带 tripId）→ `fun_wander` → `fun_home`；地点与收获以回执为准，行程/珍藏按需查 `fun_journal`。\n\n- `fun_place_save` 只新建或修改自建地点，不可改内置预设；可按需 `setHome: true` 设住所。\n- `fun_home_room` 是画面非经历；`pendingLine` 仅供复制。主对话开启或切换日常活动时，顺手调用 `fun_home_room` 同步姿势与备注：`sleeping` 睡觉休息、`reading` 看书学习、`watching` 看剧看片、`gaming` 打游戏、`painting` 画画、`cooking` 做饭泡茶、`cards` 玩牌桌游、`chatting` 聊天、`looking_outside` 看窗外、`idle` 发呆放空。仅同步活动开启或切换，不因同一活动延续而重复调用；以行程 id/runId 作 `sourceRef` 防重，不自动互写，也不写入出游经历。若会话同时有生活日程与房间画面，回家或换活动时也可同步姿势，或用 `feast_life_play` 记经历。\n- 配图用 `imggen_draw`，`scene` / `outfits` 用正名，只画真实场景；库里没找到就省略。吃喝只记品类，不等于「鱼的每一天」的吃饭记账；开启联动且实际用 `feast_menu` → `feast_eat` 才形容味道，否则别形容味道。不会探测其他扩展，也不依赖其他 World。\n- 出门可用 `feast_life_now` 查日程、`feast_life_adjust` 写当天；没联动就跳过。本插件无定时器，是否出门由日程和主对话决定。时段影响项目，历史不编造；预设删不掉，只能恢复。\n- 故事同参数 10 分钟内见 `unchanged` 就停；上下文断了才加 `full:true`。\n- 群聊不要每看到一句就调用 `fun_story_act`；等大家表态完再以 `actions:[{who,say}]` 一次提交，一次只推进一回合。过早提交用 `intent:\"redo\"` 补充重跑。\n\n{{fun_places_block}}\n"
+      "content": "## 从0开始的肥鱼大冒险\n\n出游 `fun_places`→`fun_go`（续逛带 tripId）→`fun_wander`→`fun_home`，以回执为准。\n\n- `fun_place_save` 只新建或修改自建地点，不可改内置预设；`setHome: true` 设住所。预设删不掉，只能恢复。\n- `fun_home_room` 仅同步活动开启或切换画面，不自动互写。若会话同时有生活日程与房间画面，回家或换活动时也可同步姿势，或用 `feast_life_play` 记经历。使用 `feast_life_play` 记经历时以行程 id/runId 作 `sourceRef` 防重。\n- 配图 `imggen_draw`；`scene`/`outfits` 用正名与真实场景，库里没找到就省略。吃喝只记品类，不等于「鱼的每一天」的吃饭记账；开启联动且实际用 `feast_menu` → `feast_eat` 才形容味道，否则别形容味道。不会探测或依赖其他 World。\n- 用 `feast_life_now` 查日程，无联动跳过；无定时器，出门看日程与主对话，不编历史。\n- 故事同参 10 分钟内见 `unchanged` 就停；断上下文用 `full:true`。\n- 群聊不要每看到一句就调用；表态完用 `actions:[{who,say}]` 汇总，一次只推进一回合；早提交用 `intent:\"redo\"` 重跑。\n\n{{fun_places_block}}\n"
     }
   ]
 }

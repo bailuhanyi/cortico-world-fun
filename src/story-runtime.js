@@ -317,6 +317,130 @@ export class StoryRuntime {
     };
   }
 
+  storyErrorContext(token) {
+    const status = this.storyStatus(token, { autoImage: false });
+    const trip = status.trip;
+    const nextActions = [];
+    const tool = (name, params, hint, needsUserConfirm = false) => nextActions.push({ channel: 'tool', tool: name, params, hint,
+      ...(needsUserConfirm ? { needsUserConfirm: true } : {}) });
+    const panel = (action, hint) => nextActions.push({ channel: 'panel', action, hint, needsUserConfirm: true });
+    const wait = (actor, hint) => nextActions.push({ channel: 'wait', actor, hint });
+    const textOn = this.#ctx.getConfig()?.funStoryTextOn === true;
+    if (!trip) {
+      const state = this.#ctx.normalizeState();
+      const outing = state.session ?? state.draft;
+      const availableStories = (status.catalog ?? []).filter((card) => card.available === true).slice(0, 5)
+        .map((card) => ({ packId: card.id, revision: card.revision, title: card.title, mode: card.mode ?? 'static',
+          participation: card.participation, placeName: card.placeName }));
+      const current = { state: 'none', startStamp: status.startStamp ?? null, availableStories };
+      if (status.conflict) {
+        current.outingConflict = { ...(outing ? { placeName: outing.placeName } : {}),
+          ...(state.draft ? { draftId: state.draft.id } : {}), hint: status.conflict };
+        if (state.draft) tool('fun_go', { tripId: state.draft.id }, '继续这趟未完行程。', true);
+        else if (state.session) tool('fun_wander', {}, '继续当前普通出游。');
+        else {
+          const stop = state.route?.stops?.[state.route.nextIndex];
+          if (stop?.placeName) tool('fun_go', { place: stop.placeName }, '继续旧联程的下一站。', true);
+        }
+        if (outing) tool('fun_home', state.draft ? { draftId: state.draft.id } : {}, '结束已有行程并保存回忆。', true);
+      } else if (textOn && status.ok) {
+        for (const card of availableStories) tool('fun_story_start', { packId: card.packId, revision: card.revision,
+          startStamp: status.startStamp }, `用户确认开始《${card.title}》后补充 confirm: true。`, true);
+      }
+      if (!textOn) panel('settings', '开启「文字通道也能玩故事」，或在故事面板开始故事。');
+      if (!availableStories.length) panel('stories', '在故事面板检查故事启用状态、地点与前置条件。');
+      return { current, nextActions };
+    }
+    const current = { tripId: trip.id, stamp: trip.stamp, title: trip.title, packId: trip.packId, revision: trip.revision,
+      placeName: trip.placeName, mode: trip.mode ?? 'static', state: trip.state, step: trip.step, actor: trip.actor,
+      ...(trip.nextArea ? { nextArea: trip.nextArea } : {}), pending: null };
+    if (trip.pending) {
+      const pending = trip.pending;
+      current.pending = { id: pending.id, event: pending.event, prompt: pending.prompt, actor: pending.actor,
+        jointResolution: pending.jointResolution, votes: { ...pending.votes },
+        options: pending.options.map(({ id, label }) => ({ id, label })) };
+      if (pending.actor === 'joint') {
+        const { stage, seat, canVote, votes, hint } = trip.joint;
+        current.joint = { stage, seat, canVote: { ...canVote }, votes: { ...votes }, hint };
+      }
+    }
+    if (trip.free) {
+      const { turn, maxTurns, turnsLeft, segment, segmentsLeft, canContinue, ended } = trip.free;
+      current.free = { turn, maxTurns, turnsLeft, segment, segmentsLeft, canContinue, ended };
+    }
+    const proposal = this.#textProposal;
+    if (proposal?.tripId === trip.id && proposal.stamp === trip.stamp
+      && this.#ctx.now() - proposal.at >= 0 && this.#ctx.now() - proposal.at <= 10 * 60 * 1000) {
+      current.proposal = { proposalId: proposal.id, optionId: proposal.optionId, label: proposal.label };
+    }
+    const identity = { tripId: trip.id, stamp: trip.stamp };
+    const act = (intent, params, hint, confirm = false) => {
+      if (textOn) tool('fun_story_act', { ...identity, intent, ...params }, hint, confirm);
+    };
+    if (!textOn) panel('settings', '开启「文字通道也能玩故事」，或在故事面板继续。');
+    if (trip.state === 'draft') {
+      if (trip.mode === 'free') tool('fun_go', { tripId: trip.id }, '用户确认后继续这趟未完故事。', true);
+      else act('say', {}, '继续这趟未完故事。', true);
+    } else if (trip.mode === 'free') {
+      const run = this.#ctx.getState()?.session?.storyRun;
+      const callsLeft = (run?.freeCalls ?? 0) < freeCallsLimit(run?.free, trip.free.maxTurns);
+      if (!trip.free.ended && trip.free.turnsLeft > 0 && callsLeft && trip.step !== 'blocked') {
+        act('say', {}, '把用户原话填入 say，或把已登记参与者的发言填入 actions。', true);
+      }
+      if (trip.free.turn > 0) act('redo', {}, '用户确认后退回上一回合；补充 say 或 actions 可重跑。', true);
+      if (trip.free.canContinue) panel('segment', '用户在面板点击「再来一段」续段。');
+    } else if (['move', 'resume'].includes(trip.step)) {
+      act('say', {}, trip.nextArea ? `前往「${trip.nextArea}」。` : '继续故事。', trip.actor === 'owner');
+    } else if (trip.pending && trip.step === 'choose') {
+      const joint = current.joint;
+      const voter = this.textVoter(trip.pending);
+      if (!joint || joint.canVote[voter]) {
+        for (const option of trip.pending.options) act('say', { say: option.label },
+          voter === 'fish' ? '鱼按自己的角色投这一票。' : '用户明确选择此项后提交原话。', voter === 'owner');
+        if (current.proposal) act('say', { proposalId: current.proposal.proposalId, optionId: current.proposal.optionId },
+          '用户确认提议后提交。', true);
+      }
+      if (joint?.canVote.owner || (!joint && trip.actor === 'owner')) {
+        wait('owner', joint?.hint ?? '等待用户明确选择；不能代替用户决定。');
+        panel('choose', '用户在面板投自己的票。');
+      }
+      if (joint?.canVote.fish && voter !== 'fish') wait('fish', '鱼也有投票权；当前聊天入口默认记用户票，不能用用户原话冒充鱼票。');
+    }
+    if (trip.participation === 'duo') panel('close', '双人故事由用户在面板明确结束。');
+    else act('close', {}, '用户确认收尾后补充 confirm: true，保存回忆。', true);
+    const canAuto = trip.state === 'active' && ['move', 'choose', 'say'].includes(trip.step)
+      && !trip.blocked && !current.proposal && trip.actor !== 'owner'
+      && (!trip.joint || trip.joint.canVote.fish)
+      && (!trip.free || (!trip.free.ended && trip.free.turnsLeft > 0));
+    if (status.autonomy?.canContinue) panel('segment', '用户在面板确认续开自主额度。');
+    if (canAuto && !status.autonomy?.stop) {
+      if (status.autoplay && status.autonomy?.enabled) act('auto', { token, batch: 1 }, '使用当前有效租约推进一步。');
+      else panel('mode', '用户在面板开启或续期 autoplay 自主租约。');
+    }
+    return { current, nextActions };
+  }
+
+  storyError(result, token) {
+    let parsed;
+    try { parsed = JSON.parse(result?.text); } catch { parsed = null; }
+    const source = { ...(parsed?.ok === false ? parsed : {}), ...result };
+    const context = this.storyErrorContext(token);
+    return storyFailure(source.error || source.text || '故事操作失败，请按当前状态重试。', {
+      ...(source.code ? { code: source.code } : {}), ...context,
+      ...(source.stamp && context.current.stamp ? { stamp: context.current.stamp } : {}),
+      ...(source.step && context.current.step ? { step: context.current.step } : {}),
+    });
+  }
+
+  storyTextFailure(result, token) {
+    const failure = this.storyError(result, token);
+    return { ...result, ...failure, failed: true, text: JSON.stringify(failure) };
+  }
+
+  storyTextResult(result, token) {
+    return result.failed || result.ok === false ? this.storyTextFailure(result, token) : result;
+  }
+
   storyAutoplayEvent(status) {
     const trip = status?.trip;
     if (!trip) return null;
@@ -382,7 +506,7 @@ export class StoryRuntime {
     };
     try {
       const result = await run();
-      if (result.failed) return storyFailure(result.text);
+      if (result.failed) return this.storyError(result);
       return receipt ? { ok: true, receipt: publicStoryReceipt(receipt) } : storyFailure('没有可确认的故事进度，请刷新。');
     } finally { this.#storyCommit = undefined; }
   }
@@ -442,7 +566,12 @@ export class StoryRuntime {
   }
 
   async runStoryAction(method, payload) {
-    const status = this.storyStatus(payload.token);
+    const result = await this.#runStoryAction(method, payload);
+    return result.ok === false ? this.storyError(result, payload.token) : result;
+  }
+
+  async #runStoryAction(method, payload) {
+    const status = this.storyStatus(payload.token, { autoImage: false });
     if (!status.ok) return status;
     const { trip } = status;
     if (method === 'start') {
@@ -579,13 +708,17 @@ export class StoryRuntime {
   }
 
   async storyTextStart(args) {
+    return this.storyTextResult(await this.#storyTextStart(args));
+  }
+
+  async #storyTextStart(args) {
     if (this.#ctx.getConfig()?.funStoryTextOn !== true) return this.textOff();
     if (args?.confirm !== true) return { text: '开始故事要用户明确说要开始：确认后带 confirm: true 再调一次。', failed: true };
-    const status = this.storyStatus();
-    if (!status.ok) return { text: status.error, failed: true };
+    const status = this.storyStatus(undefined, { autoImage: false });
+    if (!status.ok) return this.storyTextFailure(status);
     if (status.trip) return { text: `已经有一段故事在进行中（《${status.trip.title}》）；先 fun_story_act 继续，或结束它。`, failed: true };
     const card = status.catalog.find((item) => item.id === args.packId && item.revision === args.revision);
-    if (!card) return { text: '没有找到这篇故事。先用 fun_story_candidates 或 fun_story_detail 取 packId 和 revision。', failed: true };
+    if (!card) return { text: '没有找到这篇故事，请从 current.availableStories 中选择可用故事与版本。', failed: true };
     if (!card.available) return { text: card.problem || '这篇故事现在不能开始。', failed: true };
     if (args.party !== undefined && !Array.isArray(args.party)) return { text: 'party 必须是参与者数组。', failed: true };
     const row = this.#storyLibrary.catalog().find(({ pack }) => pack.id === card.id && pack.revision === card.revision);
@@ -593,7 +726,7 @@ export class StoryRuntime {
     if (!free && Array.isArray(args.party) && args.party.length) return { text: '选项式故事使用固定参与方式，不接受群聊 party。', failed: true };
     const result = await this.runStoryAction('start', { startStamp: args.startStamp, packId: args.packId, revision: args.revision,
       ...(args.party === undefined ? {} : { party: args.party }) });
-    if (!result.ok) return { text: result.error || '故事没有开始。', failed: true };
+    if (!result.ok) return this.storyTextFailure(result);
     const trip = result.trip;
     return { text: JSON.stringify({
       ok: true, tripId: trip.id, stamp: trip.stamp, mode: trip.mode ?? 'static', title: trip.title, placeName: trip.placeName,
@@ -609,10 +742,14 @@ export class StoryRuntime {
   }
 
   async storyTextAct(args) {
+    return this.storyTextResult(await this.#storyTextAct(args), args?.token);
+  }
+
+  async #storyTextAct(args) {
     if (this.#ctx.getConfig()?.funStoryTextOn !== true) return this.textOff();
     if (args?.batch !== undefined) return { text: 'batch 只用于 intent: auto。', failed: true };
-    const status = this.storyStatus();
-    if (!status.ok) return { text: status.error, failed: true };
+    const status = this.storyStatus(undefined, { autoImage: false });
+    if (!status.ok) return this.storyTextFailure(status);
     const trip = status.trip;
     const closeReply = (receipt, alreadyCommitted = false) => ({ text: JSON.stringify({ ok: true, closed: true,
       memoryId: receipt?.memoryId ?? null, stamp: receipt?.stamp ?? null, receipt: receipt ?? null, alreadyCommitted }) });
@@ -624,14 +761,14 @@ export class StoryRuntime {
     }
     if (!trip) return { text: '现在没有正在进行的故事。先 fun_story_start。', failed: true };
     if (args?.tripId !== trip.id) {
-      return { text: JSON.stringify({ ok: false, code: 'STALE', error: '故事行程已经变了：先 fun_story_current 读取当前 tripId/stamp。', stamp: trip.stamp }), failed: true };
+      return this.storyTextFailure({ code: 'STALE', error: '故事行程已经变了，请使用 current 中的行程与进度参数。', stamp: trip.stamp });
     }
     if (trip.mode === 'free' && ['say', 'redo'].includes(args?.intent)) {
       try { return await this.storyTextFree(args, trip); }
       catch (error) { return { text: msg(error), failed: true }; } // A persisted usage reservation is never rolled back.
     }
     if (args?.stamp !== trip.stamp) {
-      return { text: JSON.stringify({ ok: false, code: 'STALE', error: '故事进度已经变了：先 fun_story_current 读最新的 tripId/stamp 再继续，不要猜。', stamp: trip.stamp, step: trip.step }), failed: true };
+      return this.storyTextFailure({ code: 'STALE', error: '故事进度已经变了，请使用 current 中的行程与进度参数。', stamp: trip.stamp, step: trip.step });
     }
     if (args?.intent === 'close') {
       if (args?.confirm !== true) return { text: '结束这一段要用户明确确认：确认后带 confirm: true 再调一次。', failed: true };
@@ -639,7 +776,7 @@ export class StoryRuntime {
         return { text: '现在轮到鱼投这一票，先让鱼按自己的角色提交；等轮到主人或没有待决选项时再收尾。', failed: true };
       }
       const closed = await this.runStoryAction('close', { tripId: trip.id, stamp: trip.stamp });
-      if (!closed.ok) return { text: closed.error || '没有结束成功。', failed: true };
+      if (!closed.ok) return this.storyTextFailure(closed);
       return closeReply(closed.receipt);
     }
     if (args?.intent !== 'say') return { text: 'intent 只能是 say、close、redo 或 auto。', failed: true };
@@ -662,17 +799,21 @@ export class StoryRuntime {
   }
 
   async storyTextStatic(args, trip) {
+    return this.storyTextResult(await this.#storyTextStatic(args, trip));
+  }
+
+  async #storyTextStatic(args, trip) {
     if (args?.actions !== undefined) return { text: 'actions 只用于自由模式（场景包）；选项式故事请用 say。', failed: true };
     // 这一回合该谁走：轮到鱼（duo 的 fish 回合）就以鱼的身份提交；否则以用户身份（用户让鱼代说）。
     const as = (pendingActor) => (pendingActor === 'fish' ? 'fish' : 'owner');
     if (trip.step === 'resume') {
       const resumed = await this.runStoryAction('resume', { tripId: trip.id, stamp: trip.stamp, as: as(trip.actor) });
-      if (!resumed.ok) return { text: resumed.error || '没有继续成功。', failed: true };
+      if (!resumed.ok) return this.storyTextFailure(resumed);
       return { text: JSON.stringify(this.textStaticPayload(resumed.trip, { resumed: true })) };
     }
     if (trip.step === 'move') {
       const moved = await this.runStoryAction('move', { tripId: trip.id, stamp: trip.stamp, as: as(trip.actor) });
-      if (!moved.ok) return { text: moved.error || '没有走到下一处。', failed: true };
+      if (!moved.ok) return this.storyTextFailure(moved);
       return { text: JSON.stringify(this.textStaticPayload(moved.trip, { moved: true })) };
     }
     const pending = trip.pending;
@@ -709,11 +850,15 @@ export class StoryRuntime {
     if (voter === 'fish') {
       const cognition = await this.storyCognition();
       const decision = await requestStoryDecision(this.storyContextCognition(cognition, trip), trip);
-      if (!decision.ok) return { text: decision.error || '鱼没有做出决定；可以再说一次或自己去面板选。', failed: true };
+      if (!decision.ok) return this.storyTextFailure(decision);
       return this.commitTextChoice(trip, pending, decision.optionId, '鱼自己决定', 'fish');
     }
     const mapped = await this.mapSayToOption(trip, pending, say);
-    if (!mapped.ok) return { text: mapped.error, failed: true };
+    if (!mapped.ok) return this.storyTextFailure(mapped);
+    const latest = this.storyStatus(undefined, { autoImage: false }).trip;
+    if (latest?.id !== trip.id || latest.stamp !== trip.stamp) {
+      return this.storyTextFailure({ code: 'STALE', error: '故事进度已经变了，未创建旧进度的提议。' });
+    }
     const proposal = { id: randomUUID(), tripId: trip.id, stamp: trip.stamp, optionId: mapped.optionId, label: mapped.label, at: this.#ctx.now() };
     this.#textProposal = proposal;
     return { text: JSON.stringify({
@@ -753,7 +898,7 @@ export class StoryRuntime {
   async commitTextChoice(trip, pending, optionId, how, as = 'owner') {
     const chosen = pending.options.find(({ id }) => id === optionId);
     const result = await this.runStoryAction('choose', { tripId: trip.id, stamp: trip.stamp, choiceId: pending.id, optionId, as });
-    if (!result.ok) return { text: result.error || '选择没有提交成功。', failed: true };
+    if (!result.ok) return this.storyTextFailure(result);
     const recorded = result.trip?.choices?.at(-1);
     return { text: JSON.stringify(this.textStaticPayload(result.trip, {
       chosen: optionId, how, as, result: recorded?.result ?? (optionId === 'skip' ? '略过了这次选择' : ''),
@@ -807,6 +952,11 @@ export class StoryRuntime {
   }
 
   async storyTextFree(args, trip, options = {}) {
+    try { return this.storyTextResult(await this.#storyTextFree(args, trip, options), args?.token); }
+    catch (error) { return this.storyTextFailure({ error: msg(error), code: error?.code }, args?.token); }
+  }
+
+  async #storyTextFree(args, trip, options = {}) {
     const storyEpoch = this.#storyEpoch;
     const row = this.#storyLibrary.catalog().find(({ pack }) => pack.id === trip.packId && pack.revision === trip.revision);
     if (!row || !isFreePack(row.pack)) return { text: '这篇故事不是自由模式（场景包）。', failed: true };
@@ -829,7 +979,7 @@ export class StoryRuntime {
     if (auto) {
       if (intent !== 'say' || usesActions) return { text: '自动提交只能用于说这一句。', failed: true };
       const taken = this.#autonomy.takeLine(trip, args?.token, args?.ticket, this.#ctx.now(), this.autoLimits());
-      if (!taken.ok) return { text: taken.error, failed: true };
+      if (!taken.ok) return this.storyTextFailure(taken, args?.token);
       signedLine = taken.say;
       from = '鱼';
       who = '鱼';
@@ -837,7 +987,7 @@ export class StoryRuntime {
     const noRedoInput = intent === 'redo' && args.say === undefined && args.actions === undefined;
     if (usesActions) {
       const normalized = normalizeFreeActions(args.actions, storyRun.party);
-      if (!normalized.ok) return { text: normalized.error, failed: true };
+      if (!normalized.ok) return this.storyTextFailure(normalized);
       actions = normalized.actions;
       say = normalized.say;
       who = normalized.who;
@@ -862,16 +1012,16 @@ export class StoryRuntime {
           report: priorForStep.report ?? '', rewound: priorForStep.rewound === true,
           unstructured: priorForStep.unstructured === true, alreadyCommitted: true }) };
       }
-      if (args?.stamp === trip.stamp) return { text: '这一步已经被另一组内容提交过了，请先 fun_story_current 读最新进度。', failed: true };
+      if (args?.stamp === trip.stamp) return this.storyTextFailure({ code: 'STORY_STEP_CONFLICT', error: '这一步已经被另一组内容提交过了，请使用 current 中的最新进度。' });
     }
     if (args?.stamp !== trip.stamp) {
-      return { text: JSON.stringify({ ok: false, code: 'STALE', error: '故事进度已经变了：先 fun_story_current 读最新 tripId/stamp 再继续，不要猜。', stamp: trip.stamp }), failed: true };
+      return this.storyTextFailure({ code: 'STALE', error: '故事进度已经变了，请使用 current 中的行程与进度参数。', stamp: trip.stamp });
     }
 
     let baseFree = free;
     if (noRedoInput) {
       const rewound = await this.rewindFreeTurn(identity);
-      return rewound.ok ? { text: JSON.stringify(rewound.lastSay) } : { text: rewound.error, failed: true };
+      return rewound.ok ? { text: JSON.stringify(rewound.lastSay) } : this.storyTextFailure(rewound);
     }
     if (intent === 'redo') {
       baseFree = this.freeRewindTarget(storyRun, free, setting);
@@ -901,6 +1051,7 @@ export class StoryRuntime {
     let lastError = '';
     let providerError = '';
     let narrationText = '';
+    let requested = false;
     const payload = freePromptPayload(setting, baseFree, { say, from, who, actions, party: storyRun.party, turn: baseFree.turn,
       lorebook: row.pack.lorebook, authorNote: storyRun.authorNote });
     for (let attempt = 0; attempt < 2 && !outcome; attempt += 1) {
@@ -917,9 +1068,10 @@ export class StoryRuntime {
         await this.#ctx.commitState(state);
         return true;
       });
-      if (reserved === null) return { text: '故事行程或授权已变化，请刷新当前进度。', failed: true };
+      if (reserved === null) return { text: `故事行程或授权已变化，这一回合没有提交。${requested ? '已发起模型请求，调用额度已消耗。' : '没有发起模型请求。'}请按 current 中的最新状态继续。`, failed: true };
       if (!reserved) break;
       // 宿主没有开放旁白会话时走兼容补丁 v2 的前缀；外接适配器仍是原样的 brief。
+      requested = true;
       const answer = await requestFreeTurn(cognition, payload, lastError,
         options.deadline ? Math.max(1, Math.min(120_000, options.deadline - Date.now())) : undefined, cognition?.storyDmDirect !== true);
       if (options.deadline && Date.now() >= options.deadline) { lastError = '批量自演已超时'; break; }
@@ -939,7 +1091,7 @@ export class StoryRuntime {
       outcome = turn;
       narrationText = answer.output.narration;
     }
-    if (!outcome) return { text: `这一回合没有提交：${providerError || lastError}。进度没有变化，可以重说一句。`, failed: true };
+    if (!outcome) return { text: `这一回合没有提交：${providerError || lastError || '模型调用额度已用完'}。${requested ? '已发起模型请求，调用额度已消耗。' : '没有发起模型请求。'}请按 current 中的最新状态选择下一步。`, failed: true };
 
     return this.#ctx.serial(async () => {
     if (!this.#ctx.isStarted() || this.#storyEpoch !== storyEpoch) return { text: '故事状态已经变化，请刷新当前进度。', failed: true };
@@ -1006,7 +1158,7 @@ export class StoryRuntime {
    * 复用检查点里的 `free` 快照，写入一个新的检查点（新的 seq），原分支不丢。
    */
   async rewindFreeTurn(identity) {
-    const status = this.storyStatus();
+    const status = this.storyStatus(undefined, { autoImage: false });
     if (!status.ok) return status;
     const trip = status.trip;
     if (!trip || trip.mode !== 'free') return storyFailure('只有自由模式可以退回上一回合；选项式故事请用检查点分支。');
@@ -1087,7 +1239,7 @@ export class StoryRuntime {
   async proposeStoryDM(payload) {
     const prepared = await this.#ctx.serial(async () => {
       this.#ctx.ensureStarted();
-      const status = this.storyStatus(payload.token);
+      const status = this.storyStatus(payload.token, { autoImage: false });
       if (!status.ok) return status;
       const trip = status.trip;
       if (!trip || payload.tripId !== trip.id || payload.stamp !== trip.stamp) return storyFailure('行程或事件已变更，请刷新。');
@@ -1119,14 +1271,14 @@ export class StoryRuntime {
       cognition: this.storyContextCognition(this.#ctx.getHost()?.cognition, prepared.trip),
       canFallback: () => {
         if (!this.#ctx.isStarted() || this.#storyEpoch !== prepared.epoch || this.#ctx.getConfig()?.funStoryDM !== true) return false;
-        const current = this.storyStatus(payload.token);
+        const current = this.storyStatus(payload.token, { autoImage: false });
         return current.ok && current.trip?.id === prepared.trip.id
           && current.trip.stamp === prepared.attempt.stamp && current.trip.step === 'choose';
       },
     } : null;
     const outcome = await this.#dm.generate(prepared.cognition, prepared.trip, prepared.attempt, recordUsage, undefined, fallback);
     return this.#ctx.serial(() => {
-      const status = this.#ctx.isStarted() ? this.storyStatus(payload.token) : null;
+      const status = this.#ctx.isStarted() ? this.storyStatus(payload.token, { autoImage: false }) : null;
       const result = this.#dm.finish(status?.trip, prepared.attempt, outcome, this.#ctx.isStarted() && this.#ctx.getConfig()?.funStoryDM === true);
       return result.ok ? this.storyStatus(payload.token) : result;
     });
@@ -1416,15 +1568,21 @@ export class StoryRuntime {
   }
 
   storyBatchStop(status, token, stamp) {
+    const stopped = this.#storyBatchStop(status, token, stamp);
+    return stopped ? { ...stopped, ...this.storyErrorContext(token) } : null;
+  }
+
+  #storyBatchStop(status, token, stamp) {
     const trip = status.trip;
     if (!status.ok || !trip) return { code: 'unavailable', reason: status.error || '当前没有进行中的故事。' };
-    if (trip.stamp !== stamp) return { code: 'changed', reason: '进度已由其他操作改变，请读取最新进度。' };
+    if (trip.stamp !== stamp) return { code: 'changed', reason: '进度已由其他操作改变，请按 current 中的最新状态继续。' };
     if (trip.state !== 'active' || trip.blocked) return { code: 'blocked', reason: trip.blocked || '未完行程需要用户明确续走。' };
     if (trip.step === 'close') return { code: 'confirm', reason: '需要用户明确确认 close；批量不会自动结束。' };
     if (trip.actor === 'owner' || (trip.pending?.actor === 'joint' && trip.actor !== 'fish')) {
       return { code: 'owner', reason: '当前是用户回合或共同决定等待用户；批量不会代选。' };
     }
-    if (this.#textProposal?.tripId === trip.id && this.#textProposal.stamp === trip.stamp) {
+    if (this.#textProposal?.tripId === trip.id && this.#textProposal.stamp === trip.stamp
+      && this.#ctx.now() - this.#textProposal.at <= 10 * 60 * 1000) {
       return { code: 'confirm', reason: '当前有待确认提议，请先由用户明确提交。' };
     }
     if (!status.autoplay) return { code: 'authorization', reason: 'autoplay 未开启；请由用户在面板明确授权。' };
@@ -1437,6 +1595,11 @@ export class StoryRuntime {
   }
 
   async storyAutoBatch(payload, textChannel = true) {
+    const result = await this.#storyAutoBatch(payload, textChannel);
+    return { ...result, ...(result.ok === false ? this.storyError(result, payload.token) : this.storyErrorContext(payload.token)) };
+  }
+
+  async #storyAutoBatch(payload, textChannel = true) {
     const requested = payload.batch === undefined ? 1 : payload.batch;
     if (!Number.isSafeInteger(requested) || requested < 1 || requested > STORY_AUTO_BATCH_MAX) return storyFailure('batch 必须是 1–10 的整数。');
     if (['say', 'actions', 'proposalId', 'optionId', 'confirm', 'ticket'].some((key) => Object.hasOwn(payload, key))) {
@@ -1452,10 +1615,10 @@ export class StoryRuntime {
         status = await this.#ctx.serial(() => {
           this.#ctx.ensureStarted();
           if (textChannel && this.#ctx.getConfig()?.funStoryTextOn !== true) return storyFailure('文字通道游玩没有开启。');
-          return this.storyStatus(payload.token);
+          return this.storyStatus(payload.token, { autoImage: false });
         });
         if (!status.ok) { stopped = { code: 'unavailable', reason: status.error }; break; }
-        if (status.trip?.id !== payload.tripId) { stopped = { code: 'changed', reason: '行程已变化，请读取最新 tripId/stamp。' }; break; }
+        if (status.trip?.id !== payload.tripId) { stopped = { code: 'changed', reason: '行程已变化，请按 current 中的最新状态继续。' }; break; }
         stopped = this.storyBatchStop(status, payload.token, stamp);
         if (stopped) break;
         if (Date.now() >= deadline) { stopped = { code: 'timeout', reason: '已到达本次批量自演 90 秒时限。' }; break; }
@@ -1463,7 +1626,7 @@ export class StoryRuntime {
         const identity = { tripId: trip.id, stamp: trip.stamp, token: payload.token };
         const autoGuard = () => {
           if (!this.#ctx.isStarted()) return false;
-          const current = this.storyStatus(payload.token);
+          const current = this.storyStatus(payload.token, { autoImage: false });
           return current.ok && current.trip?.id === trip.id && current.trip.stamp === trip.stamp
             && current.autoplay && current.autonomy.enabled && current.trip.actor !== 'owner'
             && storyBudget(current.trip.budget).steps < this.autoLimits().steps;
@@ -1500,15 +1663,15 @@ export class StoryRuntime {
         stamp = result.trip?.stamp;
         this.#ctx.bumpCache();
       }
-      status = await this.#ctx.serial(() => this.storyStatus(payload.token));
+      status = await this.#ctx.serial(() => this.storyStatus(payload.token, { autoImage: false }));
       stopped ??= this.storyBatchStop(status, payload.token, stamp) ?? { code: 'requested', reason: '已完成本次请求步数，继续需再次提交。' };
     } catch (error) {
       stopped = { code: 'failed', reason: msg(error) };
-      status = this.#ctx.isStarted() ? this.storyStatus(payload.token) : storyFailure('World 已停止。');
+      status = this.#ctx.isStarted() ? this.storyStatus(payload.token, { autoImage: false }) : storyFailure('World 已停止。');
     }
     if (['failed', 'timeout', 'authorization'].includes(stopped.code)) {
       this.#autonomy.pause(payload.tripId, payload.token);
-      if (this.#ctx.isStarted()) status = this.storyStatus(payload.token);
+      if (this.#ctx.isStarted()) status = this.storyStatus(payload.token, { autoImage: false });
     }
     const batch = { requested, completed: summaries.length, remaining: requested - summaries.length,
       stop: stopped.code, reason: stopped.reason, summaries };
@@ -1517,6 +1680,15 @@ export class StoryRuntime {
   }
 
   async invokeStory(method, payload, options = {}) {
+    try {
+      const result = await this.#invokeStory(method, payload, options);
+      return result.ok === false ? { ...result, ...this.storyError(result, payload?.token) } : result;
+    } catch (error) {
+      return this.storyError({ error: msg(error), code: error?.code }, payload?.token);
+    }
+  }
+
+  async #invokeStory(method, payload, options = {}) {
     if (method === 'auto' && payload.batch !== undefined) return this.storyAutoBatch(payload, false);
     const author = { authorList: 'list', authorTemplate: 'template', authorValidate: 'validate', authorPreview: 'preview', authorPlaytest: 'playtest', authorExport: 'export', authorImport: 'import', authorRebind: 'rebind', authorEnable: 'enable', authorDisable: 'disable', authorRemove: 'remove' }[method];
     if (author) {
@@ -1546,7 +1718,7 @@ export class StoryRuntime {
     if (method === 'status' || method === 'dmStatus') return this.storyStatus(payload.token);
     if (method === 'setAuthorNote') return this.#ctx.serial(async () => {
       this.#ctx.ensureStarted();
-      const status = this.storyStatus();
+      const status = this.storyStatus(undefined, { autoImage: false });
       if (!status.ok) return status;
       if (!status.trip || status.trip.state !== 'active' || payload.tripId !== status.trip.id || payload.stamp !== status.trip.stamp) {
         return storyFailure('故事进度已变化，请刷新后再保存导演备注。');
@@ -1591,7 +1763,7 @@ export class StoryRuntime {
       // 与 decide 同一套分工：先在锁内预留额度，模型调用在锁外，回来再锁内签票。
       const prepared = await this.#ctx.serial(async () => {
         this.#ctx.ensureStarted();
-        const status = this.storyStatus(payload.token);
+        const status = this.storyStatus(payload.token, { autoImage: false });
         if (!status.ok) return status;
         const trip = status.trip;
         if (!trip || trip.mode !== 'free') return storyFailure('只有自由模式可以让她自己说这一句。');
@@ -1619,17 +1791,17 @@ export class StoryRuntime {
       const line = await requestFreeLine(prepared.cognition, freeLinePayload(prepared.setting, prepared.free, { turn: prepared.free.turn, party: prepared.party }), '',
         options.deadline ? Math.max(1, Math.min(120_000, options.deadline - Date.now())) : undefined);
       return this.#ctx.serial(() => {
-        const status = this.#ctx.isStarted() ? this.storyStatus(payload.token) : null;
+        const status = this.#ctx.isStarted() ? this.storyStatus(payload.token, { autoImage: false }) : null;
         const current = status?.ok && status.trip?.stamp === prepared.trip.stamp ? status.trip : null;
         const finished = this.#autonomy.finishLine(current, payload.token, this.#ctx.now(), line, prepared.reserved.attemptId);
-        if (!finished.ok) return storyFailure(finished.error);
+        if (!finished.ok) return finished;
         return { ...(status ?? {}), ok: true, say: finished.say, reason: finished.reason ?? '', ticket: finished.ticket };
       });
     }
     if (method === 'say') {
       const status = await this.#ctx.serial(() => {
         this.#ctx.ensureStarted();
-        const current = this.storyStatus(payload?.auto === true ? payload?.token : undefined);
+        const current = this.storyStatus(payload?.auto === true ? payload?.token : undefined, { autoImage: false });
         if (!current.ok) return current;
         if (!current.trip || current.trip.mode !== 'free') return storyFailure('只有自由模式用 say；选项式故事请在面板上点选项。');
         if (payload?.tripId !== current.trip.id) return storyFailure('行程已变更，请刷新后再试。');
@@ -1639,11 +1811,11 @@ export class StoryRuntime {
       const result = await this.storyTextFree(payload, status.trip, options);
       if (payload?.auto === true) this.#autonomy.completeLine(payload.tripId, payload.token, this.#ctx.now());
       if (result.failed) {
-        try { return storyFailure(JSON.parse(result.text).error || result.text); } catch { return storyFailure(result.text); }
+        return this.storyError(result, payload?.token);
       }
       const completed = await this.#ctx.serial(() => this.#storyEpoch === status.epoch
         ? this.storyStatus(payload?.auto === true ? payload?.token : undefined)
-        : storyFailure('故事状态已经变化，请重新读取当前进度。'));
+        : storyFailure('故事状态已经变化，请按 current 中的最新状态继续。'));
       return completed.ok ? { ...completed, lastSay: JSON.parse(result.text) } : completed;
     }
     if (method === 'rewind') return this.#ctx.serial(() => this.rewindFreeTurn());
@@ -1669,7 +1841,7 @@ export class StoryRuntime {
     const prepared = await this.#ctx.serial(async () => {
       this.#ctx.ensureStarted();
       const cognition = this.#ctx.getHost()?.cognition;
-      const status = this.storyStatus(payload.token);
+      const status = this.storyStatus(payload.token, { autoImage: false });
       if (!status.ok) return status;
       const trip = status.trip;
       if (!trip || payload.tripId !== trip.id || payload.stamp !== trip.stamp || !cognition) return storyFailure('当前行程或角色接口已变更。');
@@ -1684,11 +1856,11 @@ export class StoryRuntime {
       }
       return { ...reserved, cognition: this.storyContextCognition(cognition, trip), trip: this.modelStoryTrip(trip, 'fish') };
     });
-    if (!prepared.ok) return storyFailure(prepared.error);
+    if (!prepared.ok) return prepared;
     const decision = await requestStoryDecision(prepared.cognition, prepared.trip,
       options.deadline ? Math.max(1, Math.min(120_000, options.deadline - Date.now())) : undefined);
     return this.#ctx.serial(() => {
-      const trip = this.#ctx.isStarted() ? this.storyStatus(payload.token).trip : null;
+      const trip = this.#ctx.isStarted() ? this.storyStatus(payload.token, { autoImage: false }).trip : null;
       const current = trip?.stamp === prepared.trip.stamp ? trip : null;
       const outcome = this.#autonomy.finish(current, payload.token, this.#ctx.now(), decision, prepared.attemptId);
       return outcome.ok ? { ...this.storyStatus(payload.token), ticket: outcome.ticket, reason: outcome.reason } : outcome;

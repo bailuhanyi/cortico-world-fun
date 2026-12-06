@@ -2,6 +2,16 @@
 
 市场按 `##` 标题里的版本号切段，显示在「历史版本」里。
 
+## 0.9.5
+
+- **状态机自包含报错改造**：
+  - **故事手账**：打通 `commitStoryAction`、文字入口、面板自由模式 `say` 与 `world.js` 四层错误包装；所有拒绝、过期（`STALE`）、冲突（`STORY_STEP_CONFLICT`）、组队同票与自由模式失败回执，在 `text` JSON 中附带白名单裁剪的 `current`（禁用 `autoImage` 副作用、模型等待后重采样）与 `nextActions`（严格区分聊天工具/面板操作/需用户确认）。
+  - **出门逛街 / 2D 房间 / 纪念册 / 自建地点**：`fun_go`、`fun_wander`、`fun_home`、`resumeTool`、`goOuting(autoHome)`、`fun_journal`、`fun_place_save` 报错直接附带当前位置/进度、剩余项目、合法品类与下一步参数；`fun_home_room` 清除 3 处残留的 `fun_home_state` 幽灵工具名，报错附带当前房间状态、最新 `revision` 与全部 10 个合法活动 ID。
+- **提示词与工具描述减负**：
+  - 精简 `ENV_PROMPT.md`（996 → 661 字符，减负约 34%），保留全部跨 World 隔离与联动契约锚点，并将 `sourceRef` 明确归位至 `feast_life_play` 记经历。
+  - 精简 `FUN_TOOL_DECLS` 并同步 `describe.json`：`fun_home_room.activity` 补齐 `enum` 与紧凑中英对照，`fun_wander.consume` 改为中立描述，`fun_story_act` 补齐可选 `as: 'owner' | 'fish'`。
+- **市场简介更新**：补充反馈渠道（`有建议发issues，或者加群1136924318`）。
+
 ## 0.9.4
 
 - **故事手账全盘体验升级**：

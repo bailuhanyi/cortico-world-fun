@@ -206,9 +206,16 @@ export class JournalService {
   async keepsakeTool(args) {
     this.#ctx.setState(this.#ctx.normalizeState());
     const id = typeof args?.id === 'string' ? args.id.trim() : '';
-    if (!id) return { text: '要珍藏哪一趟？用 fun_journal 查看行程 ID。', failed: true };
+    const fail = (reason) => {
+      const trips = this.savedTrips().slice(0, 3);
+      const recent = trips.length ? ['最近行程：', ...trips.map((trip) => `- id: ${trip.id}；placeName: ${trip.placeName}；日期：${tripDay(trip, this.#ctx.getTimezone()) || '未知'}`),
+        `下一步：fun_journal(${JSON.stringify({ view: 'keepsake', id: trips[0].id, keep: true })})（id 可替换为上述行程）。`]
+        : ['暂无可珍藏的行程；可用 fun_go({ place: "公园" }) 开始一趟，fun_home({}) 回家后再珍藏。'];
+      return { text: [reason, ...recent].join('\n'), failed: true };
+    };
+    if (!id) return fail('要珍藏哪一趟？请填写行程 id。');
     const result = favoriteTrip(this.#ctx.getState(), id, args?.keep !== false);
-    if (!result.ok) return { text: result.error, failed: true };
+    if (!result.ok) return fail(result.error);
     await this.#ctx.save();
     return { text: result.kept ? `已珍藏「${result.trip.placeName}」这一趟，之后仍可在纪念册查看。` : `已取消珍藏「${result.trip.placeName}」这一趟；近期纪念册中的记录不受影响。` };
   }

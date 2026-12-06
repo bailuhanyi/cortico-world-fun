@@ -202,6 +202,12 @@ export class PlaceService {
 
   async savePlaceTool(args) {
     const fail = (code, error) => ({ ok: false, code, error });
+    const editableHint = () => {
+      const places = this.allPlaces().filter((venue) => !isPresetId(VENUES, venue.id)).slice(0, 8);
+      return places.length
+        ? `\n当前自建地点（最多 8 个）：${places.map(({ id, name }) => `${id}：${name}`).join(' / ')}。\n编辑示例：fun_place_save(${JSON.stringify({ id: places[0].id, name: places[0].name })})。`
+        : '\n暂无自建地点；省略 id 新建，例如 fun_place_save({ name: "小花园", desc: "有花坛和长椅的小花园" })。';
+    };
     const fields = ['name', 'desc', 'aliases', 'tags', 'kind', 'hours', 'crowd', 'recommendedOutfit',
       'areas', 'souvenirs', 'photoSpots', 'randomEvents', 'food', 'style'];
     if (!isObject(args) || Object.keys(args).some((key) => !['id', 'setHome', ...fields].includes(key))) {
@@ -215,9 +221,9 @@ export class PlaceService {
     try {
       if (editing) {
         if (isPresetId(VENUES, args.id) || !isUserPlaceId(args.id)) {
-          return fail('INVALID_PLACE', '只能修改用户自建地点，不可修改内置预设。');
+          return fail('INVALID_PLACE', `只能修改用户自建地点，不可修改内置预设。${editableHint()}`);
         }
-        if (!await library.get(args.id)) return fail('NOT_FOUND', '找不到这个自建地点，请确认 id。');
+        if (!await library.get(args.id)) return fail('NOT_FOUND', `找不到这个自建地点，请确认 id。${editableHint()}`);
       }
       const input = Object.fromEntries(fields.filter((key) => Object.hasOwn(args, key)).map((key) => [key, args[key]]));
       const basic = editableFields(input, args.id ?? '', { fields: BASIC_FIELDS });

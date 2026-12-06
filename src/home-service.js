@@ -35,12 +35,14 @@ export class HomeService {
    * 只读：不写盘、不推进任何行程。`trip` 只是把本 World 自己的 `state.json`
    * 翻译成「出门中 / 还没逛完 / 在家」三种展示，**不会**因为看面板就改变行程。
    */
-  async homeState() {
+  async homeState({ lightweight = false } = {}) {
     const snapshot = await this.#home.snapshot();
     let home = null;
     let libraryWarning = '';
     try {
-      home = (await this.#ctx.locationsSnapshot()).places.find((place) => place.isHome) ?? null;
+      if (!lightweight) {
+        home = (await this.#ctx.locationsSnapshot()).places.find((place) => place.isHome) ?? null;
+      }
     } catch {
       libraryWarning = '地点册暂不可读，房间照常显示。';
     }
@@ -62,7 +64,7 @@ export class HomeService {
       ? { id: draft.id, placeName: draft.placeName ?? '', visited: trip.visited, total: trip.total }
       : null;
     // 纪念品选项仅来自本 World 已收藏的物品；玩家自行分配三个固定槽位。
-    const keepsakes = collectSouvenirs(this.#ctx.savedTrips(), this.#ctx.getTimezone(), this.#ctx.getState()?.collection)
+    const keepsakes = lightweight ? [] : collectSouvenirs(this.#ctx.savedTrips(), this.#ctx.getTimezone(), this.#ctx.getState()?.collection)
       .items
       .map((item) => ({
         name: item.name,
@@ -88,6 +90,8 @@ export class HomeService {
       elapsedMinutes: byDefault ? null : snapshot.room.elapsedMinutes,
       defaultActivity,
     };
+    if (lightweight) return { room: { activity: room.activity, label: room.label, note: room.note }, trip,
+      ...(snapshot.damaged ? {} : { revision: snapshot.revision }) };
     const pendingLine = this.pendingLine(room, trip);
     return {
       ok: true,
@@ -157,11 +161,23 @@ export class HomeService {
     return { text: lines.join('\n'), pendingLine: state.pendingLine, revision: state.revision, room: state.room, trip: state.trip };
   }
 
+  async homeErrorContext() {
+    try {
+      const state = await this.homeState({ lightweight: true });
+      const { room, trip, revision } = state;
+      const current = { room, trip, ...(Number.isSafeInteger(revision) ? { revision } : {}) };
+      return `\n当前房间：${JSON.stringify(current)}\n合法活动 id：${ACTIVITIES.join(' / ')}。\n下一步：fun_home_room(${JSON.stringify({ activity: room.activity })})；切换活动时将 activity 替换为上述合法 id，备注 note 可省略。`;
+    } catch {
+      return '';
+    }
+  }
+
   /** 模型写面：只切姿态/写备注，改的是 `fun/home/room.json`，不写生活记录。 */
   async homeActivityTool(args) {
+    const fail = async (reason) => ({ failed: true, text: `[fun_home_room 失败] ${reason}${await this.homeErrorContext()}` });
     const expectedRevision = args?.expectedRevision;
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
-      return { failed: true, text: '[fun_home_room 失败] expectedRevision 必须是 fun_home_state 返回的非负整数。' };
+      return fail('expectedRevision 必须是 fun_home_room 返回的非负整数；公开调用由工具自动读取版本。');
     }
     try {
       await this.#home.setActivity(args?.activity, { note: args?.note, revision: expectedRevision });
@@ -172,12 +188,12 @@ export class HomeService {
       };
     } catch (error) {
       if (error?.code === 'STALE_ROOM') {
-        return { failed: true, text: '[fun_home_room 失败] 房间刚被改过（revision 已不是最新的）。先用 fun_home_state 再看一次；没有自动重试。' };
+        return fail('房间刚被改过（revision 已不是最新的）；没有自动重试，可用 fun_home_room 按当前状态重新提交。');
       }
       if (error?.code === 'INVALID_ACTIVITY') {
-        return { failed: true, text: '[fun_home_room 失败] 不认识这个活动；只有十个固定 id，先看 fun_home_state。' };
+        return fail(`不认识这个活动；只有十个固定 id：${ACTIVITIES.join(' / ')}。例如 fun_home_room({ activity: "reading" })。`);
       }
-      return { failed: true, text: `[fun_home_room 失败] ${msg(error)}` };
+      return fail(msg(error));
     }
   }
 

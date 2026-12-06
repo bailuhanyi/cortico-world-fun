@@ -33,7 +33,7 @@ export const FUN_TOOL_DECLS = [
 {
     name: 'fun_place_save',
     tags: ['write'],
-    description: '新建或修改用户自建地点，不可修改内置预设，不支持删除。新建不传 id，name、desc 必填且不可重名；编辑须传已有自建地点 id，仅更新所传字段。areas 为可逛项目；可用 setHome:true 设为住所。描写只写场景，不写路线、坐标或方向。',
+    description: '新建或修改自建地点，不可改内置预设或删除；不可重名，编辑仅更新所传字段。描写只写场景，不写路线、坐标或方向。',
     parameters: {
       type: 'object',
       properties: {
@@ -63,7 +63,7 @@ export const FUN_TOOL_DECLS = [
 {
     name: 'fun_go',
     tags: ['write'],
-    description: '开始一趟出游，返回当下描写与可逛项目；续走未完行程时改填 tripId。steps>1 在同一地点批量逛，遇待选项或故事即停；不接受 area/note/buy/photo/consume，收获另用 fun_wander 记录。place 用 fun_places 给的地点名或别名。',
+    description: '开始出游或按 tripId 续逛，地点用 fun_places 的正名或别名。批量逛遇待选项或故事即停，收获用 fun_wander 记录。',
     parameters: {
       type: 'object',
       properties: {
@@ -88,7 +88,7 @@ export const FUN_TOOL_DECLS = [
         note: { type: 'string', description: '一句话，可选。' },
         buy: { type: 'string', description: '买了什么，填 souvenir 名。' },
         photo: { type: 'string', description: '在哪儿拍照，填 photoSpot 名。' },
-        consume: { type: 'string', description: '只填这处真有的品类。只记名字不记味道——味道用 feast_menu/feast_eat 去「鱼的每一天」点。' },
+        consume: { type: 'string', description: '只填这处真有的品类；只记名字，不形容味道。' },
       },
       additionalProperties: false,
     },
@@ -106,7 +106,7 @@ export const FUN_TOOL_DECLS = [
       additionalProperties: false,
     },
   },
-  { name: 'fun_home_room', tags: ['read', 'write', 'snapshot'], description: '读取房间状态；主对话开启或切换日常活动时，顺手调用本工具同步姿势与备注：sleeping 睡觉休息、reading 看书学习、watching 看剧看片、gaming 打游戏、painting 画画、cooking 做饭泡茶、cards 玩牌桌游、chatting 聊天、looking_outside 看窗外、idle 发呆放空。仅同步活动开启或切换，不因同一活动延续而重复调用，也不会写入出游经历。', parameters: { type: 'object', properties: { activity: { type: 'string', description: '可选：idle / reading / watching / cards / gaming / painting / cooking / looking_outside / sleeping / chatting。' }, note: { type: 'string', description: '可选房间备注。' }, pose: { type: 'string', description: 'activity 的兼容别名。' } }, additionalProperties: false } },
+  { name: 'fun_home_room', tags: ['read', 'write', 'snapshot'], description: '读取房间状态；主对话开启或切换活动时同步姿势与备注，延续不重复调用，不写入出游经历。', parameters: { type: 'object', properties: { activity: { type: 'string', enum: ['idle', 'reading', 'watching', 'cards', 'gaming', 'painting', 'cooking', 'looking_outside', 'sleeping', 'chatting'], description: '可选：idle 发呆、reading 看书、watching 看剧、cards 玩牌、gaming 游戏、painting 画画、cooking 做饭、looking_outside 看窗外、sleeping 睡觉、chatting 聊天。' }, note: { type: 'string', description: '可选房间备注。' }, pose: { type: 'string', description: 'activity 的兼容别名。' } }, additionalProperties: false } },
 {
     name: 'fun_story',
     tags: ['write'],
@@ -157,7 +157,7 @@ export const FUN_TOOL_DECLS = [
   { name: 'fun_journal', tags: ['read', 'write', 'snapshot'], description: '查看行程、纪念品或珍藏；也可珍藏或取消珍藏行程。故事回顾请用 fun_story_recap。', parameters: { type: 'object', properties: { view: { type: 'string', enum: ['trips', 'shelf', 'keepsake'], description: '查看行程、纪念品展示柜或珍藏列表。' }, id: { type: 'string', description: '行程 ID。' }, keep: { type: 'boolean', description: '配合 id 珍藏或取消珍藏。' } }, required: ['view'], additionalProperties: false } },
 {
     name: 'fun_story_start', tags: ['write'],
-    description: '在聊天里开始一段故事（需开「文字通道也能玩故事」）。先从 fun_story_candidates / detail 取 packId、revision，从 fun_story_current 取 startStamp；开始前会重校验。自由故事可传 party 群聊名单；选项式故事不接受 party。用户明确说要开始才填 confirm:true。',
+    description: '在聊天里开始故事，需开「文字通道也能玩故事」。先查候选与当前状态，开始前重校验；仅用户明确要开始时确认。选项式故事不接受 party。',
     parameters: {
       type: 'object',
       properties: {
@@ -173,17 +173,18 @@ export const FUN_TOOL_DECLS = [
   },
 {
     name: 'fun_story_act', tags: ['write'],
-    description: '在聊天里推进当前故事。自由故事可用 say（≤1500 字）或 actions 一次汇总多人发言（每人≤500 字、合计≤1500 字），一组只推进一回合；早提交用 redo 重跑。选项式按回合身份提交：用户回合记 owner，鱼回合由鱼决定；原话对不上先返回 proposalId，确认后再带 proposalId+optionId。close 需 confirm:true。auto 携面板 mode 授权的 token，可用 batch:1–10 批量自演；须已开 autoplay，逐步验票计费，用户回合、待确认与 close 立即停。',
+    description: '在聊天里推进故事。自由故事可用 say 或 actions 汇总多人发言，一组只推进一回合；早提交用 redo 重跑。选项式按回合身份：用户记 owner，鱼自行决定；原话不匹配先提议，确认后带 proposalId+optionId。close 需 confirm:true。auto 须已开 autoplay 并携面板 mode 授权 token，逐步验票计费；用户回合、待确认与 close 立即停。',
     parameters: {
       type: 'object',
       properties: {
         tripId: { type: 'string', description: 'fun_story_current 的行程 ID。' },
-        stamp: { type: 'string', description: 'fun_story_current 的进度戳；变了重读，别猜。' },
+        stamp: { type: 'string', description: 'fun_story_current 或报错回执返回的最新进度戳。' },
         intent: { type: 'string', enum: ['say', 'close', 'redo', 'auto'], description: 'say 推进；close 结束；redo 重跑当前回合；auto 仅执行已授权的鱼回合。' },
         batch: { type: 'integer', minimum: 1, maximum: STORY_AUTO_BATCH_MAX, description: '仅 auto 可用，默认 1；每次最多 10 步、90 秒，不自动续段或结束。' },
         token: { type: 'string', description: 'auto 必填：面板开启鱼自主模式时返回的有效租约 token。不会凭空开启自主模式。' },
         say: { type: 'string', description: '用户原话。' },
         actions: { type: 'array', maxItems: 20, description: '多人动作一次性汇总提交；每条 say ≤500 字，合计 ≤1500 字。', items: { type: 'object', properties: { who: { type: 'string', maxLength: 40 }, say: { type: 'string', maxLength: 500 } }, required: ['who', 'say'], additionalProperties: false } },
+        as: { type: 'string', enum: ['owner', 'fish'], description: '共同决定空票面或异票时声明投票席位，可选。' },
         proposalId: { type: 'string', description: '上次返回的提议 ID。' },
         optionId: { type: 'string', description: '确认提交的选项 ID。' },
         from: { type: 'string', description: 'QQ 昵称，仅日志归属，可选。' },

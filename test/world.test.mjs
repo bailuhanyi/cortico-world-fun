@@ -5,8 +5,12 @@ import { join } from 'node:path';
 
 import { DEFAULTS } from '../src/config.js';
 import { FunWorld } from '../src/world.js';
-import { VENUES } from '../src/venues.js';
+import { VENUES, hoursState } from '../src/venues.js';
+import { areasNow } from '../src/phases.js';
+import { newState, enterVenue } from '../src/state.js';
 import { OutingService } from '../src/outing-service.js';
+import { HomeService } from '../src/home-service.js';
+import { ACTIVITIES } from '../src/home-room.js';
 import funDefinition from '../src/definition.js';
 import { cleanupAll, tempDir, trackWorld } from './tmp.mjs';
 
@@ -37,6 +41,247 @@ async function boot(overrides = {}) {
     tool: (name) => world.tools().find((t) => t.name === name).handler,
   };
 }
+
+test('房间拒绝包含十个活动、最新状态和版本，读取失败保留原因', async () => {
+  const b = await boot();
+  await b.tool('fun_home_room')({ activity: 'reading', note: '翻旧书' });
+  await b.tool('fun_go')({ place: '海洋馆' });
+  const roomFile = join(b.dir, 'fun', 'home', 'room.json');
+  const before = await readFile(roomFile, 'utf8');
+  for (const args of [{ activity: 'flying' }, { activity: 'gaming', note: '字'.repeat(1000) }, { activity: 'gaming', note: '中\u0000间' }]) {
+    const failed = await b.tool('fun_home_room')(args);
+    assert.equal(failed.failed, true);
+    assert.match(failed.text, /"activity":"reading".*翻旧书/);
+    assert.match(failed.text, /"revision":1/);
+    assert.match(failed.text, /海洋馆/);
+    assert.doesNotMatch(failed.text, /fun_home_state|expectedRevision|keepsakes|"art"/);
+    for (const activity of ACTIVITIES) assert.ok(failed.text.includes(activity));
+    if (args.activity === 'flying') assert.match(failed.text, /十个固定 id/);
+    else assert.match(failed.text, /备注.*(最多|控制字符)/);
+  }
+  const service = new HomeService({ getDataDir: () => b.dir, now: () => at('2026-11-15T14:00:00+08:00'),
+    getTimezone: () => TZ, outings: () => ({}), getState: () => ({}), allPlaces: () => [],
+    savedTrips: () => { throw new Error('不得读取纪念品'); }, getStateError: () => null });
+  for (const expectedRevision of [0, undefined, -1]) {
+    const failed = await service.homeActivityTool({ activity: 'gaming', expectedRevision });
+    assert.equal(failed.failed, true);
+    assert.match(failed.text, /"revision":1/);
+    assert.match(failed.text, /fun_home_room\(\{"activity":"reading"\}\)/);
+    assert.doesNotMatch(failed.text, /fun_home_room\([^\n]*expectedRevision/);
+  }
+  assert.equal(await readFile(roomFile, 'utf8'), before);
+  service.homeState = async () => { throw new Error('读取失败'); };
+  const failed = await service.homeActivityTool({ activity: 'flying', expectedRevision: 1 });
+  assert.match(failed.text, /十个固定 id/);
+  assert.doesNotMatch(failed.text, /读取失败|"revision"|当前房间/);
+});
+
+test('普通出游拒绝自包含真实状态、开放推荐和草稿恢复参数', async () => {
+  const b = await boot();
+  const data = await b.world.webUi().invoke('places', 'list', []);
+  const open = data.places.filter(({ state }) => state !== 'closed').map(({ name }) => name);
+  for (const reply of [await b.tool('fun_wander')({}), await b.tool('fun_home')({}),
+    await b.tool('fun_home')({ draftId: 'missing' }), await b.tool('fun_go')({ tripId: 'missing' }),
+    await b.tool('fun_go')({ place: '不存在' })]) {
+    assert.match(reply.text, /当前在家/);
+    const names = reply.text.match(/此刻开放推荐：([^。]+)/)[1].split(' / ');
+    assert.ok(names.length <= 5 && names.every((name) => open.includes(name)));
+    assert.match(reply.text, /fun_go\(\{"place":/);
+  }
+  await b.tool('fun_go')({ place: 'cafe' });
+  await b.tool('fun_wander')({ area: '靠窗的位子', buy: '一包挂耳' });
+  for (const reply of [await b.tool('fun_go')({ place: 'cafe' }), await b.tool('fun_go')({ steps: 9 }),
+    await b.tool('fun_go')({ tripId: 'missing' }), await b.tool('fun_home')({ draftId: 'missing' })]) {
+    assert.match(reply.text, /当前在「咖啡店」/);
+    assert.match(reply.text, /已逛 1\/5/);
+    assert.match(reply.text, /买了一包挂耳/);
+    assert.match(reply.text, /fun_home\(\{\}\)/);
+    assert.doesNotMatch(reply.text.match(/此刻剩余未逛项目：([^。]+)/)[1], /靠窗的位子/);
+  }
+  b.setNow(at('2026-11-16T14:00:00+08:00'));
+  const draft = (await b.world.webUi().invoke('places', 'list', [])).draft;
+  for (const reply of [await b.tool('fun_go')({ tripId: 'missing' }), await b.tool('fun_home')({ draftId: 'missing' }),
+    await b.tool('fun_go')({ steps: 9 }), await b.tool('fun_wander')({})]) {
+    assert.ok(reply.text.includes(`fun_go(${JSON.stringify({ tripId: draft.id })})`));
+    assert.ok(reply.text.includes(`fun_home(${JSON.stringify({ draftId: draft.id })})`));
+    assert.match(reply.text, /已逛 1\/5/);
+  }
+});
+
+test('错误 area 的部分收获照常保存，非法字段仅列对应可选列表', async () => {
+  const b = await boot();
+  await b.tool('fun_go')({ place: 'cafe' });
+  const partial = await b.tool('fun_wander')({ area: '虚构区域', buy: '一包挂耳', photo: '不存在', consume: '拿铁' });
+  assert.match(partial.text, /没有「虚构区域」这处.*这会儿能逛的是：/);
+  assert.match(partial.text, /买了：一包挂耳（已记）/);
+  assert.match(partial.text, /拿铁（已记）/);
+  assert.match(partial.text, /photo 合法可选：.*吧台前/);
+  assert.doesNotMatch(partial.text, /buy 合法可选|consume 合法可选|纪念品：|拍照点：/);
+  assert.match(partial.text, /这一处没记/);
+  const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session;
+  assert.equal(saved.visited.length, 0);
+  assert.deepEqual(saved.souvenirs, ['一包挂耳']);
+  assert.equal(saved.ate[0].item, '拿铁');
+  const invalid = await b.tool('fun_wander')({ buy: '不存在', consume: '不存在' });
+  assert.match(invalid.text, /buy 合法可选：.*一包挂耳/);
+  assert.match(invalid.text, /consume 合法可选：.*拿铁/);
+  assert.doesNotMatch(invalid.text, /photo 合法可选/);
+  const before = JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session.visited;
+  const repeat = await b.tool('fun_wander')({ area: before[0].area });
+  assert.equal(repeat.failed, undefined);
+  assert.deepEqual(JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session.visited, before);
+});
+
+test('此刻剩余项目与全地点进度分开，过滤关门地点后才截推荐', async () => {
+  const now = at('2026-11-15T14:00:00+08:00');
+  const venue = { ...VENUES.find(({ id }) => id === 'cafe'), phases: [{ from: '13:00', to: '15:00', areas: ['靠窗的位子'] }] };
+  const state = newState('2026-11-15');
+  const { session } = enterVenue(state, venue, now, () => 0);
+  state.session = session;
+  session.visited = [{ area: '靠窗的位子', at: now, note: '' }];
+  session.souvenirs = ['一包挂耳'];
+  const closed = Array.from({ length: 6 }, (_, index) => ({ ...venue, id: `closed-${index}`, name: `关门${index}`, hours: { open: '18:00', close: '20:00' } }));
+  let places = [...closed, venue];
+  const service = new OutingService({ now: () => now, getTimezone: () => TZ, getState: () => state,
+    normalizeState: () => state, setState() {}, places: () => places, ttlMin: () => 120,
+    history: () => ({}), random: () => 0 });
+  assert.deepEqual(areasNow(venue, 840), ['靠窗的位子']);
+  assert.equal(hoursState(closed[0], 840), 'closed');
+  assert.doesNotMatch(service.openPlacesHint(), /关门/);
+  assert.match(service.openPlacesHint(), /咖啡店/);
+  const exhausted = await service.wanderTool({});
+  assert.match(exhausted.text, /当前时段的项目已经逛完/);
+  assert.match(exhausted.text, /已逛 1\/5/);
+  assert.match(exhausted.text, /此刻剩余未逛项目：无/);
+  places = [];
+  const missing = await service.wanderTool({});
+  assert.match(missing.text, /买了一包挂耳/);
+  assert.match(missing.text, /fun_home\(\{\}\)/);
+  state.draft = session;
+  state.session = null;
+  const resume = await service.resumeTool(session.id);
+  assert.equal(resume.failed, true);
+  assert.match(resume.text, /地点已不在清单/);
+  assert.ok(resume.text.includes(`fun_home(${JSON.stringify({ draftId: session.id })})`));
+  assert.doesNotMatch(resume.text, /fun_go\(/);
+  assert.match(service.openPlacesHint(), /此刻没有开放/);
+});
+
+test('故事拦截及批量停止返回公开进度、票面和合法调用，不请求配图', async () => {
+  const now = at('2026-11-15T14:00:00+08:00');
+  const venue = VENUES.find(({ id }) => id === 'cafe');
+  const state = newState('2026-11-15');
+  const { session } = enterVenue(state, venue, now, () => 0);
+  session.storyRun = { packId: 'test-story', revision: 1, title: '测试故事' };
+  session.souvenirs = ['一包挂耳'];
+  let trip = { id: session.id, title: '测试故事', stamp: 'stamp-now', step: 'move', actor: 'owner', nextArea: venue.areas[0],
+    references: ['不得输出的资料'], timeline: ['不得输出的历史'] };
+  let reads = 0;
+  let rows = [];
+  const service = new OutingService({ now: () => now, getTimezone: () => TZ, getState: () => state,
+    normalizeState: () => state, setState() {}, places: () => [venue], ttlMin: () => 120,
+    getConfig: () => ({ funStoryTextOn: true }), history: () => ({}), storyCatalog: () => rows,
+    storyChoiceHint: (pending) => pending.options.map(({ id, label }) => `${id}：${label}`).join(' / '),
+    storyStatus: (token, options) => {
+      assert.equal(token, undefined);
+      assert.deepEqual(options, { autoImage: false });
+      reads++;
+      return { trip, memories: ['不得输出的存档'] };
+    } });
+  const assertStory = (reply) => {
+    assert.ok(reply.text.includes(session.id));
+    assert.match(reply.text, /"stamp":"stamp-now"/);
+    assert.match(reply.text, /测试故事/);
+    assert.match(reply.text, /fun_story_act\(/);
+    assert.doesNotMatch(reply.text, /不得输出|下一处：无；可用 fun_home/);
+    assert.equal(reply.autoHomed, undefined);
+  };
+  const batch = await service.goOuting({ place: venue.id, steps: 3, autoHome: true }, { continueSession: true });
+  assertStory(batch);
+  assert.equal(batch.batch.stop, 'story');
+  assert.equal(batch.batch.completed, 0);
+  assert.match(batch.text, /未自动回家：/);
+  assert.match(batch.text, /买了一包挂耳/);
+  const already = await service.goOuting({ place: venue.id, autoHome: true });
+  assertStory(already);
+  assert.equal(already.already, true);
+  assert.match(already.text, /已经在「咖啡店」逛着/);
+  session.pendingChoice = { id: 'pick', actor: 'joint', options: [{ id: 'left', label: '左边', result: '隐藏结局' }, { id: 'right', label: '右边' }] };
+  session.storyRun.participation = 'duo';
+  trip = { ...trip, step: 'choose', nextArea: undefined, participation: 'duo', pending: session.pendingChoice,
+    joint: { stage: 'waiting', canVote: { owner: true, fish: false }, votes: { fish: 'left' }, hint: '等待用户投票' } };
+  const pending = await service.wanderTool({});
+  assertStory(pending);
+  assert.match(pending.text, /"joint":.*"votes":\{"fish":"left"\}/);
+  assert.match(pending.text, /"options":\[\{"id":"left","label":"左边"\}/);
+  assert.match(pending.text, /"intent":"say","say":"左边"/);
+  assert.doesNotMatch(pending.text, /隐藏结局/);
+  trip.actor = 'fish';
+  trip.joint = { stage: 'waiting-fish', seat: 'fish', canVote: { owner: false, fish: true }, votes: { owner: 'right' }, hint: '等待鱼投票' };
+  const fish = await service.wanderTool({});
+  assertStory(fish);
+  assert.match(fish.text, /鱼按自己的角色选择/);
+  assert.match(fish.text, /"intent":"say","say":"右边"/);
+  const duo = await service.goOuting({ place: venue.id, steps: 2, autoHome: true }, { continueSession: true });
+  assertStory(duo);
+  assert.match(duo.text, /未自动回家：双人故事/);
+  session.pendingChoice = null;
+  session.storyRun.participation = 'solo';
+  rows = [{ pack: { id: 'test-story', revision: 1, version: 3 } }];
+  trip = { id: session.id, title: '测试故事', stamp: 'stamp-now', step: 'say', actor: null, mode: 'free',
+    free: { turn: 2, turnsLeft: 6, maxTurns: 8 } };
+  const free = await service.wanderTool({});
+  assertStory(free);
+  assert.equal(free.failed, true);
+  assert.match(free.text, /"turnsLeft":6/);
+  assert.match(free.text, /"say":"用户本回合原话"/);
+  assert.ok(reads >= 6);
+});
+
+test('autoHome 回家失败保留完成步数与收获，仍可继续当前行程', async () => {
+  const b = await boot();
+  await b.tool('fun_go')({ place: 'cafe' });
+  await b.tool('fun_wander')({ area: '靠窗的位子', buy: '一包挂耳' });
+  const original = OutingService.prototype.homeTool;
+  OutingService.prototype.homeTool = async () => { throw new Error('回家保存失败'); };
+  try {
+    const failed = await b.tool('fun_go')({ place: 'cafe', steps: 2, autoHome: true });
+    assert.equal(failed.failed, true);
+    assert.equal(failed.autoHomed, undefined);
+    assert.equal(failed.batch.completed, 2);
+    assert.match(failed.text, /未自动回家：回家保存失败/);
+    assert.match(failed.text, /本次已完成 2 步/);
+    assert.match(failed.text, /已逛 3\/5/);
+    assert.match(failed.text, /买了一包挂耳/);
+    assert.match(failed.text, /fun_wander\(/);
+  } finally {
+    OutingService.prototype.homeTool = original;
+  }
+});
+
+test('自建地点错误 id 回执包含不可游逛地点，最多八项且错误码不变', async () => {
+  const b = await boot();
+  const save = b.tool('fun_place_save');
+  assert.match((await save({ id: 'cafe' })).error, /暂无自建地点；省略 id 新建/);
+  const created = [];
+  for (let index = 0; index < 9; index++) {
+    const result = await save({ name: `自建小屋${index}`, desc: '窗边有书架的小屋。' });
+    assert.equal(result.ok, true, result.text);
+    created.push(result.place);
+  }
+  const preset = await save({ id: 'cafe' });
+  assert.equal(preset.code, 'INVALID_PLACE');
+  assert.match(preset.error, /不可修改内置预设/);
+  const missing = await save({ id: 'user-missing' });
+  assert.equal(missing.code, 'NOT_FOUND');
+  for (const reply of [preset, missing]) {
+    for (const place of created.slice(0, 8)) {
+      assert.ok(reply.error.includes(place.id));
+      assert.ok(reply.error.includes(place.name));
+    }
+    assert.ok(!reply.error.includes(created[8].id));
+  }
+});
 
 test('outingGo 进门和续逛保存失败均回滚内存与磁盘', async () => {
   const events = [];
@@ -318,7 +563,7 @@ test('describe 不再声明事件：自己出门只是许可，叫醒归「鱼�
   assert.equal(funDefinition.label, '从0开始的肥鱼大冒险');
   for (const t of funDefinition.describe.tools) {
     if (t.name === 'fun_place_save') {
-      assert.match(t.description, /^新建或修改用户自建地点，不可修改内置预设，不支持删除。/);
+      assert.match(t.description, /^新建或修改自建地点，不可改内置预设或删除；/);
       continue;
     }
     assert.ok(t.summary?.zh, `${t.name} 缺中文 summary`);
@@ -591,7 +836,8 @@ test('报了个不存在的地方：说清能去哪儿，不炸', async () => {
   const r = await b.tool('fun_go')({ place: '月球' });
   assert.equal(r.failed, true);
   assert.match(r.text, /没听说过「月球」/);
-  assert.match(r.text, /游乐场 \/ 海洋馆 \/ 庙会 \/ 漫展/);
+  assert.match(r.text, /此刻开放推荐：游乐场 \/ 海洋馆 \/ 漫展/);
+  assert.doesNotMatch(r.text, /庙会/);
 });
 
 test('已经在逛时再进门：不覆盖，提示先回家', async () => {

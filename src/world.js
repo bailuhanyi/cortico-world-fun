@@ -408,12 +408,13 @@ export class FunWorld {
     if (name === 'fun_story_act' && args?.intent === 'auto') {
       return this.#story.storyAutoBatch(args).then((result) => {
         const trip = result.trip;
-        const payload = { ok: result.ok, tripId: trip?.id ?? args.tripId, stamp: trip?.stamp ?? args.stamp,
+        const payload = { ok: result.ok, tripId: trip?.id ?? null, stamp: trip?.stamp ?? null,
           state: trip?.state ?? null, step: trip?.step ?? null, actor: trip?.actor ?? null,
           pending: trip?.pending ?? null, nextArea: trip?.nextArea ?? null, budget: trip?.budget ?? null,
-          batch: result.batch ?? null, ...(result.error ? { error: result.error } : {}) };
+          batch: result.batch ?? null, ...(result.error ? { error: result.error } : {}),
+          ...(result.code ? { code: result.code } : {}), ...this.#story.storyErrorContext(args.token) };
         return { ...payload, text: JSON.stringify(payload), ...(result.ok ? {} : { failed: true }) };
-      });
+      }).catch((error) => this.#story.storyTextFailure({ error: `自主批量操作失败或超时：${msg(error)}`, code: error?.code }, args.token));
     }
     const decl = FUN_TOOL_DECLS.find((item) => item.name === name);
     if (name === 'fun_story_act' && ['say', 'redo'].includes(args?.intent)) {
@@ -424,7 +425,7 @@ export class FunWorld {
         }
         return { result: await this.#tool(name, args) };
       }).then(({ pending, result }) => pending ?? result)
-        .catch((error) => ({ text: `[${name} 失败] ${msg(error)}`, failed: true }));
+        .catch((error) => this.#story.storyTextFailure({ error: `[${name} 失败或超时] ${msg(error)}`, code: error?.code }, args.token));
     }
     if (['fun_story_candidates', 'fun_story_detail', 'fun_story_schedule'].includes(name)) {
       // Start catalog reads after preceding writes, but wait outside the queue so a
@@ -442,6 +443,7 @@ export class FunWorld {
         return await this.#tool(name, args);
       } catch (err) {
         this.#state = previous;
+        if (['fun_story_start', 'fun_story_act'].includes(name)) return this.#story.storyTextFailure({ error: `[${name} 失败] ${msg(err)}`, code: err?.code }, args.token);
         return { text: `[${name} 失败] ${msg(err)}`, failed: true };
       }
     });
@@ -458,11 +460,22 @@ export class FunWorld {
       case 'fun_go': return this.#outing.goOuting(args);
       case 'fun_wander': return await this.#outing.wanderTool(args, this.#state.session?.storyRun?.participation === 'duo' ? 'fish' : undefined);
       case 'fun_home': {
-        if ((this.#state.session ?? this.#state.draft)?.storyRun?.participation === 'duo') return { failed: true, text: '双人故事由用户在故事面板明确结束，鱼不能代替用户回家。' };
+        if ((this.#state.session ?? this.#state.draft)?.storyRun?.participation === 'duo') return this.#story.storyTextFailure({ error: '双人故事由用户在故事面板明确结束，鱼不能代替用户回家。' });
         return await this.#outing.homeTool(args);
       }
       case 'fun_home_room': { if (!args?.activity && !args?.pose && !args?.note) return await this.#home.homeStateTool(); const state = await this.#home.homeState(); return await this.#home.homeActivityTool({ activity: args.activity ?? args.pose ?? state.room.activity, note: args.note, expectedRevision: state.revision }); }
-      case 'fun_journal': { this.#state = this.#normalizeState(); if (args.view === 'trips') return this.#journal.viewTool({ id: args.id }); if (args.view === 'shelf') return this.#journal.shelfTool({}); if (args.view === 'keepsake') { if (args.id) return await this.#journal.keepsakeTool({ id: args.id, keep: args.keep }); return this.#journal.viewTool({ kept: true }); } return { text: 'view 只能是 trips、shelf 或 keepsake。', failed: true }; }
+      case 'fun_journal': {
+        this.#state = this.#normalizeState();
+        if (args.view === 'trips') return this.#journal.viewTool({ id: args.id });
+        if (args.view === 'shelf') return this.#journal.shelfTool({});
+        if (args.view === 'keepsake') {
+          if (args.id) return await this.#journal.keepsakeTool({ id: args.id, keep: args.keep });
+          return this.#journal.viewTool({ kept: true });
+        }
+        const failure = { ok: false, error: 'view 只能是 trips、shelf 或 keepsake。',
+          nextActions: ['trips', 'shelf', 'keepsake'].map((view) => ({ channel: 'tool', tool: 'fun_journal', params: { view } })) };
+        return { ...failure, text: JSON.stringify(failure), failed: true };
+      }
       case 'fun_story_places':
       case 'fun_story_candidates':
       case 'fun_story_detail':

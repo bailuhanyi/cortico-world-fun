@@ -2,6 +2,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, rename, rmdir } from 'node:fs/promises';
 import { FunWorld } from '../src/world.js';
+import { JournalService } from '../src/journal-service.js';
 import { cleanupAll, tempDir, trackWorld } from './tmp.mjs';
 after(cleanupAll);
 async function boot(opts={}) {
@@ -11,6 +12,32 @@ async function boot(opts={}) {
   await world.start({log:{info(){},warn(){}}});
   return {dir,world,tool:(name,args={})=>world.tools().find((x)=>x.name===name).handler(args),setNow:(n)=>{now=n;},data:(panel='places',method='list',args=[])=>world.webUi().invoke(panel,method,args)};
 }
+
+test('珍藏拒绝附最近三趟真实 id、地点与日期，省略 id 仍是合法查看', async () => {
+  const b = await boot();
+  for (let index = 0; index < 4; index++) {
+    b.setNow(Date.parse(`2026-11-${19 + index}T18:00:00+08:00`));
+    await b.tool('fun_go', { place: '公园' });
+    await b.tool('fun_home');
+  }
+  const state = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  const service = new JournalService({ getState: () => state, normalizeState: () => state,
+    setState() {}, getTimezone: () => 'Asia/Shanghai' });
+  const recent = service.savedTrips();
+  for (const result of [await service.keepsakeTool({ id: '' }), await b.tool('fun_journal', { view: 'keepsake', id: 'missing' }),
+    await b.tool('fun_journal', { view: 'keepsake', id: ' ' })]) {
+    assert.equal(result.failed, true);
+    for (const trip of recent.slice(0, 3)) {
+      assert.ok(result.text.includes(trip.id));
+      assert.ok(result.text.includes(trip.placeName));
+      assert.ok(result.text.includes(trip.leftDay));
+    }
+    assert.ok(!result.text.includes(recent[3].id));
+    assert.match(result.text, /fun_journal\(.*"view":"keepsake".*"keep":true/);
+  }
+  assert.equal((await b.tool('fun_journal', { view: 'keepsake' })).failed, undefined);
+  assert.deepEqual(JSON.parse(await readFile(b.world.stateFile(), 'utf8')), state);
+});
 
 test('合并后的 fun_journal 只提供行程、展示柜与珍藏，旧入口已收起',async()=>{
   const b=await boot();

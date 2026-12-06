@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FunWorld } from '../src/world.js';
+import { StoryRuntime } from '../src/story-runtime.js';
 import { BUILTIN_STORY_PACKS, storyFixtureJson } from './fixtures/story-presets.mjs';
 import { cleanupAll, tempDir, trackWorld } from './tmp.mjs';
 after(cleanupAll);
@@ -40,6 +41,50 @@ function pack(venue,id='user-window') {
   {id:'end-b',area:'门口',event:'从窗边走到门口，回头看了一眼书屋'},
  ]};
 }
+
+test('auto 无行程不使用调用者旧标识，journal 无效枚举给出可执行参数', async () => {
+ const b=await boot();
+ const auto=await b.tool('fun_story_act',{intent:'auto',tripId:'old-trip',stamp:'old-stamp',batch:2});
+ assert.equal(auto.failed,true);
+ const body=JSON.parse(auto.text);
+ assert.equal(body.tripId,null);
+ assert.equal(body.stamp,null);
+ assert.equal(body.current.state,'none');
+ assert.equal(body.current.tripId,undefined);
+ assert.equal(body.batch.completed,0);
+ assert.equal(body.batch.remaining,2);
+ assert.equal(body.batch.stop,'changed');
+ assert.ok(body.nextActions.some(({tool})=>tool==='fun_story_start'));
+ assert.doesNotMatch(body.error,/读取最新/);
+ const journal=JSON.parse((await b.tool('fun_journal',{view:'invalid'})).text);
+ assert.match(journal.error,/trips、shelf 或 keepsake/);
+ assert.deepEqual(journal.nextActions.map(({params})=>params.view),['trips','shelf','keepsake']);
+});
+
+test('commitStoryAction 失败字段穿透至文字，异步兜底也有当前快照', async () => {
+ const b=await boot();
+ const venue=await custom(b);
+ assert.equal((await b.panel('import',{json:JSON.stringify(pack(venue))})).ok,true);
+ const started=await startStory(b,'user-window');
+ const moved=await sayStory(b,started.tripId,started.stamp,'走过去');
+ const original=StoryRuntime.prototype.storyChoiceTool;
+ try {
+  StoryRuntime.prototype.storyChoiceTool=async()=>({failed:true,code:'STORY_STEP_CONFLICT',text:'这一步已提交'});
+  const failed=await b.tool('fun_story_act',{tripId:started.tripId,stamp:moved.stamp,intent:'say',say:'停一会儿'});
+  const body=JSON.parse(failed.text);
+  assert.equal(body.code,'STORY_STEP_CONFLICT');
+  assert.equal(body.current.stamp,moved.stamp);
+  assert.equal(body.current.pending.options.length,2);
+  assert.ok(body.nextActions.length);
+  StoryRuntime.prototype.storyChoiceTool=async()=>{throw new Error('模拟异步超时');};
+  const thrown=await b.tool('fun_story_act',{tripId:started.tripId,stamp:moved.stamp,intent:'say',say:'停一会儿'});
+  const error=JSON.parse(thrown.text);
+  assert.equal(thrown.failed,true);
+  assert.match(error.error,/模拟异步超时/);
+  assert.equal(error.current.stamp,moved.stamp);
+  assert.ok(error.nextActions.length);
+ } finally {StoryRuntime.prototype.storyChoiceTool=original;}
+});
 
 test('自动配图每个故事进度只唤醒一次，并直接要求 imggen_draw 配图', {timeout:5000}, async()=>{
  const events=[];

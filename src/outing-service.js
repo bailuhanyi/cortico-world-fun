@@ -70,17 +70,77 @@ export class OutingService {
   }
 
   draftHint(draft) {
-    return `「${draft.placeName}」还有一趟未逛完（ID：${draft.id}）。用 fun_go 填 tripId 继续，或用 fun_home 填 draftId 按已有记录回家。`;
+    const venue = this.#ctx.places().find(({ id }) => id === draft.placeId);
+    return `「${draft.placeName}」还有一趟未逛完（draftId：${draft.id}），已逛 ${draft.visited.length}/${venue?.areas.length ?? '未知'}（全地点总项目）。已有记录：${tripSummary(draft)}。\n`
+      + (venue ? `继续：fun_go(${JSON.stringify({ tripId: draft.id })})；` : '地点已不在清单，无法继续；')
+      + `按已有记录回家：fun_home(${JSON.stringify({ draftId: draft.id })})。`;
+  }
+
+  openPlacesHint() {
+    const nowMin = minutesIn(this.#ctx.getTimezone(), this.#ctx.now());
+    const places = this.#ctx.places().filter((venue) => hoursState(venue, nowMin) !== 'closed').slice(0, 5);
+    return places.length
+      ? `此刻开放推荐：${places.map(({ name }) => name).join(' / ')}。\n下一步：fun_go(${JSON.stringify({ place: places[0].name })})。`
+      : '此刻没有开放的推荐地点；稍后可用 fun_places({}) 查看开放情况。';
+  }
+
+  storyContext() {
+    const status = this.#ctx.storyStatus(undefined, { autoImage: false });
+    const trip = status.trip;
+    if (!trip) return status.error || '故事状态暂不可读，可在故事面板查看。';
+    const { title, stamp, step, actor, nextArea, pending, joint, free } = trip;
+    const current = { title, tripId: trip.id, stamp, step, actor, nextArea,
+      ...(pending ? { pending: { id: pending.id, actor: pending.actor,
+        options: pending.options.map(({ id, label }) => ({ id, label })) } } : {}),
+      ...(joint ? { joint: { stage: joint.stage, seat: joint.seat, canVote: joint.canVote, votes: joint.votes, hint: joint.hint } } : {}),
+      ...(free ? { free: { turn: free.turn, turnsLeft: free.turnsLeft, maxTurns: free.maxTurns, canContinue: free.canContinue } } : {}) };
+    const lines = [`当前故事：${JSON.stringify(current)}`];
+    if (pending) lines.push(this.#ctx.storyChoiceHint(pending));
+    if (trip.blocked) lines.push(trip.blocked);
+    const act = (params) => `fun_story_act(${JSON.stringify({ tripId: trip.id, stamp, ...params })})`;
+    if (this.#ctx.getConfig()?.funStoryTextOn !== true) {
+      lines.push('下一步：在故事面板继续，或开启「文字通道也能玩故事」。');
+    } else if (pending && step === 'choose') {
+      const voter = (joint?.seat ?? actor ?? pending.actor) === 'fish' ? 'fish' : 'owner';
+      if (!joint || joint.canVote?.[voter]) {
+        lines.push(...pending.options.map(({ label }) => `下一步（${voter === 'fish' ? '鱼按自己的角色选择' : '用户明确选择此项后提交'}）：${act({ intent: 'say', say: label })}`));
+      } else lines.push(`下一步：${joint.hint}；在故事面板由有投票权的一方提交。`);
+    } else if (['move', 'resume'].includes(step)) {
+      lines.push(`下一步（${actor === 'owner' ? '用户确认后' : '继续故事'}）：${act({ intent: 'say' })}`);
+    } else if (free && free.turnsLeft > 0 && !free.ended && step !== 'blocked') {
+      lines.push(`下一步：将用户原话填入 say：${act({ intent: 'say', say: '用户本回合原话' })}`);
+    }
+    if (trip.participation === 'duo') lines.push('收尾：由用户在故事面板明确结束双人故事。');
+    else if (this.#ctx.getConfig()?.funStoryTextOn === true) lines.push(`用户确认收尾后：${act({ intent: 'close', confirm: true })}`);
+    return lines.join('\n');
+  }
+
+  outingErrorContext(state = this.outings()) {
+    const { session, draft } = state;
+    if (!session) return draft ? this.draftHint(draft) : `当前在家，没有进行中的行程。${this.openPlacesHint()}`;
+    const venue = this.#ctx.places().find(({ id }) => id === session.placeId);
+    const remaining = venue ? areasNow(venue, minutesIn(this.#ctx.getTimezone(), this.#ctx.now()))
+      .filter((area) => !session.visited.some((entry) => entry.area === area)) : null;
+    const lines = [`当前在「${session.placeName}」，tripId：${session.id}；已逛 ${session.visited.length}/${venue?.areas.length ?? '未知'}（全地点总项目）。`,
+      `此刻剩余未逛项目：${remaining === null ? '地点已不在清单，无法确认' : remaining.join('、') || '无'}。`,
+      `已有记录与收获：${tripSummary(session)}。`];
+    if (session.storyRun) lines.push(this.storyContext());
+    else {
+      if (session.pendingChoice) lines.push(this.#ctx.storyChoiceHint(session.pendingChoice));
+      else if (remaining?.length) lines.push(`下一步：fun_wander(${JSON.stringify({ area: remaining[0] })})。`);
+      lines.push('按已有记录回家：fun_home({})。');
+    }
+    return lines.join('\n');
   }
 
   async resumeTool(id) {
     const next = this.#ctx.normalizeState();
     const draft = next.draft;
     if (!draft || id !== draft.id || next.session) {
-      return { text: '找不到可继续的这趟行程，请用 fun_journal 查看近期行程。', failed: true };
+      return { text: `找不到可继续的这趟行程。\n${this.outingErrorContext(next)}`, failed: true };
     }
     if (!this.#ctx.places().some((v) => v.id === draft.placeId)) {
-      return { text: `「${draft.placeName}」已不在地点清单。可用 fun_home 填 draftId 按已有记录回家。`, failed: true };
+      return { text: this.draftHint(draft), failed: true };
     }
     const now = this.#ctx.now();
     draft.pausedMs += Math.max(0, now - draft.lastAt);
@@ -178,7 +238,7 @@ export class OutingService {
 
   async goOuting(args = {}, { continueSession = false } = {}) {
     const requested = args.steps === undefined ? 1 : args.steps;
-    const reject = (text) => ({ failed: true, text: args.autoHome === true ? `${text}\n未自动回家：本次逛行未执行。` : text });
+    const reject = (text) => ({ failed: true, text: `${text}\n${args.autoHome === true ? '未自动回家：本次逛行未执行，已完成 0 步。\n' : ''}${this.outingErrorContext()}` });
     if (!Number.isSafeInteger(requested) || requested < 1 || requested > 8) return reject('steps 必须是 1–8 的整数；默认 1 只进门。');
     if (requested >= 1 && ['area', 'note', 'buy', 'photo', 'consume'].some((key) => Object.hasOwn(args, key))) {
       return reject('steps>1 不接受 area/note/buy/photo/consume；本次未执行，请另用 fun_wander 在一处记录真实收获。');
@@ -199,7 +259,7 @@ export class OutingService {
       const reason = current?.pendingChoice ? this.#ctx.storyChoiceHint(current.pendingChoice)
         : current?.storyRun ? '故事尚未结束，请用 fun_story_act 继续。'
           : entered.text;
-      return { ...entered, text: `${entered.text}\n未自动回家：${reason}` };
+      return { ...entered, text: `${entered.text}\n未自动回家：${reason}\n本次已完成 0 步。\n${this.outingErrorContext()}` };
     }
     if (alreadyBlocked) return entered;
     const tripId = this.#ctx.getState().session?.id;
@@ -211,14 +271,14 @@ export class OutingService {
           : ['choice', 'story', 'failed', 'blocked', 'changed'].includes(stop) ? reason
             : current.pendingChoice ? this.#ctx.storyChoiceHint(current.pendingChoice)
               : current.storyRun && !current.storyRun.endingNodeId ? '故事尚未结束，请用 fun_story_act 继续。' : '';
-      if (blocked) return { ...result, text: `${result.text}\n未自动回家：${blocked}` };
+      if (blocked) return { ...result, text: `${result.text}\n未自动回家：${blocked}\n本次已完成 ${result.batch?.completed ?? 0} 步。\n${this.outingErrorContext()}` };
       const note = typeof args.homeNote === 'string' ? args.homeNote.trim().slice(0, 120) : '';
       try {
         const home = await this.homeTool(note ? { note } : {});
-        return { ...result, tripId, text: `${result.text}\n${home.failed ? '未自动回家：' : ''}${home.text}`,
+        return { ...result, tripId, text: `${result.text}\n${home.failed ? '未自动回家：' : ''}${home.text}${home.failed ? `\n本次已完成 ${result.batch?.completed ?? 0} 步。\n${this.outingErrorContext()}` : ''}`,
           ...(home.failed ? { failed: true } : { autoHomed: true }) };
       } catch (error) {
-        return { ...result, failed: true, text: `${result.text}\n未自动回家：${msg(error)}` };
+        return { ...result, failed: true, text: `${result.text}\n未自动回家：${msg(error)}\n本次已完成 ${result.batch?.completed ?? 0} 步。\n${this.outingErrorContext()}` };
       }
     };
     if ((requested === 1 && !continueSession) || entered.failed) return finish(entered);
@@ -256,7 +316,7 @@ export class OutingService {
     const current = this.#ctx.getState().session?.id === session.id ? this.#ctx.getState().session : lastSession;
     const nowMin = minutesIn(this.#ctx.getTimezone(), this.#ctx.now());
     const nextArea = areasNow(venue, nowMin).find((area) => !current.visited.some((entry) => entry.area === area)) ?? null;
-    const story = current.storyRun ? this.#ctx.storyStatus().trip : null;
+    const story = current.storyRun ? this.#ctx.storyStatus(undefined, { autoImage: false }).trip : null;
     const gains = { buy: [...current.souvenirs], photo: [...current.photos], consume: current.ate.map((entry) => ({ ...entry })) };
     const batch = { requested, completed: visits.length, remaining: requested - visits.length, stop, reason, visits, gains, nextArea };
     const lines = [`${venue.name}批量逛：${batch.completed}/${requested}，剩 ${batch.remaining} 步。行程 ID：${current.id}。`];
@@ -264,7 +324,9 @@ export class OutingService {
     if (this.#ctx.getConfig()?.funTerseReceipts !== true) lines.push(descNow(venue, nowMin));
     lines.push(...visits.map(({ area, event }) => `${area}：${event ? event.split(/[。！？\n]/u)[0].slice(0, 60) : '已逛过'}。`));
     lines.push(`累计收获：${tripSummary(current)}。`, ...this.venueOffers(venue, nowMin));
-    lines.push(`停下原因：${reason}`, nextArea ? `下一处：${nextArea}；可用 fun_wander 继续。` : '下一处：无；可用 fun_home 回家。');
+    lines.push(`停下原因：${reason}`);
+    if (current.storyRun || current.pendingChoice || ['failed', 'blocked', 'changed'].includes(stop)) lines.push(this.outingErrorContext());
+    else lines.push(nextArea ? `下一处：${nextArea}；可用 fun_wander 继续。` : '下一处：无；可用 fun_home 回家。');
     return finish({ text: lines.join('\n'), tripId: current.id, ...(story ? { stamp: story.stamp } : {}), batch,
       ...(stop === 'failed' ? { failed: true } : {}) }, stop, reason);
   }
@@ -274,13 +336,12 @@ export class OutingService {
     const day = dayIn(this.#ctx.getTimezone(), now);
     this.#ctx.setState(this.#ctx.normalizeState());
     if (this.#ctx.getState().draft) return { text: this.draftHint(this.#ctx.getState().draft), failed: true };
-    if (this.#ctx.getState().session && !storyRun) return { text: `你已经在「${this.#ctx.getState().session.placeName}」逛着；请用 fun_wander 继续当前地点，或用 fun_home 回家。`, already: true };
+    if (this.#ctx.getState().session && !storyRun) return { text: `你已经在「${this.#ctx.getState().session.placeName}」逛着。\n${this.outingErrorContext()}`, already: true };
 
     const places = this.#ctx.places();
     const venue = storyRun ? places.find(({ id }) => id === storyRun.placeId) : findVenue(places, args?.place);
     if (!venue) {
-      const names = places.map((v) => v.name).join(' / ');
-      return { text: `没听说过「${args?.place ?? ''}」这处。现在能去的是：${names}。\n（拿不准就 fun_places 看看，或者 all 填 true 列全部。）`, failed: true };
+      return { text: `没听说过「${args?.place ?? ''}」这处。\n${this.outingErrorContext()}`, failed: true };
     }
 
     const savedRoute = this.#ctx.getState().route;
@@ -293,7 +354,7 @@ export class OutingService {
     const { session, already } = enterVenue(this.#ctx.getState(), venue, now, this.#ctx.random, company);
     if (already) {
       return {
-        text: `你已经在「${this.#ctx.getState().session.placeName}」逛着了（${visitedText(this.#ctx.getState().session)}）。\n要么接着 fun_wander，要么 fun_home 回家后再换地方。`,
+        text: `你已经在「${this.#ctx.getState().session.placeName}」逛着了。\n${this.outingErrorContext()}`, already: true,
       };
     }
     if (storyRun) {
@@ -378,9 +439,9 @@ export class OutingService {
     this.#ctx.setState(this.#ctx.normalizeState());
     const session = this.#ctx.getState().session;
     if (this.#ctx.getState().draft) return { text: this.draftHint(this.#ctx.getState().draft), failed: true };
-    if (session?.pendingChoice) return { text: this.#ctx.storyChoiceHint(session.pendingChoice) };
+    if (session?.pendingChoice) return { text: this.outingErrorContext() };
     if (!session) {
-      return { text: '你还没进门呢。先用 fun_places 选地点，再用 fun_go 进门。' };
+      return { text: `你还没进门呢。\n${this.outingErrorContext()}` };
     }
     const places = this.#ctx.places();
     // venueById 只认预设；自填地点要在这份合并表里按 id 查，否则用户加的地方
@@ -388,7 +449,7 @@ export class OutingService {
     const venue = places.find((v) => v.id === session.placeId)
       ?? findVenue(places, session.placeName);
     if (!venue) {
-      return { text: `找不到「${session.placeName}」这处了（场所库改过？）。fun_home 先回家吧。` };
+      return { text: `找不到「${session.placeName}」这处了（场所库改过？）。\n${this.outingErrorContext()}\n按已有记录回家：fun_home({})。` };
     }
 
     // 挂太久的判断要在这一趟「动过之前」做：逛一次就会刷新 lastAt，
@@ -421,14 +482,14 @@ export class OutingService {
     if (session.storyRun) {
       const rows = this.#ctx.storyCatalog().filter(({ pack }) => pack.id === session.storyRun.packId && pack.revision === session.storyRun.revision);
       if (rows.some(({ pack }) => isFreePack(pack))) {
-        return { text: '这一段是自由模式，用 fun_story_act 说一句来推进；想收尾就用 intent: close。', failed: true };
+        return { text: `这一段是自由模式，用 fun_story_act 说一句来推进；想收尾就用 intent: close。\n${this.outingErrorContext()}`, failed: true };
       }
       const step = describeStoryTrip(session, false, rows, venue, nowMin, visitsBefore, [], this.#ctx.getConfig()?.funStoryFreeTurns, this.#ctx.getLanguage());
       if (step.step !== 'move' || (wanted && wanted !== step.nextArea)) {
-        return { text: step.blocked || (step.nextArea ? `下一处是「${step.nextArea}」。` : '故事已经走完，可以回家。'), failed: true };
+        return { text: `${step.blocked || (step.nextArea ? `下一处是「${step.nextArea}」。` : '故事已经走完，可以回家。')}\n${this.outingErrorContext()}`, failed: true };
       }
       if (session.storyRun.participation === 'duo' && step.actor !== actor) {
-        return { text: step.actor === 'fish' ? '当前是鱼的回合，请开启鱼自主模式或等待鱼明确提交。' : '当前是用户回合，请由用户提交。', failed: true };
+        return { text: `${step.actor === 'fish' ? '当前是鱼的回合，请开启鱼自主模式或等待鱼明确提交。' : '当前是用户回合，请由用户提交。'}\n${this.outingErrorContext()}`, failed: true };
       }
       args = { area: step.nextArea };
       pinnedStory = pickStory(rows, venue, step.nextArea, nowMin, session, visitsBefore);
@@ -451,9 +512,12 @@ export class OutingService {
         picked = { area: hit, event: null };
       }
     } else {
+      if (!liveAreas.some((area) => !session.visited.some((entry) => entry.area === area))) {
+        return { text: `${venue.name}当前时段的项目已经逛完。\n${this.outingErrorContext()}` };
+      }
       picked = wanderOnce(this.#ctx.getState(), venue, now, this.#ctx.random, liveAreas, []);
       if (!picked) {
-        return { text: `${venue.name}这几处你都逛过了。${this.homeHint()}` };
+        return { text: `${venue.name}当前时段的项目已经逛完。\n${this.outingErrorContext()}` };
       }
       if (args?.note) {
         const last = session.visited[session.visited.length - 1];
@@ -469,31 +533,31 @@ export class OutingService {
     const photoName = typeof args?.photo === 'string' ? args.photo.trim() : '';
     const eatName = typeof args?.consume === 'string' ? args.consume.trim() : '';
     const misfit = [];
-    const resolve = (list, name, missing) => {
+    const resolve = (list, name, missing, field) => {
       const match = resolveName(list, name);
       if (match.name) return match.name;
-      misfit.push(match.candidates.length > 1
+      misfit.push((match.candidates.length > 1
         ? `「${name}」能对应多样：${match.candidates.join('、')}，请填完整名字，这次没记`
-        : missing);
+        : missing) + `；${field} 合法可选：${list?.join('、') || '无'}`);
       return null;
     };
 
     let bought = null;
     if (buyName) {
-      const name = resolve(venue.souvenirs, buyName, `「${buyName}」不是${venue.name}的东西，没记`);
+      const name = resolve(venue.souvenirs, buyName, `「${buyName}」不是${venue.name}的东西，没记`, 'buy');
       if (name) bought = buySouvenir(this.#ctx.getState(), name, now);
     }
     let shot = null;
     if (photoName) {
-      const name = resolve(venue.photoSpots, photoName, `「${photoName}」不是${venue.name}的拍照点，没记`);
+      const name = resolve(venue.photoSpots, photoName, `「${photoName}」不是${venue.name}的拍照点，没记`, 'photo');
       if (name) shot = takePhoto(this.#ctx.getState(), name, now);
     }
     // 吃了/喝了什么：只记「这处地方供得出来」的品类，且**只记名字不记味道**。
     let ate = null;
     if (eatName) {
-      if (!hasFood(venue)) misfit.push(`${venue.name}没有能吃能喝的，没记`);
+      if (!hasFood(venue)) misfit.push(`${venue.name}没有能吃能喝的，没记；consume 合法可选：无`);
       else {
-        const name = resolve(venue.food.items, eatName, `「${eatName}」不是${venue.name}有的，没记`);
+        const name = resolve(venue.food.items, eatName, `「${eatName}」不是${venue.name}有的，没记`, 'consume');
         if (name) ate = recordConsume(this.#ctx.getState(), venue, name, now);
       }
     }
@@ -528,11 +592,12 @@ export class OutingService {
     // （她可能就是想在那儿买点东西，没必要连这个也拦掉）。
     if (areaMiss) {
       const lines = [`（${areaMiss}）`];
-      if (bought) lines.push(bought.duplicate ? `（${bought.item} 你之前已经买过了。）` : `买了：${bought.item}。`);
-      if (shot) lines.push(shot.duplicate ? `（${shot.spot} 已经拍过了。）` : `拍了张照：${shot.spot}。`);
-      if (ate) lines.push(ate.duplicate ? `（${ate.item} 你这一趟已经${ate.verb}过了。）` : `${ate.verb}了：${ate.item}。`);
+      if (bought) lines.push(bought.duplicate ? `（${bought.item} 你之前已经买过了。）` : `买了：${bought.item}（已记）。`);
+      if (shot) lines.push(shot.duplicate ? `（${shot.spot} 已经拍过了。）` : `拍了张照：${shot.spot}（已记）。`);
+      if (ate) lines.push(ate.duplicate ? `（${ate.item} 你这一趟已经${ate.verb}过了。）` : `${ate.verb}了：${ate.item}（已记）。`);
       for (const m of misfit) lines.push(`（${m}。）`);
       lines.push('这一处没记进这一趟。想接着逛就挑上面某一处，或者不填 area 让我自己挑。');
+      lines.push(this.outingErrorContext());
       return { text: lines.join('\n') };
     }
 
@@ -553,6 +618,7 @@ export class OutingService {
     if (shot) lines.push(shot.duplicate ? `（${shot.spot} 已经拍过了。）` : `拍了张照：${shot.spot}。`);
     if (ate) lines.push(ate.duplicate ? `（${ate.item} 你这一趟已经${ate.verb}过了。）` : `${ate.verb}了：${ate.item}。`);
     for (const m of misfit) lines.push(`（${m}。）`);
+    if (misfit.length) lines.push(this.outingErrorContext());
     if (hasFood(venue) && ate) lines.push(terse
       ? (this.#ctx.getConfig()?.funTasteFromFeast ? '味道用 feast_menu/feast_eat；否则只记名字。' : '只记名字，不编味道。') : this.foodHint(venue));
     const imageOffer = this.#ctx.autoImageHint(session);
@@ -570,11 +636,11 @@ export class OutingService {
     const now = this.#ctx.now();
     const next = this.#ctx.normalizeState();
     if (args?.draftId !== undefined && (!next.draft || args.draftId !== next.draft.id || next.session)) {
-      return { text: '找不到要回家的未完行程，请用 fun_journal 查看近期行程。', failed: true };
+      return { text: `找不到要回家的未完行程。\n${this.outingErrorContext(next)}${next.session?.storyRun && next.session.storyRun.participation !== 'duo' ? '\n当前行程回家请省略 draftId：fun_home({})。' : ''}`, failed: true };
     }
     if (next.draft && args?.draftId === undefined) return { text: this.draftHint(next.draft), failed: true };
     const outing = next.session ?? next.draft;
-    if (!outing) return { text: '你这会儿没在逛啊。想出门就 fun_go，先挑一处地方。' };
+    if (!outing) return { text: `你这会儿没在逛啊。\n${this.outingErrorContext(next)}` };
 
     const endAt = next.draft ? (outing.lastAt || outing.enteredAt || now) : now;
     if (outing.pendingChoice) {

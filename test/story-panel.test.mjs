@@ -456,6 +456,8 @@ test('persisted choice and close receipts replay after restart without duplicati
   const conflict = await rpc('choose', choose(atChoice, 'keep'));
   assert.equal(conflict.ok, false);
   assert.equal(conflict.code, 'STORY_STEP_CONFLICT');
+  assert.equal(conflict.current.stamp, chosen.trip.stamp);
+  assert.ok(conflict.nextActions.length);
   assert.deepEqual(expectOk(await rpc('status')).trip, chosen.trip);
 
   const ended = expectOk(await rpc('move', step(choiceReplay)));
@@ -545,6 +547,9 @@ test('failed atomic rename exposes neither advanced progress nor a committed rec
     assert.equal(attempted.ok, false);
     assert.match(attempted.error, /\brename\b/);
     assert.equal(attempted.receipt, undefined);
+    assert.equal(attempted.current.stamp, atChoice.trip.stamp);
+    assert.deepEqual(attempted.current.pending, atChoice.trip.pending);
+    assert.ok(attempted.nextActions.some(({ params }) => params?.intent === 'say'));
     assert.deepEqual(expectOk(await rigged.rpc('status')).trip, atChoice.trip);
   } finally {
     await rmdir(stateFile);

@@ -12,11 +12,15 @@ test('0.8.0 工具声明、跨插件契约、运行时 handler 与 describe 数�
   const names = FUN_TOOL_DECLS.map(x => x.name);
   for (const name of CONTRACTS) assert.ok(names.includes(name), name);
   assert.equal(new Set(names).size, names.length);
-  const actSchema = FUN_TOOL_DECLS.find(x => x.name === 'fun_story_act').parameters.properties;
+  const actParameters = FUN_TOOL_DECLS.find(x => x.name === 'fun_story_act').parameters;
+  const actSchema = actParameters.properties;
   assert.deepEqual(actSchema.intent.enum, ['say', 'close', 'redo', 'auto']);
   assert.equal(actSchema.batch.minimum, 1);
   assert.equal(actSchema.batch.maximum, 10);
   assert.equal(actSchema.token.type, 'string');
+  assert.equal(actSchema.as.type, 'string');
+  assert.deepEqual(actSchema.as.enum, ['owner', 'fish']);
+  assert.ok(!actParameters.required.includes('as'), '投票席位 as 可选');
   assert.ok(actSchema.actions && FUN_TOOL_DECLS.find(x => x.name === 'fun_story_start').parameters.properties.party);
   const goSchema = FUN_TOOL_DECLS.find(x => x.name === 'fun_go').parameters;
   assert.ok(goSchema.properties.tripId);
