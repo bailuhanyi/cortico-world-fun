@@ -247,6 +247,399 @@ test('自建地点错误 id 回执包含不可游逛地点，最多八项且错�
   }
 });
 
+function outingClient(world) {
+  const call = (method, payload = {}) => world.webUi().invoke('outing', method, [payload]);
+  const plan = () => call('outingPlan');
+  const selection = async (gains) => {
+    const { session, step } = await plan();
+    return { tripId: session.id, place: session.placeId, stamp: session.stamp, revision: step.revision, ...gains };
+  };
+  const request = (area, gains) => selection({ area, ...gains });
+  return { call, plan, selection, request, move: (payload) => call('outingStep', payload), collect: (payload) => call('outingCollect', payload) };
+}
+
+test('只进门即可独立拍照和分次购买，零移动零抽取，重启与回家不重复入账', async () => {
+  const notices = [];
+  let draws = 0;
+  const fixture = await boot({ random: () => { draws++; return 0; }, host: { pushEvent: async (event) => {
+    const stored = JSON.parse(await readFile(fixture.world.stateFile(), 'utf8'));
+    notices.push({ event, photos: stored.session.photos });
+  } } });
+  const { call, plan, selection, collect, move } = outingClient(fixture.world);
+  await call('outingGo', { place: 'aquarium', notify: false });
+  const before = await plan();
+  const baseline = draws;
+  const payload = await selection({ photo: '水母缸前' });
+  const [saved, repeated, competing] = await Promise.all([
+    collect(payload), collect(payload), move({ ...payload, area: '水母缸' }),
+  ]);
+  assert.equal(saved.ok, true, saved.error);
+  assert.equal(saved.gains.photo, payload.photo);
+  assert.equal(saved.visit, undefined);
+  assert.equal(saved.photoNotice, 'sent');
+  assert.equal(repeated.ok || competing.ok, false);
+  assert.equal(notices.length, 1);
+  assert.deepEqual(notices[0].photos, [payload.photo]);
+  assert.equal(notices[0].event.meta.steps, 0);
+  assert.match(notices[0].event.text, /单独记录.*没有移动.*主对话决定是否生图.*水族馆.*水母缸前留影/s);
+  assert.doesNotMatch(notices[0].event.text, /继续逛了|fun_wander|本次逛了 1 处/);
+  for (const buy of ['鲸鱼挂件', '一枚贝壳']) {
+    assert.equal((await collect(await selection({ buy, notify: false }))).ok, true);
+  }
+  assert.equal(notices.length, 1);
+  const after = await plan();
+  assert.deepEqual(after.step.areas, before.step.areas);
+  assert.deepEqual(after.session.events, []);
+  assert.deepEqual(after.session.visited, []);
+  assert.equal(draws, baseline);
+  const disk = JSON.parse(await readFile(fixture.world.stateFile(), 'utf8'));
+  assert.deepEqual(disk.session.timeline.map(({ kind }) => kind), ['enter', 'photo', 'buy', 'buy']);
+  assert.deepEqual(disk.collection, []);
+  await fixture.world.stop();
+  const restarted = await boot({ dir: fixture.dir });
+  const client = outingClient(restarted.world);
+  assert.equal((await client.collect(payload)).ok, false);
+  assert.equal((await client.collect(await client.selection({ buy: '鲸鱼挂件' }))).ok, false);
+  assert.equal((await client.move(await client.request('水母缸', { photo: payload.photo }))).ok, false);
+  const session = (await client.plan()).session;
+  const closed = await client.call('closeOuting', session);
+  assert.equal((await client.call('closeOuting', session)).ok, false);
+  assert.deepEqual(closed.trip.visited, []);
+  assert.deepEqual(closed.trip.photos, ['水母缸前']);
+  assert.deepEqual(closed.trip.souvenirs, ['鲸鱼挂件', '一枚贝壳']);
+  const shelf = await restarted.world.webUi().invoke('shelf', 'list', []);
+  assert.equal(shelf.pieces, 2);
+  assert.ok(shelf.items.every(({ times, memories }) => times === 1 && memories[0].purchased === '2026-11-15 14:00'));
+});
+
+test('独立收获不归到上一处或小事件，不占用下一步，聊天原有自动选区语义不变', async () => {
+  const fixture = await boot();
+  const { call, plan, selection, collect, move, request } = outingClient(fixture.world);
+  await call('outingGo', { place: 'cafe' });
+  const step = await move(await request('吧台', { note: '看咖啡机' }));
+  assert.ok(step.visit.event);
+  const before = await plan();
+  fixture.setNow(at('2026-11-15T14:12:00+08:00'));
+  const result = await collect(await selection({ buy: '一包挂耳', photo: '吧台前', consume: '拿铁', notify: false }));
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.photoNotice, 'off');
+  assert.match(result.text, /没有移动.*一包挂耳.*吧台前.*喝了拿铁/s);
+  assert.ok(!result.text.includes(step.visit.event));
+  const after = await plan();
+  for (const key of ['visited', 'events', 'choices']) assert.deepEqual(after.session[key], before.session[key]);
+  assert.deepEqual(after.step.areas, before.step.areas);
+  assert.equal(after.session.lastHm, '14:12');
+  const disk = JSON.parse(await readFile(fixture.world.stateFile(), 'utf8'));
+  assert.deepEqual(disk.session.timeline.slice(-3).map(({ kind, area, event }) => [kind, area, event]),
+    [['buy', '', ''], ['photo', '', ''], ['consume', '', '']]);
+  await fixture.tool('fun_wander')({ photo: after.step.photo[0] });
+  assert.equal((await plan()).session.visited.length, 2);
+});
+
+test('独立记录严格校验整组收获，失败可重试，跨时段、批量及重开的同地点拒收旧请求', async () => {
+  const events = [];
+  const fixture = await boot({ host: { pushEvent: (event) => events.push(event) } });
+  const { call, selection, collect, plan } = outingClient(fixture.world);
+  assert.equal((await collect({ buy: '一包挂耳' })).ok, false);
+  await call('outingGo', { place: 'cafe', notify: false });
+  const base = await selection();
+  const payload = { ...base, buy: '一包挂耳', photo: '吧台前', consume: '拿铁' };
+  const file = fixture.world.stateFile();
+  const before = await readFile(file, 'utf8');
+  assert.equal((await collect(base)).ok, false);
+  for (const extra of [{ area: '吧台' }, { note: '不应挂到别的区域' }, { steps: 1 }, { autoHome: true },
+    { buy: '挂耳' }, { photo: '未知地点' }, { consume: '未知饮料' }, { notify: 'true' }, { revision: '' },
+    { stamp: undefined }, { tripId: undefined }, { place: '咖啡店' }, { consume: ['拿铁'] }]) {
+    assert.equal((await collect({ ...payload, ...extra })).ok, false, JSON.stringify(extra));
+  }
+  await mkdir(file + '.tmp');
+  assert.equal((await collect(payload)).ok, false);
+  await rm(file + '.tmp', { recursive: true });
+  assert.equal(await readFile(file, 'utf8'), before);
+  assert.deepEqual(events, []);
+  assert.equal((await collect(payload)).ok, true);
+  assert.equal((await collect(await selection({ consume: '拿铁', photo: '靠窗的位子上' }))).ok, false);
+  assert.deepEqual((await plan()).session.photos, ['吧台前']);
+  const late = await selection({ photo: '靠窗的位子上' });
+  await call('outingGo', { place: late.place, tripId: late.tripId, steps: 1, notify: false });
+  assert.equal((await collect(late)).ok, false);
+  await fixture.tool('fun_home')({});
+  await fixture.tool('fun_go')({ place: '咖啡店' });
+  assert.equal((await collect(payload)).ok, false);
+  const now = await selection({ consume: '拿铁' });
+  fixture.setNow(at('2026-11-15T20:00:00+08:00'));
+  assert.equal((await collect(now)).ok, false);
+  const night = await selection({ consume: '拿铁' });
+  fixture.setNow(at('2026-11-15T22:00:00+08:00'));
+  assert.equal((await collect(night)).ok, false);
+  fixture.setNow(at('2026-11-16T10:00:00+08:00'));
+  assert.equal((await collect(now)).ok, false);
+  assert.deepEqual((await plan()).draft.ate, []);
+  assert.equal(events.length, 1);
+});
+
+test('指定水母缸只提交一次，事件、收获与时间线对齐，重启后能回家并珍藏', { timeout: 5000 }, async () => {
+  const notifications = [];
+  const fixture = await boot({ host: { pushEvent: async (event) => {
+    const disk = JSON.parse(await readFile(fixture.world.stateFile(), 'utf8'));
+    const duplicate = await client.move(payload);
+    notifications.push({ disk, event, duplicate });
+  } } });
+  const client = outingClient(fixture.world);
+  await client.call('outingGo', { place: 'aquarium', notify: false });
+  const payload = await client.request('水母缸', { buy: '鲸鱼挂件', photo: '水母缸前', note: '看见一团小星星' });
+  const [result, again, other] = await Promise.all([client.move(payload), client.move(payload), client.move({ ...payload, area: '企鹅馆' })]);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(again.ok || other.ok, false);
+  assert.equal(notifications.length, 1);
+  const { disk, event, duplicate } = notifications[0];
+  assert.equal(duplicate.ok, false);
+  assert.equal(event.meta.steps, 1);
+  assert.equal(event.meta.tripId, payload.tripId);
+  assert.match(event.text, /水母缸.*鲸鱼挂件.*水母缸前/s);
+  assert.equal(result.photoNotice, 'sent');
+  assert.match(event.text, /主对话决定是否生图.*imggen_draw.*scene 填「水族馆」.*outfits 填「海鲸」.*prompt 填「海洋馆，在水母缸前留影」/);
+  assert.doesNotMatch(event.text, /配图见面板|委派待执行|请调用 imggen_draw|看见一团小星星/);
+  assert.ok(result.visit.event);
+  assert.deepEqual(disk.session.events, [result.visit.event]);
+  assert.deepEqual(disk.session.visited.map(({ area, note }) => ({ area, note })), [{ area: '水母缸', note: payload.note }]);
+  assert.deepEqual(disk.session.timeline.slice(1).map(({ kind, area }) => [kind, area]),
+    ['area', 'event', 'buy', 'photo'].map((kind) => [kind, payload.area]));
+  assert.deepEqual(disk.collection, []);
+  assert.equal((await client.plan()).session.stamp, result.stamp);
+  await fixture.world.stop();
+  const restarted = await boot({ dir: fixture.dir });
+  const saved = outingClient(restarted.world);
+  assert.equal((await saved.move(payload)).ok, false);
+  const { session, step } = await saved.plan();
+  assert.equal(step.areas.length, 5);
+  assert.ok(!step.areas.includes(payload.area) && !step.buy.includes(payload.buy) && !step.photo.includes(payload.photo));
+  const closed = await saved.call('closeOuting', session);
+  assert.equal(closed.ok, true, closed.error);
+  assert.deepEqual(closed.trip.souvenirs, [payload.buy]);
+  assert.deepEqual(closed.trip.photos, [payload.photo]);
+  assert.equal((await saved.call('keepTrip', { id: closed.savedId })).ok, true);
+  await restarted.world.stop();
+  const archived = await boot({ dir: fixture.dir });
+  const book = await archived.world.webUi().invoke('book', 'list', []);
+  assert.equal(book.total, 1);
+  assert.equal(book.trips[0].id, closed.savedId);
+  assert.equal(book.trips[0].kept, true);
+  assert.equal(book.trips[0].timeline.find(({ kind }) => kind === 'area').text, `水母缸 · ${payload.note}`);
+  const state = JSON.parse(await readFile(archived.world.stateFile(), 'utf8'));
+  assert.equal(state.trips[0].visited[0].note, payload.note);
+  assert.deepEqual(state.collection.map(({ name, times }) => [name, times]), [[payload.buy, 1]]);
+  const shelf = await archived.world.webUi().invoke('shelf', 'list', []);
+  assert.equal(shelf.pieces, 1);
+  assert.deepEqual(shelf.items[0].memories.map(({ id, purchased }) => [id, purchased]), [[closed.savedId, '2026-11-15 14:00']]);
+});
+
+test('拍照通知遵循本次开关，宿主仅归档或拒收时仍保存拍照点，面板回家不补发', async () => {
+  for (const [notify, reply, expected] of [
+    [false, undefined, 'off'], [true, { contextDelivery: 'archive-only' }, 'failed'],
+    [true, false, 'failed'], [true, { contextDelivery: 'deliver' }, 'sent'],
+  ]) {
+    const events = [];
+    const fixture = await boot({ cfg: { funTerseReceipts: true, funStoryImages: true, funStoryImageSource: 'http://127.0.0.1:8188' },
+      host: { pushEvent(event) { events.push(event); return reply; } } });
+    const { call, plan, move, request } = outingClient(fixture.world);
+    await call('outingGo', { place: 'riverside', notify: false });
+    const payload = await request('步道', { photo: '白色栏杆前', notify });
+    const result = await move(payload);
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.photoNotice, expected);
+    assert.equal((await move(payload)).ok, false);
+    const closed = await call('closeOuting', (await plan()).session);
+    assert.deepEqual(closed.trip.photos, [payload.photo]);
+    assert.equal(events.length, notify ? 1 : 0);
+    if (notify) {
+      assert.match(events[0].text, /imggen_draw.*scene 不用填.*prompt 填「江边，在白色栏杆前留影」/);
+      assert.doesNotMatch(events[0].text, /ComfyUI|委派|见面板|scene 填「江边」/);
+    }
+  }
+});
+
+test('普通出游聊天拍照与回家由主对话选择是否生图，重复或无效拍照不再提示', async () => {
+  for (const funTerseReceipts of [false, true]) {
+    const events = [];
+    const fixture = await boot({ cfg: { funTerseReceipts, funStoryImages: true, funStoryAutoImages: true },
+      host: { pushEvent: (event) => events.push(event) } });
+    await fixture.tool('fun_go')({ place: '海洋馆' });
+    const wander = fixture.tool('fun_wander');
+    const first = await wander({ area: '水母缸', photo: '水母缸前' });
+    const duplicate = await wander({ area: '企鹅馆', photo: '水母缸前' });
+    const invalid = await wander({ area: '触摸池', photo: '不存在的点' });
+    const home = await fixture.tool('fun_home')({});
+    for (const receipt of [first, home]) {
+      assert.match(receipt.text, /主对话.*imggen_draw.*scene.*水族馆.*outfits.*海鲸.*prompt.*水母缸前留影/);
+      assert.doesNotMatch(receipt.text, /委派|见面板|面板手动生成/);
+      assert.equal(receipt.text.match(/imggen_draw/g).length, 1);
+    }
+    for (const receipt of [duplicate, invalid]) assert.doesNotMatch(receipt.text, /imggen_draw|见面板/);
+    assert.equal(events.length, 0);
+  }
+});
+
+test('单步缺目标、过期、附带项有误或混入批量字段时不抽事件、不写盘和通知', async () => {
+  let draws = 0;
+  const notifications = [];
+  const fixture = await boot({ random: () => { draws++; return 0; }, host: { pushEvent: (event) => notifications.push(event) } });
+  const { call, move, request, plan } = outingClient(fixture.world);
+  assert.equal((await move({ area: '水母缸', place: 'aquarium' })).ok, false);
+  await call('outingGo', { place: 'aquarium', notify: false });
+  const before = await readFile(fixture.world.stateFile(), 'utf8');
+  const baseline = draws;
+  const payload = await request('水母缸', { buy: '鲸鱼挂件', photo: '水母缸前' });
+  for (const invalid of [
+    { area: undefined }, { area: '' }, { area: '水母' }, { area: ['水母缸'] }, { area: '吧台' },
+    { tripId: undefined }, { stamp: undefined }, { stamp: '旧进度' }, { place: '海洋馆' }, { revision: undefined },
+    { buy: '鲸鱼' }, { photo: '前' }, { consume: '拿铁' }, { photo: null }, { buy: [] }, { note: 42 },
+    { note: '字'.repeat(121) }, { notify: 'false' }, { steps: 1 }, { autoHome: true }, { choiceId: 'bad' },
+  ]) {
+    const result = await move({ ...payload, ...invalid });
+    assert.equal(result.ok, false, JSON.stringify(invalid));
+    assert.ok(result.error);
+  }
+  assert.equal((await call('outingGo', { ...payload, steps: 1 })).ok, false);
+  assert.equal((await plan()).session.stamp, payload.stamp);
+  assert.equal(draws, baseline);
+  assert.equal(await readFile(fixture.world.stateFile(), 'utf8'), before);
+  assert.deepEqual(notifications, []);
+});
+
+test('单步保存失败整步回滚，可原样重试，吃喝、购买与拍照保持同趟去重', async () => {
+  const notifications = [];
+  const fixture = await boot({ cfg: { funPanelNotifyOnGo: false }, host: { pushEvent: (event) => notifications.push(event) } });
+  const { call, plan, move, request } = outingClient(fixture.world);
+  await call('outingGo', { place: 'cafe' });
+  const gains = { buy: '一包挂耳', photo: '吧台前', consume: '拿铁', note: '字'.repeat(120) };
+  const payload = await request('吧台', { ...gains, notify: true });
+  const file = fixture.world.stateFile();
+  const before = await readFile(file, 'utf8');
+  await mkdir(file + '.tmp');
+  assert.equal((await move(payload)).ok, false);
+  assert.equal((await plan()).session.stamp, payload.stamp);
+  assert.equal(await readFile(file, 'utf8'), before);
+  assert.equal(notifications.length, 0);
+  await rm(file + '.tmp', { recursive: true });
+  const result = await move(payload);
+  assert.equal(result.ok, true, result.error);
+  assert.match(result.text, /喝了拿铁/);
+  assert.equal(notifications.length, 1);
+  for (const key of ['buy', 'photo', 'consume']) {
+    assert.equal((await move(await request('书架角', { [key]: gains[key] }))).ok, false);
+  }
+  assert.equal((await move(await request('吧台'))).ok, false);
+  const another = await move(await request('书架角'));
+  assert.equal(another.ok, true);
+  assert.doesNotMatch(another.text, /一包挂耳|吧台前|喝了拿铁/);
+  assert.equal(notifications.length, 1);
+  const { session } = await plan();
+  assert.equal(session.visited.length, 2);
+  assert.equal(session.visited[0].note.length, 120);
+  assert.deepEqual(session.ate.map(({ item }) => item), ['拿铁']);
+  assert.deepEqual(session.photos, ['吧台前']);
+  assert.deepEqual(session.souvenirs, ['一包挂耳']);
+});
+
+test('过期单步不能接在聊天、批量或同一时刻重开的同地点行程之后', async () => {
+  const fixture = await boot();
+  const { call, plan, request, move } = outingClient(fixture.world);
+  await call('outingGo', { place: 'aquarium' });
+  const first = await request('水母缸', { buy: '鲸鱼挂件' });
+  await fixture.tool('fun_wander')({ area: '海底隧道' });
+  assert.equal((await move(first)).ok, false);
+  const second = await request('水母缸', { photo: '水母缸前' });
+  const [batch, delayed] = await Promise.all([
+    call('outingGo', { tripId: second.tripId, place: second.place, stamp: second.stamp, steps: 1 }), move(second),
+  ]);
+  assert.equal(batch.batch.completed, 1);
+  assert.equal(delayed.ok, false);
+  await fixture.tool('fun_home')({});
+  await fixture.tool('fun_go')({ place: '海洋馆' });
+  assert.equal((await move(first)).ok, false);
+  assert.deepEqual((await plan()).session.visited, []);
+  const next = await request('水母缸');
+  const [moved, outdated] = await Promise.all([move(next), call('closeOuting', { id: next.tripId, stamp: next.stamp })]);
+  assert.equal(moved.ok, true);
+  assert.equal(outdated.ok, false);
+  assert.equal((await plan()).session.visited.length, 1);
+});
+
+test('自建地点改名、清单更新和删除使旧选择失效，空事件池不补事件，仍可回家', async () => {
+  const fixture = await boot();
+  const { call, plan, move, request, selection, collect } = outingClient(fixture.world);
+  const { venue } = await call('save', { name: '星星展', areas: ['入口', '星图'], randomEvents: [], souvenirs: ['纸星星'] });
+  await call('outingGo', { place: venue.id });
+  for (const changes of [{ name: '星星小展' }, { souvenirs: ['纸星星', '卡片'] }]) {
+    const old = await request('入口', { buy: '纸星星' });
+    const oldGain = await selection({ buy: '纸星星' });
+    assert.equal((await call('save', { id: venue.id, ...changes })).ok, true);
+    assert.equal((await move(old)).ok, false);
+    assert.equal((await collect(oldGain)).ok, false);
+    assert.deepEqual((await plan()).session.visited, []);
+  }
+  const visit = await move(await request('入口', { buy: '纸星星' }));
+  assert.equal(visit.visit.event, null);
+  assert.deepEqual((await plan()).session.events, []);
+  assert.equal((await collect(await selection({ buy: '纸星星' }))).ok, false);
+  const removed = await request('星图');
+  const removedGain = await selection({ buy: '卡片' });
+  assert.equal((await call('remove', { id: venue.id })).ok, true);
+  assert.equal((await move(removed)).ok, false);
+  assert.equal((await collect(removedGain)).ok, false);
+  const current = await plan();
+  assert.deepEqual(current.session.souvenirs, ['纸星星']);
+  assert.equal(current.step, null);
+  assert.equal((await call('closeOuting', current.session)).ok, true);
+});
+
+test('时段改变、打烊、跨天草稿均拒绝旧单步，恢复后可按当前时段选择', async () => {
+  const fixture = await boot();
+  const { call, plan, move, request } = outingClient(fixture.world);
+  await call('outingGo', { place: 'cafe' });
+  const noon = await request('靠窗的位子', { consume: '拿铁' });
+  fixture.setNow(at('2026-11-15T20:00:00+08:00'));
+  assert.equal((await move(noon)).ok, false);
+  assert.equal((await move(await request('吧台'))).ok, false);
+  const late = await request('靠窗的位子');
+  fixture.setNow(at('2026-11-15T22:00:00+08:00'));
+  assert.equal((await plan()).step, null);
+  assert.equal((await move(late)).ok, false);
+  fixture.setNow(at('2026-11-16T10:00:00+08:00'));
+  assert.equal((await move(noon)).ok, false);
+  const paused = await plan();
+  assert.equal(paused.step, null);
+  assert.deepEqual(paused.draft.visited, []);
+  assert.equal((await call('resume', paused.draft)).ok, true);
+  assert.equal((await move(noon)).ok, false);
+  assert.equal((await move(await request('吧台', { consume: '拿铁' }))).ok, true);
+});
+
+test('自建地点的收获不超过旧档可回读容量，超限不移动', async () => {
+  const fixture = await boot();
+  const { call, plan, move, request, selection, collect } = outingClient(fixture.world);
+  const areas = Array.from({ length: 13 }, (_, index) => `展区${index}`);
+  const souvenirs = areas.map((area) => area + '徽章');
+  const photoSpots = areas.map((area) => area + '门口');
+  const { venue } = await call('save', { name: '徽章馆', areas, souvenirs, photoSpots });
+  await call('outingGo', { place: venue.id });
+  for (const [index, area] of areas.entries()) {
+    const result = await move(await request(area, { buy: souvenirs[index], photo: photoSpots[index] }));
+    assert.equal(result.ok, index < 12, result.error);
+  }
+  const { step, session } = await plan();
+  assert.deepEqual(step.areas, [areas[12]]);
+  assert.deepEqual(step.buy, []);
+  assert.deepEqual(step.photo, []);
+  assert.equal((await collect(await selection({ buy: souvenirs[12] }))).ok, false);
+  assert.equal((await collect(await selection({ photo: photoSpots[12] }))).ok, false);
+  assert.equal(session.visited.length, 12);
+  const { trip } = await call('closeOuting', session);
+  assert.deepEqual(trip.souvenirs, souvenirs.slice(0, 12));
+  assert.deepEqual(trip.photos, photoSpots.slice(0, 12));
+});
+
 test('outingGo 进门和续逛保存失败均回滚内存与磁盘', async () => {
   const events = [];
   const b = await boot({ host: { pushEvent: (event) => { events.push(event); } } });
@@ -414,7 +807,7 @@ test('outingGo 缺少、拒绝或抛错的 pushEvent 不破坏已保存的出游
   }
 });
 
-test('出游回执：长版仅增加纪念品收尾，精简版保留契约且达到长度目标', async () => {
+test('出游回执保留行程正文与拍照参数，精简正文和配图提示分别限长', async () => {
   const fixtures = JSON.parse(await readFile(new URL('./fixtures/outing-receipts.json', import.meta.url), 'utf8'));
   for (const fixture of fixtures) {
     const venue = VENUES.find(({ id }) => id === fixture.place);
@@ -435,7 +828,20 @@ test('出游回执：长版仅增加纪念品收尾，精简版保留契约且�
           }
           assert.equal(result.text, expected, `${fixture.place}/${name}`);
         }
-        else assert.ok(result.text.length <= [120, 120, 150][index], `${fixture.place}/${name}: ${result.text.length}\n${result.text}`);
+        else {
+          const lines = result.text.split('\n');
+          const hints = lines.filter((line) => line.startsWith('主对话可选 imggen_draw'));
+          assert.equal(hints.length, index === 0 ? 0 : 1);
+          if (hints.length) {
+            assert.ok(hints[0].length <= 70, hints[0]);
+            assert.ok(hints[0].includes(`prompt=${venue.name}，在${fixture.calls[1][1].photo}留影`));
+            assert.ok(hints[0].includes(`outfits=${venue.recommendedOutfit}`));
+            if (venue.scene) assert.ok(hints[0].includes(`scene=${venue.scene}`));
+            else assert.doesNotMatch(hints[0], /scene=/);
+          }
+          const body = lines.filter((line) => !hints.includes(line)).join('\n');
+          assert.ok(body.length <= [120, 120, 150][index], `${fixture.place}/${name}: ${body.length}\n${body}`);
+        }
       }
       if (funTerseReceipts) {
         for (const name of [...venue.areas, ...(venue.souvenirs ?? []), ...(venue.photoSpots ?? []), ...(venue.food?.items ?? [])]) {
@@ -2072,6 +2478,8 @@ test('部分损坏的 state.json 不静默覆盖，所有读写入口明确报�
     ['places', 'history', [{ placeId: 'con' }]],
     ['outing', 'history', [{ placeId: 'con' }]],
     ['outing', 'outingGo', [{ place: 'amusement' }]],
+    ['outing', 'outingStep', [{ place: 'aquarium', area: '水母缸' }]],
+    ['outing', 'outingCollect', [{ place: 'aquarium', photo: '水母缸前' }]],
     ['outing', 'keepTrip', [{ id: 't1' }]],
     ['story', 'status', []],
   ]) {

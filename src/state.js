@@ -147,6 +147,8 @@ function textList(v, maxItems, maxLen) {
   return arr.map((x) => text(x, maxLen)).filter(Boolean).slice(0, maxItems);
 }
 
+export const TRIP_LIMITS = { areas: 30, souvenirs: 12, photos: 12, ate: 20, note: 120 };
+
 function normalizeVisited(v) {
   const arr = Array.isArray(v) ? v : [];
   const out = [];
@@ -156,10 +158,10 @@ function normalizeVisited(v) {
     if (!area) continue;
     out.push({
       area,
-      note: text(it.note, 120),
+      note: text(it.note, TRIP_LIMITS.note),
       at: Number.isFinite(Number(it.at)) ? Number(it.at) : 0,
     });
-    if (out.length >= 30) break;
+    if (out.length >= TRIP_LIMITS.areas) break;
   }
   return out;
 }
@@ -176,7 +178,7 @@ function normalizeAte(v) {
       verb: text(it.verb, 4) || '吃',
       at: Number.isFinite(Number(it.at)) ? Number(it.at) : 0,
     });
-    if (out.length >= 20) break;
+    if (out.length >= TRIP_LIMITS.ate) break;
   }
   return out;
 }
@@ -337,8 +339,8 @@ function normalizeTrip(raw, fallbackId = '') {
     // 自动出门的标记：稀疏写入，老行程没有这个键就还是原样。
     ...(raw.auto === true ? { auto: true } : {}),
     visited: normalizeVisited(raw.visited),
-    souvenirs: textList(raw.souvenirs, 12, 40),
-    photos: textList(raw.photos, 12, 60),
+    souvenirs: textList(raw.souvenirs, TRIP_LIMITS.souvenirs, 40),
+    photos: textList(raw.photos, TRIP_LIMITS.photos, 60),
     ate: normalizeAte(raw.ate),
     events: textList(raw.events, 16, 120),
     choices: normalizeChoices(raw.choices),

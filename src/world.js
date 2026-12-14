@@ -529,8 +529,7 @@ export class FunWorld {
    * `now` 和 `ttlMin` 必须一起传，少传一个就会退回「跨天无脑清 session」的旧行为
    * （夜市凌晨逛着逛着就「你还没进门呢」）。
    */
-  #normalizeState() {
-    const now = this.#now();
+  #normalizeState(now = this.#now()) {
     return normalizeState(this.#state, dayIn(this.timezone, now), now, this.#ttlMin(), this.timezone);
   }
 
@@ -608,7 +607,7 @@ export class FunWorld {
           id: 'outing', title: this.language === 'en' ? 'Go explore' : '自己去逛',
           description: this.language === 'en' ? 'Explore places and manage the place library.' : '推荐并管理能去逛的地方。',
           getMethods: ['list', 'blank', 'history', 'outingPlan'],
-          methods: ['outingGo', 'closeOuting', 'keepTrip', 'save', 'remove', 'reset', 'resetAll', 'resume', 'closeDraft', 'get', 'cover', 'create', 'update', 'setHome', 'setDefaultStyle', 'setCover', 'clearCover', 'previewImport', 'commitImport', 'restoreImport'],
+          methods: ['outingGo', 'outingStep', 'outingCollect', 'closeOuting', 'keepTrip', 'save', 'remove', 'reset', 'resetAll', 'resume', 'closeDraft', 'get', 'cover', 'create', 'update', 'setHome', 'setDefaultStyle', 'setCover', 'clearCover', 'previewImport', 'commitImport', 'restoreImport'],
         },
         {
           id: 'story', title: this.language === 'en' ? 'Story Journal' : '故事手账',
@@ -655,7 +654,7 @@ export class FunWorld {
     try {
       if (typeof this.#host?.pushEvent !== 'function') throw new Error('宿主未提供 pushEvent');
       const result = await this.#host.pushEvent(event, { deliver: true, trigger: 'flush' });
-      if (result === false || result?.ok === false) throw new Error('宿主未接受事件');
+      if (result === false || result?.ok === false || result?.contextDelivery === 'archive-only') throw new Error('宿主未投递事件');
       return true;
     } catch (error) {
       this.#host?.log?.warn?.('从0开始的肥鱼大冒险：未能唤醒主会话，已保存的状态不受影响', { type: event.type, err: msg(error) });
@@ -681,9 +680,9 @@ export class FunWorld {
         const result = await this.#journal.favorite(payload.id, true);
         return result.ok ? { ok: true, kept: true } : result;
       }
-      if (panel === 'outing' && method === 'outingGo') {
+      if (panel === 'outing' && ['outingGo', 'outingStep', 'outingCollect'].includes(method)) {
         if (this.#stateError) return storyFailure(this.#stateError);
-        return await this.#outing.outingGo(payload);
+        return await this.#outing[method](payload);
       }
       if (panel === 'outing' && ['locationList', 'locationGet', 'locationCover', 'locationPreviewImport', 'locationCommitImport', 'locationCreate', 'locationUpdate', 'locationRemove', 'locationReset', 'locationResetAll', 'locationSetHome', 'locationSetDefaultStyle', 'locationSetCover', 'locationClearCover', 'locationRestoreImport'].includes(method)) {
         const locationMethod = method.slice('location'.length);

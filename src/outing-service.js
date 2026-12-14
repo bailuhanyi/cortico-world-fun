@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { pickStory, advanceStoryChoice } from './story-packs.js';
 import { describeStoryTrip, storyStamp } from './story-panel.js';
 import { isFreePack, newFreeState, normalizeStoryParty } from './story-free.js';
-import { buySouvenir, closeSession, dayIn, enterVenue, hmIn, isStale, minutesIn, newState, outingMinutes, outingStatus, recentPlaceIds, recordConsume, takePhoto, tripSummary, visitedText, wanderOnce } from './state.js';
+import { TRIP_LIMITS, buySouvenir, closeSession, dayIn, enterVenue, hmIn, isStale, minutesIn, newState, outingMinutes, outingStatus, photoSpotsFor, recentPlaceIds, recordConsume, souvenirsFor, takePhoto, tripSummary, visitedText, wanderOnce } from './state.js';
 import { msg, clampInt } from './world-utils.js';
 
 const STATE_LABEL = {
@@ -24,6 +24,53 @@ const STATE_LABEL = {
 
 /** 排序用：开着的 0、快关的 1、关着的 2。 */
 const rankOf = (state) => (state === 'open' ? 0 : (state === 'closingSoon' ? 1 : 2));
+
+const gainFields = new Set(['tripId', 'place', 'stamp', 'revision', 'buy', 'photo', 'consume', 'notify']);
+const stepFields = new Set([...gainFields, 'area', 'note']);
+
+function photoHint(venue, outing, spot, terse = false) {
+  const prompt = `${outing.placeName}，在${spot}留影`;
+  if (terse) return ['主对话可选 imggen_draw，勿重画。', hasScene(venue) && `scene=${venue.scene}`,
+    outing.outfit && `outfits=${outing.outfit}`, `prompt=${prompt}`].filter(Boolean).join(' ');
+  const scene = hasScene(venue) ? `scene 填「${venue.scene}」` : 'scene 不用填';
+  const outfit = outing.outfit ? `outfits 填「${outing.outfit}」` : 'outfits 不用填';
+  return `由主对话决定是否生图，已画过就跳过。可用 imggen_draw，${scene}，${outfit}，prompt 填「${prompt}」。`;
+}
+
+function stepOptions(venue, session, nowMin, day, tripSeq) {
+  if (!venue || hoursState(venue, nowMin) === 'closed') return null;
+  const visited = new Set(session.visited.map(({ area }) => area));
+  const consumed = new Set(session.ate.map(({ item }) => item));
+  return {
+    revision: storyStamp([tripSeq, day, phaseLabelAt(venue, nowMin), venue]),
+    areas: session.visited.length >= TRIP_LIMITS.areas ? []
+      : areasNow(venue, nowMin).filter((area) => venue.areas.includes(area) && !visited.has(area)),
+    buy: session.souvenirs.length >= TRIP_LIMITS.souvenirs ? [] : souvenirsFor(session, venue),
+    photo: session.photos.length >= TRIP_LIMITS.photos ? [] : photoSpotsFor(session, venue),
+    consume: session.ate.length >= TRIP_LIMITS.ate || !hasFood(venue) ? [] : venue.food.items.filter((item) => !consumed.has(item)),
+    noteMax: TRIP_LIMITS.note,
+  };
+}
+
+function validateStep(payload, options, collectOnly) {
+  if (!options) return '地点已不开放或不在清单中，请刷新行程。';
+  if (payload.revision !== options.revision) return '地点、时段或清单已变化，请刷新后重新选择。';
+  if (collectOnly) {
+    if (Object.keys(payload).some((key) => !gainFields.has(key))) return '只记收获不能同时移动、填写游逛备注或执行其他操作。';
+    if (!payload.buy && !payload.photo && !payload.consume) return '请至少选择一项收获。';
+  } else {
+    if (Object.keys(payload).some((key) => !stepFields.has(key))) return '选一处只接受单次游逛，不能混用其他操作。';
+    if (!options.areas.includes(payload.area)) return '请选择一处此刻开放、本趟还没去过的区域。';
+  }
+  for (const [key, label] of [['buy', '纪念品'], ['photo', '拍照点'], ['consume', '吃喝']]) {
+    if (Object.hasOwn(payload, key) && !options[key].includes(payload[key])) return `${label}不在可选清单中或这趟已记录，请重新选择。`;
+  }
+  if (Object.hasOwn(payload, 'note') && (typeof payload.note !== 'string' || payload.note.length > options.noteMax)) {
+    return `游逛备注请填写 ${options.noteMax} 字以内的文字。`;
+  }
+  if (Object.hasOwn(payload, 'notify') && typeof payload.notify !== 'boolean') return '请重新选择通知方式。';
+  return '';
+}
 
 /** 出游流程与地点推荐；状态、时钟和故事能力均由协调器注入。 */
 export class OutingService {
@@ -469,15 +516,8 @@ export class OutingService {
     // 时段气氛：此刻能逛的项目和会碰到的小事件都跟着时段走。
     // 夜市刚开摊时只有几家摆好，快收的时候只剩最后几家——这些差异在这里生效。
     const nowMin = minutesIn(this.#ctx.getTimezone(), now);
-    const phaseName = phaseLabelAt(venue, nowMin);
     const liveAreas = areasNow(venue, nowMin);
-    // 小事件里要滤掉「她以前真做过」那些，否则去过几次就成了复读机
-    // （上次买了吧唧，这次又抽到「吧唧挑了半天」——那件事这次没发生）。
     const pastHistory = this.#ctx.history(venue.id, day);
-    const liveEvents = filterRepeatedEvents(eventsNow(venue, nowMin), pastHistory);
-    // 少见事件：来过才轮到（内容是按「熟人」写的），而且只是**有机会**。
-    // 两池都先滤掉碰过的，再按 `eventPool` 决定这次从哪个池子里抽。
-    const rarePool = filterRepeatedEvents(rareEventsNow(venue, nowMin), pastHistory);
     const visitsBefore = pastHistory?.visitCount ?? 0;
 
     // 指定了没逛过的项目就用它，否则自动挑。
@@ -514,10 +554,6 @@ export class OutingService {
         const allHere = (venue.areas || []).includes(wanted) ? '（这会儿还没开）' : '';
         areaMiss = `${venue.name}没有「${wanted}」这处${allHere}。这会儿能逛的是：${liveAreas.join('、')}。`;
       } else {
-        if (!session.visited.some((v) => v.area === hit)) {
-          session.visited.push({ area: hit, note: String(args?.note ?? '').slice(0, 120), at: now });
-        }
-        session.lastAt = now;
         picked = { area: hit, event: null };
       }
     } else {
@@ -530,12 +566,26 @@ export class OutingService {
       }
       if (args?.note) {
         const last = session.visited[session.visited.length - 1];
-        if (last) last.note = String(args.note).slice(0, 120);
+        if (last) last.note = String(args.note).slice(0, TRIP_LIMITS.note);
       }
     }
 
-    // 顺手买东西 / 拍照（同一个工具里两个小口子，少一个工具少一次往返）。
-    //
+    const gains = this.#recordVisit(this.#ctx.getState(), { venue, args, picked, now, nowMin, pastHistory, pinnedStory });
+    await this.#ctx.save();
+    return this.#wanderReceipt({ venue, session, picked, areaMiss, gains, nowMin, idleSince, staleBefore });
+  }
+
+  #recordVisit(state, { venue, args, picked, now, nowMin, pastHistory, pinnedStory }) {
+    const session = state.session;
+    const phaseName = phaseLabelAt(venue, nowMin);
+    const note = String(args?.note ?? '').slice(0, TRIP_LIMITS.note);
+    if (picked) {
+      if (!session.visited.some((visit) => visit.area === picked.area)) {
+        session.visited.push({ area: picked.area, note, at: now });
+      }
+      session.lastAt = now;
+    }
+
     // 顺手买 / 拍照 / 吃点什么。三者都先判「这儿真有没有」再记，
     // 不然回执会先「买了：吧唧」又说「没记」。
     const buyName = typeof args?.buy === 'string' ? args.buy.trim() : '';
@@ -554,12 +604,12 @@ export class OutingService {
     let bought = null;
     if (buyName) {
       const name = resolve(venue.souvenirs, buyName, `「${buyName}」不是${venue.name}的东西，没记`, 'buy');
-      if (name) bought = buySouvenir(this.#ctx.getState(), name, now);
+      if (name) bought = buySouvenir(state, name, now);
     }
     let shot = null;
     if (photoName) {
       const name = resolve(venue.photoSpots, photoName, `「${photoName}」不是${venue.name}的拍照点，没记`, 'photo');
-      if (name) shot = takePhoto(this.#ctx.getState(), name, now);
+      if (name) shot = takePhoto(state, name, now);
     }
     // 吃了/喝了什么：只记「这处地方供得出来」的品类，且**只记名字不记味道**。
     let ate = null;
@@ -567,7 +617,7 @@ export class OutingService {
       if (!hasFood(venue)) misfit.push(`${venue.name}没有能吃能喝的，没记；consume 合法可选：无`);
       else {
         const name = resolve(venue.food.items, eatName, `「${eatName}」不是${venue.name}有的，没记`, 'consume');
-        if (name) ate = recordConsume(this.#ctx.getState(), venue, name, now);
+        if (name) ate = recordConsume(state, venue, name, now);
       }
     }
     // 项目和已验证的收获确定后才抽事件，避免串项目或凭空获得东西。
@@ -579,24 +629,29 @@ export class OutingService {
         const completed = session.storyRun && pinnedStory.progress.find(({ packId, done }) => done && packId === session.storyRun.packId);
         if (completed) session.storyRun.endingNodeId = completed.nodeId;
       } else {
+        const liveEvents = filterRepeatedEvents(eventsNow(venue, nowMin), pastHistory);
+        const rarePool = filterRepeatedEvents(rareEventsNow(venue, nowMin), pastHistory);
         const common = filterEventsForArea(liveEvents, picked.area, venue, session);
         const rare = filterEventsForArea(rarePool, picked.area, venue, session);
-        const chosenPool = eventPool(common, rare, visitsBefore, this.#ctx.random);
+        const chosenPool = eventPool(common, rare, pastHistory?.visitCount ?? 0, this.#ctx.random);
         picked.event = pickEvent(chosenPool, session.events, this.#ctx.random);
       }
       if (picked.event) session.events.push(picked.event);
-    }
-    if (picked) {
       if (phaseName && !session.phases.includes(phaseName)) session.phases.push(phaseName);
-      addMoment(session, 'area', picked.area + (args?.note ? ' · ' + String(args.note).slice(0, 120) : ''), now, picked.area);
+      addMoment(session, 'area', picked.area + (args?.note ? ' · ' + note : ''), now, picked.area);
       if (picked.event) addMoment(session, 'event', picked.event, now, picked.area, picked.event);
     }
     if (bought && !bought.duplicate) addMoment(session, 'buy', '买了' + bought.item, now, picked?.area);
     if (shot && !shot.duplicate) addMoment(session, 'photo', '在' + shot.spot + '拍了照', now, picked?.area);
     if (ate && !ate.duplicate) addMoment(session, 'consume', ate.verb + '了' + ate.item, now, picked?.area);
 
-    await this.#ctx.save();
+    return { bought, shot, ate, misfit, phaseName };
+  }
 
+  #wanderReceipt({ venue, session, picked, areaMiss, gains, nowMin, idleSince, staleBefore }) {
+    const { bought, shot, ate, misfit, phaseName } = gains;
+    const terse = this.#ctx.getConfig()?.funTerseReceipts === true;
+    const photoOffer = shot && !shot.duplicate ? photoHint(venue, session, shot.spot, terse) : '';
     // 点的那处不存在：不编一个「逛了」，把能逛的如实递给她，买/拍照/吃喝照常结算
     // （她可能就是想在那儿买点东西，没必要连这个也拦掉）。
     if (areaMiss) {
@@ -607,10 +662,10 @@ export class OutingService {
       for (const m of misfit) lines.push(`（${m}。）`);
       lines.push('这一处没记进这一趟。想接着逛就挑上面某一处，或者不填 area 让我自己挑。');
       lines.push(this.outingErrorContext());
+      if (photoOffer) lines.push(photoOffer);
       return { text: lines.join('\n') };
     }
 
-    const terse = this.#ctx.getConfig()?.funTerseReceipts === true;
     const lines = [`${venue.name}${phaseName ? `（${phaseName}）` : ''} · ${picked.area}`];
     if (!terse) lines.push(this.areaLine(venue, picked.area, nowMin));
     if (picked.event) {
@@ -630,8 +685,8 @@ export class OutingService {
     if (misfit.length) lines.push(this.outingErrorContext());
     if (hasFood(venue) && ate) lines.push(terse
       ? (this.#ctx.getConfig()?.funTasteFromFeast ? '味道用 feast_menu/feast_eat；否则只记名字。' : '只记名字，不编味道。') : this.foodHint(venue));
-    const imageOffer = this.#ctx.autoImageHint(session);
-    if (imageOffer) lines.push(terse ? '[配图见面板]' : imageOffer);
+    const imageOffer = shot || misfit.length ? photoOffer : this.#ctx.autoImageHint(session);
+    if (imageOffer) lines.push(imageOffer);
 
     if (staleBefore) {
       lines.push(`（这一趟挂得有点久了，上一次动是 ${hmIn(this.#ctx.getTimezone(), idleSince)}。想回家就用 fun_home。）`);
@@ -730,20 +785,19 @@ export class OutingService {
     const scene = hasScene(venue) ? venue.scene : '';
     // 这句话是联动的关键：把「该填哪个名字」递到她嘴边，替她省一次猜。
     // 素材库里没有这处场景时**一个字都不提**——点了库里没有的名字，那一项等于白填。
-    if (this.#ctx.getConfig()?.funStoryImages === true) {
+    if (!outing.storyRun && trip.photos.length) {
+      lines.push(photoHint(venue, trip, trip.photos.at(-1), terse));
+    } else if (outing.storyRun && this.#ctx.getConfig()?.funStoryImages === true) {
       const images = this.#ctx.imageStatus(true);
       if (images.state === 'direct') {
-        lines.push(terse ? '[配图：面板手动生成]' : '剧情图片已选本机 ComfyUI；请在「出游」面板明确点击生成。回家不等待图片，也不会自动发图片请求。');
+        lines.push('剧情图片已选本机 ComfyUI，需在故事手账手动生成。');
       } else {
         const image = await this.#ctx.generateImage({ enabled: true, scene, outfits: trip.outfit || '', prompt: `仅画实际经历：${summary}` });
-        if (terse) lines.push('[配图：委派待执行，见面板]');
-        else lines.push(image.message, `图片委派参数：${JSON.stringify({ source: image.source, tool: image.tool, scene: image.scene, outfits: image.outfits, prompt: image.prompt })}`);
+        lines.push(image.message, `图片委派参数：${JSON.stringify({ source: image.source, tool: image.tool, scene: image.scene, outfits: image.outfits, prompt: image.prompt })}`);
       }
-    } else if (terse) {
-      lines.push('[配图见面板]');
-    } else if (scene) {
+    } else if (!terse && scene) {
       lines.push(`要发图的时候就照这一趟画：imggen_draw 的 scene 填「${scene}」，outfits 填${trip.outfit ? `「${trip.outfit}」` : '你这一趟穿的那身'}，道具/情境按当时的样子填，别自己编地方。`);
-    } else {
+    } else if (!terse) {
       lines.push(`要发图的时候，scene 不用填（素材库里没有${trip.placeName}这个场景），按当时的样子写进 prompt 就行，outfits 填${trip.outfit ? `「${trip.outfit}」` : '你这一趟穿的那身'}。`);
     }
 
@@ -823,13 +877,12 @@ export class OutingService {
    * 只读：不动状态、不写盘。`now` 由服务端给，别让面板自己算——
    * 客户端的钟可能和她的时区不一致。
    */
-  outingPlan() {
-    const data = this.placesData();
+  outingPlan(now) {
+    const data = this.placesData(now);
     return { ...data, ...data.outing };
   }
 
-  placesData() {
-    const now = this.#ctx.now();
+  placesData(now = this.#ctx.now()) {
     const nowMin = minutesIn(this.#ctx.getTimezone(), now);
     const tz = this.#ctx.getTimezone();
     const st = this.#ctx.getState() ?? newState(dayIn(tz, now));
@@ -893,14 +946,17 @@ export class OutingService {
 
     const current = outingSummary({ session, draft, route: st.route });
     const storyActive = current?.kind === 'story';
+    const available = !this.#ctx.getStateError() && !draft && !storyActive;
+    const venue = session && available ? recommendations.find((entry) => entry.venue.id === session.placeId)?.venue : null;
     return {
       ok: true,
       current,
+      step: venue ? stepOptions(venue, session, nowMin, dayIn(tz, now), st.tripSeq) : null,
       outing: {
         stepsMax: 8,
         notifyOnGo: this.#ctx.getConfig()?.funPanelNotifyOnGo !== false,
         storyActive,
-        available: !this.#ctx.getStateError() && !draft && !storyActive,
+        available,
         reason: this.#ctx.getStateError() || (storyActive ? current.hint : draft ? '请先继续未完行程，或按已有记录回家。' : ''),
       },
       nowHm: hmIn(tz, now),
@@ -949,18 +1005,60 @@ export class OutingService {
     };
   }
 
-  async outingGo(payload) {
-    const shouldNotify = typeof payload.notify === 'boolean' ? payload.notify : (this.#ctx.getConfig()?.funPanelNotifyOnGo !== false);
+  outingGo(payload) {
+    return this.#panelAction(payload, 'batch');
+  }
+
+  outingStep(payload) {
+    return this.#panelAction({ ...payload }, 'step');
+  }
+
+  outingCollect(payload) {
+    return this.#panelAction({ ...payload }, 'collect');
+  }
+
+  async #recordSelection(payload, plan, venue, now, collectOnly) {
+    const error = validateStep(payload, plan.step, collectOnly);
+    if (error) return { failed: true, text: error };
+    const next = this.#ctx.normalizeState(now);
+    const session = next.session;
+    if (!session || session.storyRun || session.pendingChoice || next.draft) return { failed: true, text: '请刷新确认当前行程。' };
+    const picked = collectOnly ? null : { area: payload.area, event: null };
+    const note = payload.note?.replace(/\s+/g, ' ').trim() ?? '';
+    const { bought, shot, ate, misfit } = this.#recordVisit(next, {
+      venue, args: { ...payload, note }, picked, now, nowMin: minutesIn(this.#ctx.getTimezone(), now),
+      pastHistory: collectOnly ? null : this.#ctx.history(venue.id, plan.day),
+    });
+    if (misfit.length || session.visited.length !== plan.session.visited.length + (collectOnly ? 0 : 1)
+      || bought?.item !== payload.buy || shot?.spot !== payload.photo || ate?.item !== payload.consume
+      || bought?.duplicate || shot?.duplicate || ate?.duplicate) {
+      return { failed: true, text: '区域或收获已变化，请重新选择。' };
+    }
+    const gains = { buy: bought?.item, photo: shot?.spot, consume: ate?.item, verb: ate?.verb };
+    const text = [collectOnly ? '已记下收获 · 没有移动' : `本次逛了 1 处 · ${picked.area}`,
+      picked && (picked.event || '这次没有遇到小事件。'),
+      gains.buy && `买了${gains.buy}`, gains.photo && `在${gains.photo}拍了照`, gains.consume && `${gains.verb}了${gains.consume}`,
+    ].filter(Boolean).join('\n');
+    await this.#ctx.commitState(next);
+    return { text, tripId: session.id, stamp: storyStamp(session),
+      ...(collectOnly ? { gains } : { visit: { ...picked, note, ...gains } }) };
+  }
+
+  async #panelAction(payload, action) {
+    const selection = action !== 'batch';
+    const collectOnly = action === 'collect';
     let event;
     const response = await this.#ctx.serial(async () => {
-      const plan = this.outingPlan();
+      const now = this.#ctx.now();
+      const plan = this.outingPlan(now);
       if (!plan.available) return { ok: false, error: plan.reason };
-      if (['area', 'note', 'buy', 'photo', 'consume'].some((key) => Object.hasOwn(payload, key))) {
-        return { ok: false, error: '面板出游不接受 area/note/buy/photo/consume；请从聊天或原有入口记录真实收获。' };
+      if (!selection && ['area', 'note', 'buy', 'photo', 'consume'].some((key) => Object.hasOwn(payload, key))) {
+        return { ok: false, error: '批量出游不接受 area/note/buy/photo/consume，请用「选一处」或「只记收获」。' };
       }
-      const venue = findVenue(this.#ctx.places(), payload.place);
+      const venue = selection ? this.#ctx.places().find(({ id }) => id === payload.place) : findVenue(this.#ctx.places(), payload.place);
       if (!venue || venue.id !== (plan.session?.placeId ?? venue.id)
         || payload.tripId !== plan.session?.id
+        || (selection && (!plan.session || !payload.stamp))
         || (payload.stamp !== undefined && payload.stamp !== plan.session?.stamp)
         || (plan.current?.kind === 'route' && payload.routeId !== plan.current.id)
         || (payload.routeId !== undefined && plan.current?.kind !== 'route')) {
@@ -969,23 +1067,31 @@ export class OutingService {
       if (!plan.places.some((place) => place.id === venue.id && place.state !== 'closed')) {
         return { ok: false, error: '这处此刻没有开放，请换一处或稍后再来。' };
       }
-      const result = await this.goOuting({ place: venue.id, steps: payload.steps, company: payload.company }, { continueSession: Boolean(plan.session) });
-      if (!result.failed) {
-        const progress = result.batch
+      const result = selection ? await this.#recordSelection(payload, plan, venue, now, collectOnly)
+        : await this.goOuting({ place: venue.id, steps: payload.steps, company: payload.company }, { continueSession: Boolean(plan.session) });
+      const shouldNotify = typeof payload.notify === 'boolean' ? payload.notify : (this.#ctx.getConfig()?.funPanelNotifyOnGo !== false);
+      if (!result.failed && shouldNotify) {
+        const progress = selection ? result.text : result.batch
           ? `批量逛了 ${result.batch.completed} 处：${result.batch.visits.map(({ area, event }) => `${area}${event ? `（${event}）` : ''}`).join('、') || '尚未推进'}。停下原因：${result.batch.reason}`
           : '只进门，还没开始逛。';
+        const intro = collectOnly ? `主人在「自己去逛」面板为《${venue.name}》单独记录了收获。`
+          : `主人在「自己去逛」面板让你${plan.session ? '继续逛' : '去逛'}了《${venue.name}》。`;
+        const hint = selection ? '已保存，不要重复操作或自动续逛。' : '可用 fun_wander 继续，或 fun_home 回家，并按回执记账。';
+        const photo = result.visit?.photo ?? result.gains?.photo;
+        const imageOffer = photo ? `\n${photoHint(venue, plan.session, photo)}` : '';
         event = {
           type: 'fun_outing_panel', source: this.#ctx.getId(), senderKey: 'fun-outing', origin: 'internal',
           ts: new Date(this.#ctx.now()).toISOString(),
-          text: `主人在「自己去逛」面板让你${plan.session ? '继续逛' : '去逛'}了《${venue.name}》。${progress}\n可用 fun_wander 继续，或 fun_home 回家，并按回执记账。`,
+          text: `${intro}${progress}\n${hint}${imageOffer}`,
           meta: { placeId: venue.id, placeName: venue.name, tripId: result.tripId ?? plan.session?.id ?? this.#ctx.getState().session?.id ?? null,
-            steps: payload.steps ?? 1, continuing: Boolean(plan.session) },
+            steps: collectOnly ? 0 : payload.steps ?? 1, continuing: Boolean(plan.session) },
         };
       }
       return { ...result, ok: !result.failed, ...(result.failed ? { error: result.text } : {}),
         continuing: Boolean(plan.session) };
     });
-    if (shouldNotify && event) await this.#ctx.pushPanelEvent(event);
+    const notified = event && await this.#ctx.pushPanelEvent(event);
+    if (response.visit?.photo || response.gains?.photo) response.photoNotice = !event ? 'off' : notified ? 'sent' : 'failed';
     return response;
   }
 }

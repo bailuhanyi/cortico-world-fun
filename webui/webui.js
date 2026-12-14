@@ -43,8 +43,28 @@ const CSS = `
 .fun-outing-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--f-line)}
 .fun-outing-controls .fun-bar{flex:1 1 360px;margin:0}
 .fun-outing-controls select{flex:1;min-width:120px;width:auto}
-.fun .fun-notify{display:flex;align-items:center;gap:8px;font-size:12px}
-.fun .fun-notify input{width:18px;height:18px;min-height:18px;accent-color:var(--f-accent)}
+.fun-live,.fun-outing-result{overflow-wrap:anywhere}
+.fun-outing-result{white-space:pre-line}
+.fun-step{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);padding-top:12px;margin-top:12px;border-top:1px solid var(--f-line)}
+.fun-step-options{display:flex;gap:7px;flex-wrap:wrap}
+.fun .fun-collect{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
+.fun .fun-collect button{color:var(--f-link);font-weight:600}
+.fun-step button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.fun-step-options button[aria-pressed=true]{color:var(--f-link);border-color:var(--f-accent);background:color-mix(in srgb,var(--f-accent) 12%,var(--f-card));font-weight:650}
+.fun-step-fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr))}
+.fun-step label{display:grid;gap:4px;min-width:0}
+.fun-step select,.fun-step input{min-width:0}
+.fun-step .fun-primary{background:var(--f-link);color:var(--f-card);border-color:transparent}
+.fun-step button:disabled{opacity:.6;cursor:default}
+.fun .fun-notify{position:relative;display:flex;align-items:center;gap:8px;min-height:34px;font-size:12px;cursor:pointer}
+.fun .fun-notify input{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;padding:0;opacity:0;cursor:inherit}
+.fun-notify-mark{display:grid;place-items:center;flex:none;width:18px;height:18px;border:1.5px solid var(--f-dim);border-radius:50%;pointer-events:none}
+.fun-notify-state{color:var(--f-dim)}
+.fun-notify input:checked + .fun-notify-mark{background:var(--f-status-open);border-color:var(--f-status-open)}
+.fun-notify input:checked + .fun-notify-mark::after{content:"";width:5px;height:9px;border:solid var(--f-card);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.fun-notify input:checked ~ .fun-notify-state{color:var(--f-status-open);font-weight:600}
+.fun-notify input:focus-visible + .fun-notify-mark{outline:2px solid var(--f-accent);outline-offset:3px}
+.fun-notify:has(input:disabled){opacity:.6;cursor:default}
 .fun-live-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .fun-live-summary h3{font-size:22px;line-height:1.4}
 .fun-live .fun-progress{height:10px;margin:16px 0}
@@ -391,7 +411,7 @@ function rememberFocus(container) {
   const end = active?.selectionEnd;
   return () => {
     if (!key) return;
-    const target = [...container.querySelectorAll('input'), ...container.querySelectorAll('select')]
+    const target = [...container.querySelectorAll('input'), ...container.querySelectorAll('select'), ...container.querySelectorAll('button')]
       .find((node) => node.getAttribute('data-focus-key') === key);
     target?.focus?.();
     if (typeof start === 'number' && typeof target?.setSelectionRange === 'function' && target.type !== 'date') {
@@ -575,11 +595,102 @@ function mountPlaces(ctx) {
   let outingSteps = 1;
   let outingNotify;
   let outingNotifyDefault;
+  let choice = null;
   let loadSequence = 0;
   /** 最近一次拿到的数据（刷新/操作后用同一份补画）。 */
   let currentData = null;
   const status = feedback(box);
   body.appendChild(el('div', { class: 'fun-loading', role: 'status', text: '正在看看有哪些地方开着…' }));
+
+  function hasGains(step) {
+    return step && (step.buy.length || step.photo.length || step.consume.length);
+  }
+
+  function openCollection(data) {
+    if (outingAction || closing || currentData !== data || !data.outing.available || !hasGains(data.step)) return;
+    const { session, step } = data;
+    choice = { collectOnly: true, tripId: session.id, place: session.placeId, stamp: session.stamp, revision: step.revision };
+    render(data);
+    body.querySelector('.fun-step-fields')?.querySelector('select')?.focus?.();
+  }
+
+  function stepPicker(data, venue) {
+    const { session, step } = data;
+    const disabled = outingAction || closing || !data.outing.available ? 'disabled' : null;
+    const stale = choice && (choice.stamp !== session.stamp || choice.revision !== step?.revision);
+    const collectOnly = choice?.collectOnly === true;
+    const picker = el('section', { class: 'fun-step', 'aria-label': collectOnly ? '只记收获' : '选一处' });
+    if (collectOnly) {
+      picker.appendChild(el('strong', { text: '只记收获 · 不移动' }));
+    } else if (step?.areas.length) {
+      picker.appendChild(el('strong', { text: `选一处 · 现在有 ${step.areas.length} 处可去` }));
+      picker.appendChild(el('div', { class: 'fun-step-options', role: 'group', 'aria-label': '下一处区域' },
+        step.areas.map((area) => {
+          const selected = !stale && choice?.area === area;
+          return el('button', { type: 'button', 'data-focus-key': `area-${area}`, disabled,
+            'aria-pressed': String(selected), onclick: () => {
+              if (disabled || currentData !== data) return;
+              choice = { ...(stale ? { note: choice.note } : choice), area, tripId: session.id, place: session.placeId,
+                stamp: session.stamp, revision: step.revision };
+              render(data);
+            } }, selected ? `✓ ${area}` : area);
+        })));
+    }
+    if (!choice) return picker;
+    const cancel = el('button', { type: 'button', disabled: outingAction ? 'disabled' : null,
+      onclick: () => {
+        choice = null;
+        render(currentData);
+        if (collectOnly) body.querySelector('.fun-collect-open')?.focus?.();
+      } }, '取消选择');
+    if (stale) {
+      const previous = [choice.area, choice.buy, choice.photo, choice.consume, choice.note].filter(Boolean).join(' · ');
+      const message = collectOnly && !hasGains(step) ? '当前没有可记录的收获。' : `请重新选择${collectOnly ? '收获' : '区域和收获'}。`;
+      picker.appendChild(el('div', { role: 'status', text: `上次选择已失效。${message}${previous ? `原选择为 ${previous}` : ''}` }));
+      if (collectOnly && hasGains(step)) {
+        picker.appendChild(el('button', { type: 'button', disabled, onclick: () => {
+          if (choice?.collectOnly) openCollection(data);
+        } }, '重新选择收获'));
+      }
+      picker.appendChild(cancel);
+      return picker;
+    }
+    const draft = choice;
+    const fields = el('div', { class: 'fun-step-fields' });
+    const confirm = el('button', { type: 'button', class: 'fun-primary', 'data-focus-key': collectOnly ? 'outing-collect' : 'outing-step', disabled,
+      onclick: () => {
+        if (!confirm.disabled && currentData === data && choice === draft) void goOuting(draft);
+      } });
+    const label = () => {
+      confirm.disabled = Boolean(disabled || (collectOnly && !draft.buy && !draft.photo && !draft.consume));
+      confirm.textContent = outingAction === 'outingCollect' ? '正在记录收获…' : outingAction === 'outingStep' ? '正在保存这一处…' : [
+        collectOnly ? '确认只记收获' : `去${draft.area}`, draft.buy && `买${draft.buy}`, draft.photo && `在${draft.photo}拍照`,
+        draft.consume && `${venue.food.verb}${draft.consume}`,
+      ].filter(Boolean).join(' · ');
+    };
+    for (const [key, title] of [['buy', '纪念品'], ['photo', '拍照点'], ['consume', '吃喝']]) {
+      if (!step[key].length) continue;
+      const select = el('select', { 'aria-label': title, 'data-focus-key': `step-${key}`, disabled },
+        el('option', { value: '', text: '这次不选' }), step[key].map((item) => el('option', { value: item, text: item })));
+      select.value = draft[key] ?? '';
+      select.addEventListener('change', () => {
+        if (select.value) draft[key] = select.value;
+        else delete draft[key];
+        label();
+      });
+      fields.appendChild(el('label', null, title, select));
+    }
+    const note = collectOnly ? null : el('input', { type: 'text', 'aria-label': '游逛备注', 'data-focus-key': 'step-note', disabled,
+      value: draft.note ?? '', maxlength: step.noteMax, placeholder: `选填，最多 ${step.noteMax} 字`,
+      oninput: (event) => { draft.note = event.target.value; } });
+    label();
+    picker.appendChild(fields);
+    if (note) picker.appendChild(el('label', null, '游逛备注', note));
+    const instruction = collectOnly ? '至少选一项。不会前往新区域，也不会触发小事件。' : '确认只逛这一处。';
+    picker.append(el('div', { class: 'fun-meta', text: instruction + (step.photo.length ? '开启「通知她聊一聊」后，确认拍照会把场景和拍照点告诉她，由她决定是否生图。' : '') }),
+      el('div', { class: 'fun-step-options' }, confirm, cancel));
+    return picker;
+  }
 
   const render = (data) => {
     const restoreFocus = rememberFocus(body);
@@ -590,6 +701,7 @@ function mountPlaces(ctx) {
     }
     const trip = data.session ?? data.draft;
     const story = data.outing?.storyActive;
+    if (choice && (choice.tripId !== data.session?.id || story)) choice = null;
     if (trip) savedTrip = null;
     if (closing && (closing.id !== trip?.id || closing.stamp !== trip?.stamp || closing.draft !== Boolean(data.draft) || story)) closing = null;
     body.replaceChildren(heading(trip ? (story ? '故事还在继续' : '这一趟还在路上') : '今天，想去哪儿？',
@@ -640,32 +752,36 @@ function mountPlaces(ctx) {
     if (data.session && !story) {
       const s = data.session;
       const venue = data.places.find((p) => p.id === s.placeId);
-      const leftAreas = venue
-        ? venue.areas.filter((a) => !s.visited.some((v) => v.area === a))
-        : [];
+      const leftAreas = data.step?.areas ?? [];
       const leftText = venue?.state === 'closed' ? '这处已经打烊'
-        : leftAreas.length ? `还能逛：${leftAreas.slice(0, 5).join('、')}` : '这会儿开放的都逛过了';
+        : leftAreas.length ? '' : '这会儿没有新的区域可选。';
       exhausted = !leftAreas.length;
-      const progress = s.venueAreaCount && s.visited.every((v) => venue?.areas.includes(v.area)) ? `${s.visited.length}/${s.venueAreaCount}` : String(s.visited.length);
       actionHub.appendChild(el('div', null,
         el('div', { class: 'fun-live-summary' },
-          el('h3', { text: `正在${s.placeName}逛` }), createBadge(`已逛 ${progress} 处`, 'open')),
-        s.venueAreaCount > 0 && progress.includes('/') ? el('progress', { class: 'fun-progress', max: s.venueAreaCount,
-          value: Math.min(s.visited.length, s.venueAreaCount), 'aria-label': `已逛 ${progress} 处` }) : null,
+          el('h3', { text: `正在${venue?.name ?? s.placeName}逛` }), createBadge(`本趟已逛 ${s.visited.length} 处`, 'open')),
         el('div', { class: 'fun-meta' },
-          `${s.enteredHm} 进门 · 待了 ${s.stayedMin} 分钟 · 逛了 ${progress} 处`,
+          `${s.enteredHm} 进门 · 待了 ${s.stayedMin} 分钟${venue?.phase ? ` · ${venue.phase}` : ''}`,
           s.stale ? el('span', { class: 'fun-stale', text: ' · 这一趟挂得有点久了' }) : null),
         el('div', { class: 'fun-meta', text: `逛过：${s.visited.length ? s.visited.map((v) => v.area).join('、') : '还没逛到哪儿'}` }),
         el('div', { class: 'fun-chips' }, createBadge(`已买 ${s.souvenirs.length} 件`, 'accent'),
-          createBadge(`拍照 ${s.photos.length} 张`)),
+          createBadge(`拍照点 ${s.photos.length} 个`)),
         s.souvenirs.length ? el('div', { class: 'fun-chips' }, s.souvenirs.map((x) => createBadge(`买了 ${x}`, 'accent'))) : null,
         s.photos.length ? el('div', { class: 'fun-chips' }, s.photos.map((x) => createBadge(`📷 ${x}`))) : null,
         (s.ate && s.ate.length)
           ? el('div', { class: 'fun-chips' }, s.ate.map((x) => el('span', { class: 'fun-chip fun-chip-ate', text: `${x.verb}了 ${x.item}` })))
           : null,
-        s.events.length ? el('ul', { class: 'fun-list' }, s.events.slice(-3).map((e) => el('li', { text: e }))) : null,
-        venue ? el('div', { class: 'fun-meta', text: leftText }) : el('div', { class: 'fun-meta', text: '地点已不在清单中，仍可收好这一趟。' }),
+        s.events.length && !notice?.stamp ? el('ul', { class: 'fun-list' }, s.events.slice(-3).map((e) => el('li', { text: e }))) : null,
+        !venue || leftText ? el('div', { class: 'fun-meta', text: venue ? leftText : '地点已不在清单中，仍可收好这一趟。' }) : null,
       ));
+      if (notice) actionHub.appendChild(outingResult());
+      if (leftAreas.length || choice) actionHub.appendChild(stepPicker(data, venue));
+      if (!choice && hasGains(data.step)) {
+        actionHub.appendChild(el('div', { class: 'fun-collect' },
+          el('button', { type: 'button', class: 'fun-collect-open', 'data-focus-key': 'outing-collect-open',
+            disabled: outingAction || closing || !data.outing.available ? 'disabled' : null,
+            onclick: () => { if (!choice) openCollection(data); } }, '只记收获'),
+          el('span', { class: 'fun-meta', text: '留在原处，不触发小事件' })));
+      }
     } else if (!draft && !story) {
       actionHub.appendChild(createEmptyState({ icon: '☀', title: '这会儿没在逛',
         description: `现在 ${data.nowHm} · ${data.total} 处地方里 ${data.openCount} 处开着。选一个喜欢的地方，从第一次出门开始。`,
@@ -676,7 +792,7 @@ function mountPlaces(ctx) {
 
     const availablePlaces = data.places.filter((place) => place.state !== 'closed');
     const plan = data.outing;
-    const blocked = Boolean(outingAction || closing || exhausted) || plan?.available !== true || !availablePlaces.length;
+    const blocked = Boolean(outingAction || closing || exhausted || choice) || plan?.available !== true || !availablePlaces.length;
     if (!availablePlaces.some((place) => place.id === outingPlace)) outingPlace = data.recommendationIds?.[0] ?? availablePlaces[0]?.id ?? '';
     if (data.session) outingPlace = data.session.placeId;
     const placeSelect = el('select', { 'aria-label': '让她去逛的地点', 'data-focus-key': 'outing-place',
@@ -690,6 +806,9 @@ function mountPlaces(ctx) {
     stepSelect.value = String(outingSteps);
     stepSelect.addEventListener('change', () => { outingSteps = Number(stepSelect.value); render(currentData); });
     const goLabel = data.session ? `再逛 ${outingSteps} 处` : outingSteps === 1 ? '只进门' : `进门并逛 ${outingSteps} 处`;
+    const notifyState = el('span', { class: 'fun-notify-state', 'aria-hidden': 'true' });
+    const showNotifyState = () => { notifyState.textContent = outingNotify ? '已开启' : '已关闭'; };
+    showNotifyState();
     actionHub.appendChild(el('div', null,
       el('div', { class: 'fun-outing-controls' }, el('div', { class: 'fun-bar' }, placeSelect, stepSelect,
         el('button', { type: 'button', 'aria-label': goLabel, 'data-focus-key': 'outing-go',
@@ -698,18 +817,16 @@ function mountPlaces(ctx) {
       el('label', { class: 'fun-notify' },
         el('input', { type: 'checkbox', 'aria-label': '通知她聊一聊', checked: outingNotify ? 'checked' : null,
           'data-focus-key': 'outing-notify', disabled: outingAction ? 'disabled' : null,
-          onchange: (event) => { outingNotify = event.currentTarget.checked; } }),
-        ' 通知她聊一聊')),
+          onchange: (event) => { outingNotify = event.currentTarget.checked; showNotifyState(); } }),
+        el('span', { class: 'fun-notify-mark', 'aria-hidden': 'true' }), '通知她聊一聊', notifyState)),
       data.session ? el('div', { class: 'fun-draft-actions' }, closeButton(data.session, '回家收好')) : null,
-      el('div', { class: 'fun-meta', text: plan?.reason || (exhausted ? '可以按已有记录回家。' : data.session
-        ? '继续当前地点，1–8 处；不会换地方、代选、购买或拍照。'
+      el('div', { class: 'fun-meta', text: plan?.reason || (exhausted ? '可以按已有记录回家。' : choice ? '想随便逛或批量续逛，请先取消选择。' : data.session
+        ? '随便逛 1–8 处，不会代买、拍照或记录吃喝。'
         : '确认地点和步数后点击出发：1 步只进门，2–8 步在同一地点批量逛。不会代选、购买或拍照。') })));
 
     body.appendChild(el('button', { type: 'button',
       disabled: outingAction ? 'disabled' : null, onclick: () => { closing = null; notice = null; void load(); } }, '刷新行程'));
-    if (notice) body.appendChild(el('div', {
-      class: 'fun-meta fun-outing-result', role: notice.error ? 'alert' : 'status', tabindex: '-1', text: notice.text,
-    }));
+    if (notice && (!data.session || story)) body.appendChild(outingResult());
     const recommendBox = el('section', { class: 'fun-recommendations', 'aria-label': '此刻推荐' });
     body.appendChild(recommendBox);
     body.appendChild(el('div', { class: 'fun-sec', text: '全部地方 · 找一处看看' }));
@@ -935,7 +1052,7 @@ function mountPlaces(ctx) {
             p.overridden ? el('span', { class: 'fun-chip fun-chip-on', text: '已改', style: { marginLeft: '6px' } }) : null),
           el('div', { class: 'fun-detail-actions' },
             p.state !== 'closed' && !exhausted && data.outing?.available === true && (!data.session || data.session.placeId === p.id)
-              ? el('button', { type: 'button', class: 'fun-primary', disabled: outingAction || closing ? 'disabled' : null,
+              ? el('button', { type: 'button', class: 'fun-primary', disabled: blocked ? 'disabled' : null,
                 onclick: (ev) => { ev?.stopPropagation?.(); outingPlace = p.id; void goOuting(); } },
               outingAction === 'outingGo' ? '正在逛…' : goLabel) : null,
             el('button', {
@@ -999,7 +1116,9 @@ function mountPlaces(ctx) {
       const data = await ctx.invoke('list');
       if (sequence !== loadSequence || ctx.signal?.aborted) return;
       if (!data?.ok) throw new Error(data?.error ?? '返回不正常');
-      if (!outingAction && currentData) {
+      if (notice?.stamp && (notice.tripId !== data.session?.id || notice.stamp !== data.session?.stamp)) {
+        notice = null;
+      } else if (!outingAction && currentData) {
         const previous = currentData.session ?? currentData.draft;
         const next = data.session ?? data.draft;
         if (previous?.id !== next?.id || previous?.stamp !== next?.stamp || Boolean(currentData.draft) !== Boolean(data.draft)) notice = null;
@@ -1017,25 +1136,40 @@ function mountPlaces(ctx) {
     }
   };
 
-  async function goOuting() {
-    if (outingAction || closing || currentData?.outing?.available !== true) return;
-    const payload = { place: outingPlace, steps: outingSteps, notify: outingNotify,
+  function outingResult() {
+    return el('div', { class: 'fun-meta fun-outing-result', role: notice.error ? 'alert' : 'status',
+      tabindex: '-1', text: notice.text });
+  }
+
+  async function goOuting(step) {
+    if (outingAction || closing || currentData?.outing?.available !== true || (choice && !step)) return;
+    const { collectOnly, ...selection } = step ?? {};
+    const payload = step ? { ...selection, notify: outingNotify } : { place: outingPlace, steps: outingSteps, notify: outingNotify,
       ...(currentData.current?.kind === 'route' ? { routeId: currentData.current.id } : {}),
       ...(currentData.session ? { tripId: currentData.session.id, stamp: currentData.session.stamp } : {}) };
-    outingAction = 'outingGo';
+    outingAction = collectOnly ? 'outingCollect' : step ? 'outingStep' : 'outingGo';
     notice = null;
     ++loadSequence;
     render(currentData);
     try {
-      const result = await ctx.invoke('outingGo', [payload]);
+      const result = await ctx.invoke(outingAction, [payload]);
       const batch = result.batch;
       if (!result.ok) notice = { text: result.error || result.text || '未能更新行程，请刷新后重试。', error: true };
-      else if (batch) notice = { text: [
+      else if (step) {
+        choice = null;
+        const photoNotice = {
+          sent: '已向主对话发送拍照提示，由她决定是否生图。',
+          off: '已记录拍照点。通知已关闭，未发送生图提示。',
+          failed: '已记录拍照点。主对话未收到拍照提示，无需重复游逛。',
+        }[result.photoNotice];
+        notice = { tripId: result.tripId, stamp: result.stamp,
+          text: [result.text, result.visit?.note && `备注 · ${result.visit.note}`, photoNotice].filter(Boolean).join('\n') };
+      } else if (batch) notice = { text: [
         `${batch.requested === 1 ? '本次' : '批量'}逛了 ${batch.completed} 处，剩 ${batch.remaining} 步未走。`,
         ...batch.visits.map(({ area, event }) => event ? `${area} · ${event}` : area),
         batch.stop !== 'requested' ? batch.reason : '',
       ].filter(Boolean).join('\n') };
-      else notice = { text: '已进门，还没有走到第一个区域。可以选步数继续逛。' };
+      else notice = { text: '已进门。选一处自己逛，或选步数随便逛。' };
     } catch (error) {
       notice = { text: error?.message ?? String(error), error: true };
     } finally {
