@@ -691,3 +691,107 @@ test('a slow decision also survives: the lease covers the model call', () => {
   assert.equal(decision.ok, true, decision.error);
   expectOk(autonomy.take(trip, grant.token, decision.ticket, t0 + 61_000));
 });
+
+test('重启后从旧检查点创建分支，只继承该步的导演备注', async (t) => {
+  const b = await rig(t);
+  const bridge = await arrive(b.rpc);
+  const note = '让纸船顺流而下';
+  const annotated = expectOk(await b.rpc('setAuthorNote', { ...step(bridge), authorNote: note }));
+  const chosen = expectOk(await b.rpc('choose', choose(annotated, 'keep')));
+  const cleared = expectOk(await b.rpc('setAuthorNote', { ...step(chosen), authorNote: '' }));
+  expectOk(await b.rpc('close', step(cleared)));
+  await b.world.stop();
+
+  const readMemory = async () => JSON.parse(await readFile(b.world.stateFile(), 'utf8')).trips[0];
+  const memory = await readMemory();
+  const checkpoint = memory.storyRun.checkpoints.at(-2);
+  assert.equal(checkpoint.authorNote, note);
+  assert.equal(memory.storyRun.checkpoints.at(-1).authorNote, undefined);
+  assert.equal(memory.storyRun.authorNote, undefined);
+
+  b.clock.now += 10000;
+  const restarted = await b.create();
+  try {
+    const forked = expectOk(await restarted.rpc('fork', {
+      memoryId: memory.id, checkpointId: checkpoint.id, forkToken: 'note-restart-branch-01',
+    }));
+    assert.equal(forked.fork.canonical, false);
+    assert.equal(forked.trip.authorNote, note);
+  } finally {
+    await restarted.world.stop();
+  }
+  const saved = await readMemory();
+  assert.equal(saved.storyRun.checkpoints.at(-2).authorNote, note);
+  assert.equal(saved.storyRun.checkpoints.at(-1).authorNote, undefined);
+});
+
+test('corrupted branch storyRun.canonical refuses load without polluting storyCanon or overwriting state', async (t) => {
+  const rigged = await rig(t);
+  const atBridge = await arrive(rigged.rpc);
+  const chosen = expectOk(await rigged.rpc('choose', choose(atBridge, 'keep')));
+  const earlyClosed = expectOk(await rigged.rpc('close', step(chosen)));
+  assert.equal(earlyClosed.memories[0].complete, false);
+
+  const memory = earlyClosed.memories[0];
+  const checkpoint = memory.checkpoints.at(-1);
+  assert.ok(checkpoint?.id, 'memory should retain a resumable last checkpoint');
+
+  const forked = expectOk(await rigged.rpc('fork', {
+    memoryId: memory.id,
+    checkpointId: checkpoint.id,
+    forkToken: 'branch-canonical-000001',
+  }));
+  assert.equal(forked.fork.canonical, false);
+
+  const ended = expectOk(await rigged.rpc('move', step(forked)));
+  assert.equal(ended.trip.complete, true);
+  assert.equal(ended.trip.endingNodeId, 'bench-ending');
+
+  const branchClosed = expectOk(await rigged.rpc('close', step(ended)));
+  await rigged.world.stop();
+
+  const stateFile = rigged.world.stateFile();
+  const initialDisk = JSON.parse(await readFile(stateFile, 'utf8'));
+  const branchId = branchClosed.receipt.memoryId;
+  const branchIndex = initialDisk.trips.findIndex((trip) => trip.id === branchId);
+  assert.ok(branchIndex >= 0);
+  assert.deepEqual(initialDisk.storyCanon, []);
+  assert.equal(initialDisk.trips[branchIndex].storyRun.canonical, false);
+
+  // 对照：合法 canonical: false 重启并停机，storyCanon 仍为空且 canonical 保持 false
+  const control = await rigged.create();
+  expectOk(await control.rpc('status'));
+  await control.world.stop();
+
+  const afterControl = JSON.parse(await readFile(stateFile, 'utf8'));
+  assert.deepEqual(afterControl.storyCanon, []);
+  assert.equal(afterControl.trips[branchIndex].storyRun.canonical, false);
+
+  // 损坏：仅把该支线行程的 storyRun.canonical 改为字符串 "false"
+  const damagedDisk = structuredClone(afterControl);
+  damagedDisk.trips[branchIndex].storyRun.canonical = 'false';
+  await writeFile(stateFile, JSON.stringify(damagedDisk, null, 2), 'utf8');
+  const beforeBytes = await readFile(stateFile);
+
+  const restarted = await rigged.create();
+  try {
+    const status = await restarted.rpc('status');
+    assert.equal(status.ok, false);
+    assert.match(status.error, new RegExp(`trips\\[${branchIndex}\\]\\.storyRun\\.canonical`));
+    assert.match(status.error, /存档.*未改动/);
+
+    await assert.rejects(
+      () => restarted.world.webUi().storage[0].clear(),
+      /canonical/,
+    );
+
+    const exported = await restarted.panel('journal', 'exportRoom');
+    assert.equal(exported.ok, false);
+    assert.equal(exported.code, 'NO_ROOM');
+  } finally {
+    await restarted.world.stop();
+  }
+
+  assert.deepEqual(await readFile(stateFile), beforeBytes);
+  assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).storyCanon.length, 0);
+});

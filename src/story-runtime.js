@@ -5,6 +5,7 @@ import { StoryLibrary } from './story-library.js';
 import { readStoryQuery } from './story-read.js';
 import { randomUUID } from 'node:crypto';
 import { activeStoryLore, advanceStoryChoice, normalizeStoryProgress, storyReferences } from './story-packs.js';
+import { outingSummary } from './outing-summary.js';
 import { describeMemory, describePack, describeStoryTrip, freeStoryStamp, requestStoryDecision, STORY_ACTIONS, storyFailure, storyStamp, StoryAutonomy } from './story-panel.js';
 import { jointActor, jointCanVote, jointDecision, jointView } from './joint.js';
 import { continueFreeSegment, effectiveMaxTurns, freeCanContinue, freeCallsLimit, freeLinePayload, freePromptPayload, freeSummaryText, freeTurn, freeTurnsLeft, isFreePack, normalizeFreeActions, normalizeFreeState, normalizeStoryParty, requestFreeLine, requestFreeTurn, resolveMatchedEnd } from './story-free.js';
@@ -247,6 +248,9 @@ export class StoryRuntime {
 
   /** 六个公开只读查询：实现拆在 `story-read.js`，这里只把只读依赖递过去。 */
   async storyRead(name, args = {}) {
+    if (this.#ctx.getStateError() && ['fun_story_current', 'fun_story_recap'].includes(name)) {
+      return storyFailure(this.#ctx.getStateError());
+    }
     return readStoryQuery({
       name,
       args,
@@ -287,6 +291,7 @@ export class StoryRuntime {
     const completed = this.completedStoryIds();
     const trip = describeStoryTrip(outing, Boolean(state.draft), catalog, place(outing?.placeId), nowMin, visits(outing?.placeId), completed, this.#ctx.getConfig()?.funStoryFreeTurns, this.#ctx.getLanguage());
     if (trip) {
+      if (trip.state === 'draft') trip.canResume = Boolean(place(outing.placeId)) && trip.step === 'resume';
       trip.dmBudget = dmBudget(outing.storyRun.dmBudget);
       Object.assign(trip, this.storyTurnContext(outing));
     }
@@ -294,13 +299,14 @@ export class StoryRuntime {
     if (autoImage) this.maybeAutoImageRequest(trip, outing);
     const pendingRoute = state.route && !['completed', 'cancelled'].includes(state.route.status) ? state.route : null;
     const nextStop = pendingRoute?.stops?.[pendingRoute.nextIndex];
-    const conflict = outing && !trip ? `「${outing.placeName}」还有一趟普通出游，请在从0开始的肥鱼大冒险继续或结束。`
+    const current = outingSummary(state);
+    const conflict = outing && !trip ? current.hint
       : !outing && pendingRoute ? (nextStop
         ? `还有一条旧联程未结束；可用 fun_go 的 place 前往「${nextStop.placeName}」，或选择别处出发以停止旧联程。`
         : '还有一条旧联程未结束；用 fun_go 选择地点继续，旧联程会保留为已停止。') : undefined;
     const hasPushEvent = typeof this.#ctx.getHost()?.pushEvent === 'function';
     return {
-      ok: true, trip, conflict, party: normalizeStoryParty(party), savedParty: state.party,
+      ok: true, trip, conflict, current, party: normalizeStoryParty(party), savedParty: state.party,
       showFreeDefault: this.#ctx.getConfig()?.funStoryFree === true && state.notices?.freeDefaultOn !== true,
       ...(this.#ctx.getVenueMigrationError() ? { migrationWarning: this.#ctx.getVenueMigrationError() } : {}),
       startStamp: storyStamp([this.#storyEpoch, state.tripSeq, outing?.id, pendingRoute?.id]),
@@ -608,6 +614,9 @@ export class StoryRuntime {
       return result.ok ? { ...this.storyStatus(), receipt: result.receipt } : result;
     }
     if (!trip || payload.tripId !== trip.id || payload.stamp !== trip.stamp) return storyFailure('行程或事件已变更，请刷新后再操作。');
+    if (method === 'close' && trip.participation === 'duo' && (payload.as === 'fish' || payload.auto === true)) {
+      return storyFailure('双人故事不能由鱼代替用户结束。');
+    }
     if (method === 'mode') {
       const next = this.#ctx.normalizeState();
       const run = next.session?.storyRun;
@@ -772,6 +781,9 @@ export class StoryRuntime {
     }
     if (args?.intent === 'close') {
       if (args?.confirm !== true) return { text: '结束这一段要用户明确确认：确认后带 confirm: true 再调一次。', failed: true };
+      if (trip.participation === 'duo' && trip.state === 'draft') {
+        return this.storyTextFailure({ error: '未完的双人故事请由用户在「故事手账 → 出游」明确恢复或结束。' });
+      }
       if (trip.participation === 'duo' && trip.pending && this.textVoter(trip.pending) === 'fish') {
         return { text: '现在轮到鱼投这一票，先让鱼按自己的角色提交；等轮到主人或没有待决选项时再收尾。', failed: true };
       }
@@ -1746,6 +1758,9 @@ export class StoryRuntime {
       if (typeof payload.token === 'string' && typeof payload.tripId === 'string') this.#autonomy.pause(payload.tripId, payload.token);
       if (paused && status.trip.mode === 'free') this.maybeAutoImageRequest({ ...status.trip, paused: true }, this.#ctx.getState().session);
       return this.storyStatus(payload.token);
+    }
+    if (this.#ctx.getStateError() && ['saveParty', 'ackFreeDefault', 'deleteMemory', 'restoreMemory', 'purgeMemory', 'emptyTrash', 'fork'].includes(method)) {
+      return storyFailure(this.#ctx.getStateError());
     }
     if (method === 'saveParty' || method === 'ackFreeDefault') return this.#ctx.serial(async () => {
       const next = this.#ctx.normalizeState();

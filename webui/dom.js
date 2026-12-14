@@ -1,13 +1,10 @@
 /**
  * 面板共用的小 DOM 层。
  *
- * 以前 `el()` 有三个版本（`webui.js`、`stories.js`、`home/webui.js`），
- * `errorCard` / `heading` 也各写一份——改一处漏一处，bundle 还更胖。
  * 这里保留两种入口：
  *
  *   - `el(tag, props, ...kids)`：用全局 `document`，主面板与故事面板共用；
- *   - `elIn(document, tag, attrs, ...children)`：家面板要把 `document` 传进来
- *     （它的测试桩与宿主生命周期都自己带着 document），行为与原来那份一致。
+ *   - `elIn(document, tag, attrs, ...children)`：按指定文档创建节点，供备份控件等使用。
  *
  * 属性口径取并集：`class` → className，`text` → textContent，`html` → innerHTML，
  * `on*` → 事件，`style` 对象 → 逐条赋值，其余走 setAttribute；假值跳过。
@@ -37,7 +34,7 @@ export function el(tag, props, ...kids) {
   return node;
 }
 
-/** 同 `el`，但用调用方给的 `document`（家面板的宿主注入）。 */
+/** 同 `el`，但用调用方给的 `document`。 */
 export function elIn(doc, tag, attrs = {}, ...children) {
   const element = doc.createElement(tag);
   for (const [name, value] of Object.entries(attrs)) {

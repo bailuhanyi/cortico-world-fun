@@ -28,7 +28,7 @@ import { KIND_LABEL, VENUES, hoursState } from './venues.js';
 import { blankVenue } from './user-venues.js';
 import { storyResultText } from './story-library.js';
 import { STORY_ACTIONS, storyFailure } from './story-panel.js';
-import { dayIn, hmIn, minutesIn, newState, normalizeState, visitedText } from './state.js';
+import { dayIn, hmIn, inspectStateFile, minutesIn, newState, normalizeState, visitedText } from './state.js';
 import { msg, clampInt } from './world-utils.js';
 import { OutingService } from './outing-service.js';
 import { JournalService } from './journal-service.js';
@@ -36,7 +36,6 @@ import { StoryRuntime } from './story-runtime.js';
 import { FUN_TOOL_DECLS, STORY_TEXT_ONLY } from './world-decls.js';
 export { FUN_TOOL_DECLS } from './world-decls.js';
 import { PlaceService } from './place-service.js';
-import { HomeService } from './home-service.js';
 
 const ENV_PROMPT = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 /** 六个只读故事查询的记忆化窗口：同一参数 10 分钟内只回一条「没变化」。 */
@@ -62,7 +61,6 @@ export class FunWorld {
   #journal;
   #story;
   #locations;
-  #home;
 
   constructor(opts = {}) {
     this.id = ID;
@@ -81,8 +79,6 @@ export class FunWorld {
       completedStoryIds: (...args) => this.#story.completedStoryIds(...args),
       generateImage: (...args) => this.#story.generateImage(...args),
       getConfig: () => this.cfg,
-      completeHomeWish: (...args) => this.#home?.completeWish(...args) ?? false,
-      hasHomeWish: (...args) => this.#home?.hasWish(...args) ?? false,
       getId: () => this.id,
       getLanguage: () => this.language,
       getOverrides: (...args) => this.#locations.getOverrides(...args),
@@ -173,19 +169,6 @@ export class FunWorld {
       serial: (...args) => this.#serial(...args),
       storyCatalog: (...args) => this.#story.storyCatalog(...args),
       venuesFile: () => this.venuesFile(),
-    });
-    this.#home = new HomeService({
-      allPlaces: (...args) => this.#locations.allPlaces(...args),
-      getDataDir: () => this.dataDir,
-      getState: () => this.#state,
-      getStateError: () => this.#stateError,
-      getTimezone: () => this.timezone,
-      locationsSnapshot: (...args) => this.#locations.locationsSnapshot(...args),
-      now: () => this.#now(),
-      outings: (...args) => this.#outing.outings(...args),
-      resumeTool: (...args) => this.#outing.resumeTool(...args),
-      savedTrips: (...args) => this.#journal.savedTrips(...args),
-      serial: (...args) => this.#serial(...args),
     });
   }
 
@@ -332,7 +315,8 @@ export class FunWorld {
       + '想出去就出去，不用等主人开口。出门的时间跟着「鱼的每一天」的「她自己的时间」走：'
       + '那边叫醒你时，先用 feast_life_now 看这会儿本来安排了什么——日程空着，就把这一趟当成你自己的出门；'
       + '写着上班、通勤或睡觉就不出门。要改计划就用 feast_life_adjust 把这一段改成出门；'
-      + '几点、去哪儿、去几次都由你和主对话定，我不会替你挑地方，也不会自己把你送出门。回来用 feast_life_play 记一笔。';
+      + '几点、去哪儿、去几次都由你和主对话定，我不会替你挑地方，也不会自己把你送出门。'
+      + (this.#askReport() ? '回来用 feast_life_play 记一笔。' : '');
   }
 
   // -------------------------------------------------------------------------
@@ -451,6 +435,9 @@ export class FunWorld {
 
   async #tool(name, args) {
     this.#ensureStarted();
+    if (this.#stateError && ['fun_go', 'fun_wander', 'fun_home', 'fun_journal'].includes(name)) {
+      return { ok: false, error: this.#stateError, text: `[${name} 失败] ${this.#stateError}`, failed: true };
+    }
     switch (name) {
       case 'fun_places': return args?.now === true ? this.#outing.startTool() : this.#outing.placesTool(args);
       case 'fun_place_save': {
@@ -463,7 +450,6 @@ export class FunWorld {
         if ((this.#state.session ?? this.#state.draft)?.storyRun?.participation === 'duo') return this.#story.storyTextFailure({ error: '双人故事由用户在故事面板明确结束，鱼不能代替用户回家。' });
         return await this.#outing.homeTool(args);
       }
-      case 'fun_home_room': { if (!args?.activity && !args?.pose && !args?.note) return await this.#home.homeStateTool(); const state = await this.#home.homeState(); return await this.#home.homeActivityTool({ activity: args.activity ?? args.pose ?? state.room.activity, note: args.note, expectedRevision: state.revision }); }
       case 'fun_journal': {
         this.#state = this.#normalizeState();
         if (args.view === 'trips') return this.#journal.viewTool({ id: args.id });
@@ -520,7 +506,12 @@ export class FunWorld {
     this.#stateError = undefined;
     try {
       const raw = JSON.parse(await readFile(this.stateFile(), 'utf8'));
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.trips)) throw new Error('Invalid outing state');
+      const reason = inspectStateFile(raw);
+      if (reason) {
+        this.#stateError = `出游存档部分字段损坏（${reason}），原文件未改动。请从备份恢复后重启从0开始的肥鱼大冒险。`;
+        this.#host?.log?.warn?.(this.#stateError);
+        return newState(day);
+      }
       return normalizeState(raw, day, this.#now(), this.#ttlMin(), this.timezone);
     } catch (error) {
       if (error?.code !== 'ENOENT') {
@@ -614,20 +605,10 @@ export class FunWorld {
       badges,
       panels: [
         {
-          id: 'home',
-          title: this.language === 'en' ? 'Home' : '家',
-          description: this.language === 'en'
-            ? 'Her room right now: change the pose, dress the room, or see whether she is out.'
-            : '她此刻在家做什么：换一个姿势、布置房间，或者看看她在不在外面。',
-          // 只读：幂等、不写盘。写方法单独声明给宿主，面板才不会只被当成展示。
-          getMethods: ['state', 'art', 'snapshotList', 'exportRoom'],
-          methods: ['setActivity', 'setNote', 'setPlan', 'resume', 'setBackground', 'clearBackground', 'setForeground', 'clearForeground', 'setCharacter', 'clearCharacter', 'saveHotspots', 'savePlacements', 'setPainting', 'clearPainting', 'snapshotSave', 'snapshotRemove', 'importRoom', 'resetRoom'],
-        },
-        {
           id: 'outing', title: this.language === 'en' ? 'Go explore' : '自己去逛',
           description: this.language === 'en' ? 'Explore places and manage the place library.' : '推荐并管理能去逛的地方。',
           getMethods: ['list', 'blank', 'history', 'outingPlan'],
-          methods: ['outingGo', 'save', 'remove', 'reset', 'resetAll', 'resume', 'closeDraft', 'get', 'cover', 'create', 'update', 'setHome', 'setDefaultStyle', 'setCover', 'clearCover', 'previewImport', 'commitImport', 'restoreImport'],
+          methods: ['outingGo', 'closeOuting', 'keepTrip', 'save', 'remove', 'reset', 'resetAll', 'resume', 'closeDraft', 'get', 'cover', 'create', 'update', 'setHome', 'setDefaultStyle', 'setCover', 'clearCover', 'previewImport', 'commitImport', 'restoreImport'],
         },
         {
           id: 'story', title: this.language === 'en' ? 'Story Journal' : '故事手账',
@@ -635,7 +616,7 @@ export class FunWorld {
           getMethods: ['status', 'storySettings', 'storyImageRead', 'authorList', 'authorTemplate', 'authorValidate', 'authorPreview', 'authorPlaytest', 'authorExport', 'list', 'template', 'validate', 'preview', 'playtest', 'export'],
           methods: [...STORY_ACTIONS, 'say', 'improvise', 'rewind', 'saveParty', 'ackFreeDefault', 'locationCover', 'saveStorySettings', 'saveStoryAutoImages', 'testStoryDm', 'clearStoryKey', 'storyImage', 'authorImport', 'authorRebind', 'authorEnable', 'authorDisable', 'authorRemove', 'import', 'rebind', 'enable', 'disable', 'remove'],
         },
-        { id: 'journal', title: this.language === 'en' ? 'Memory Journal' : '回忆手账', description: this.language === 'en' ? 'Browse trips and keepsakes.' : '回看行程并整理珍藏。', getMethods: ['list', 'trip'], methods: ['favorite', 'keep'] },
+        { id: 'journal', title: this.language === 'en' ? 'Memory Journal' : '回忆手账', description: this.language === 'en' ? 'Browse trips and keepsakes.' : '回看行程并整理珍藏。', getMethods: ['list', 'trip', 'exportRoom'], methods: ['favorite', 'keep'] },
       ],
       invoke: (panel, method, args) => this.#invoke(panel, method, args ?? []),
       config: [configGroup(this.language)],
@@ -654,6 +635,7 @@ export class FunWorld {
         danger: true,
         note: t.storage.note,
         stat: () => {
+          if (this.#stateError) return this.#stateError;
           const st = this.#state;
           if (!st) return '还没启动';
           const trips = st.trips?.length ?? 0;
@@ -682,16 +664,27 @@ export class FunWorld {
   }
 
   // -------------------------------------------------------------------------
-  // 第七个面板：家（2D 房间）
+  // 面板路由及旧版入口
   // -------------------------------------------------------------------------
 
   async #invoke(panel, method, args) {
     try {
       this.#ensureStarted();
       const payload = args?.[0] ?? {};
-      if (panel === 'home') return await this.#home.invokeHome(method, payload);
-      if (panel === 'outing' && method === 'outingPlan') return { ...this.#outing.outingPlan(), wish: await this.#home.currentWish() };
-      if (panel === 'outing' && method === 'outingGo') return await this.#outing.outingGo(payload);
+      if (panel === 'journal' && method === 'exportRoom') {
+        const { exportLegacyRoom } = await import('./room-compat.js');
+        return await exportLegacyRoom(this.dataDir, () => this.#now());
+      }
+      if (panel === 'outing' && method === 'outingPlan') return this.#outing.outingPlan();
+      if (panel === 'outing' && method === 'keepTrip') {
+        if (this.#stateError) return storyFailure(this.#stateError);
+        const result = await this.#journal.favorite(payload.id, true);
+        return result.ok ? { ok: true, kept: true } : result;
+      }
+      if (panel === 'outing' && method === 'outingGo') {
+        if (this.#stateError) return storyFailure(this.#stateError);
+        return await this.#outing.outingGo(payload);
+      }
       if (panel === 'outing' && ['locationList', 'locationGet', 'locationCover', 'locationPreviewImport', 'locationCommitImport', 'locationCreate', 'locationUpdate', 'locationRemove', 'locationReset', 'locationResetAll', 'locationSetHome', 'locationSetDefaultStyle', 'locationSetCover', 'locationClearCover', 'locationRestoreImport'].includes(method)) {
         const locationMethod = method.slice('location'.length);
         return await this.#locations.invokeLocations(locationMethod[0].toLowerCase() + locationMethod.slice(1), payload);
@@ -703,8 +696,7 @@ export class FunWorld {
       }
       if (panel === 'outing' && ['get', 'cover', 'create', 'update', 'setHome', 'setDefaultStyle', 'setCover', 'clearCover', 'previewImport', 'commitImport', 'restoreImport'].includes(method)) return await this.#locations.invokeLocations(method, payload);
       if (panel === 'outing' && ['list', 'remove', 'reset', 'resetAll'].includes(method) && args?.at(-1)?.__panelSource === 'locations') return await this.#locations.invokeLocations(method, payload);
-      if (panel === 'outing' && ['list', 'remove', 'reset', 'resetAll', 'blank', 'history', 'resume', 'closeDraft', 'save'].includes(method)) panel = 'places';
-      if (panel === 'home') return await this.#home.invokeHome(method, payload);
+      if (panel === 'outing' && ['list', 'remove', 'reset', 'resetAll', 'blank', 'history', 'resume', 'closeDraft', 'closeOuting', 'save'].includes(method)) panel = 'places';
       if (panel === 'locations') return await this.#locations.invokeLocations(method, payload);
       if (panel === 'story') {
         if (['list', 'template', 'validate', 'preview', 'playtest', 'export', 'import', 'rebind', 'enable', 'disable', 'remove'].includes(method)) {
@@ -716,7 +708,9 @@ export class FunWorld {
         if (method === 'locationCover') return await this.#locations.invokeLocations('cover', payload);
         return await this.#locations.storyLocations(await this.#story.invokeStory(method, payload));
       }
-      if (this.#stateError && (panel === 'journal' || (panel === 'places' && method === 'history'))) return storyFailure(this.#stateError);
+      if (this.#stateError && (['journal', 'book', 'shelf'].includes(panel) || (panel === 'places' && method === 'history'))) {
+        return storyFailure(this.#stateError);
+      }
       if (panel === 'journal') {
         const source = args?.at(-1)?.__panelSource;
         if (method === 'list') return source === 'shelf' ? this.#journal.shelfData() : this.#journal.bookData();
@@ -736,15 +730,17 @@ export class FunWorld {
       }
       if (panel === 'places') {
         switch (method) {
-          case 'list': return { ...this.#outing.placesData(), wish: await this.#home.currentWish() };
+          case 'list': return this.#outing.placesData();
           case 'history': return typeof args?.[0]?.placeId === 'string' ? this.#journal.tripLookup({ placeId: args[0].placeId }) : { ok: false, error: '缺少地点 ID。' };
           case 'resume':
-          case 'closeDraft': {
-            const id = args?.[0]?.id;
-            if (typeof id !== 'string' || !id) return { ok: false, error: '缺少未完行程 ID，请刷新后重试。' };
-            const result = await this.#serial(() => method === 'resume' ? this.#outing.resumeTool(id) : this.#outing.homeTool({ draftId: id }));
-            return result.failed ? { ok: false, error: result.text } : { ok: true, text: result.text.split('\n')[0] };
-          }
+          case 'closeOuting':
+          case 'closeDraft':
+            return await this.#serial(async () => {
+              const result = await this.#outing.panelAction(method, payload);
+              if (!result.ok || method === 'resume') return result;
+              const saved = this.#journal.tripLookup({ id: result.savedId }, true);
+              return { ...result, trip: saved.trips?.[0] ?? null };
+            });
           // 写方法：只动用户的 venues.json，绝不动预设常量。
           case 'save': return await this.#serial(() => this.#locations.saveVenue(args?.[0] ?? args ?? {}));
           case 'remove': return await this.#serial(() => this.#locations.removeVenue(args?.[0]?.id ?? args?.id));
@@ -771,13 +767,15 @@ export class FunWorld {
       }
       throw new Error(`不认识的面板：${panel}`);
     } catch (err) {
-      return { ok: false, error: msg(err), ...((panel === 'locations' || panel === 'outing' || panel === 'home') && typeof err?.code === 'string' ? { code: err.code } : {}) };
+      return { ok: false, error: msg(err), ...((panel === 'locations' || panel === 'outing' || (panel === 'journal' && method === 'exportRoom')) && typeof err?.code === 'string' ? { code: err.code } : {}) };
     }
   }
 
   /** 清空她的出游记录（存储页「清掉」）。只清 state 这一份，不碰别的 World。 */
   async #clearState() {
+    if (this.#stateError) throw new Error(this.#stateError);
     return this.#serial(async () => {
+      if (this.#stateError) throw new Error(this.#stateError);
       await this.#commitState(newState(dayIn(this.timezone, this.#now())));
       this.#story.reset();
       this.#host?.log?.info?.('从0开始的肥鱼大冒险：出游记录已清空');
@@ -813,7 +811,9 @@ export class FunWorld {
     this.#story.cancelImages();
     this.#story.reset();
     await this.#serial(async () => {
-      try { await this.#save(); } catch { /* 停的时候存不上就算了 */ }
+      if (!this.#stateError) {
+        try { await this.#save(); } catch { /* 停的时候存不上就算了 */ }
+      }
       this.#host = null;
     });
   }

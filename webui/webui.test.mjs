@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export function registerOutingTests({ test, mountPanels, waitFor }) {
@@ -43,8 +43,8 @@ export function registerOutingTests({ test, mountPanels, waitFor }) {
     const root = await fixture.mount('places');
     const control = (key) => root.findAll((element) => element.getAttribute('data-focus-key') === `outing-${key}`)[0];
     await waitFor(() => control('go'));
-    assert.equal(control('go').textContent, '让她去逛');
-    assert.equal(control('go').getAttribute('aria-label'), '让她去逛');
+    assert.equal(control('go').textContent, '只进门');
+    assert.equal(control('go').getAttribute('aria-label'), '只进门');
     assert.equal(control('steps').value, '1');
     assert.equal(control('steps').querySelectorAll('option').length, 8);
     assert.doesNotMatch(root.querySelector('.fun-live').textContent, /点卡片看详情/,
@@ -52,6 +52,7 @@ export function registerOutingTests({ test, mountPanels, waitFor }) {
     assert.equal(fixture.invocations.some(({ method }) => method === 'outingGo'), false);
     control('place').value = 'park'; control('place').fire('change');
     control('steps').value = '2'; control('steps').fire('change');
+    assert.equal(control('go').textContent, '进门并逛 2 处');
     control('go').fire();
     assert.equal(control('go').disabled, true);
     await waitFor(() => fixture.invocations.some(({ method, result }) => method === 'outingGo' && result));
@@ -91,7 +92,7 @@ export function registerOutingTests({ test, mountPanels, waitFor }) {
     assert.ok(parkCard, '找到公园卡片');
     parkCard.fire();
     const startButton = await waitFor(() => root.querySelector('.fun-detail-actions')?.querySelector('.fun-primary'), '详情出发按钮');
-    assert.equal(startButton.textContent, '带她去这里逛');
+    assert.equal(startButton.textContent, '只进门');
     assert.equal(startButton.disabled, false);
     startButton.fire();
     await waitFor(() => fixture.invocations.some(({ method, result }) => method === 'outingGo' && result), '地点详情出发');
@@ -106,12 +107,120 @@ export function registerOutingTests({ test, mountPanels, waitFor }) {
     assert.ok(activeCard, `找到正在逛的公园卡片；当前地点 ID：${activeRoot.querySelectorAll('.fun-card').map((card) => card.getAttribute('data-place-id')).join(',')}`);
     activeCard.fire();
     const continueButton = await waitFor(() => activeRoot.querySelector('.fun-detail-actions')?.querySelector('.fun-primary'), '续逛按钮');
-    assert.equal(continueButton.textContent, '在这里再逛几步');
+    assert.equal(continueButton.textContent, '再逛 1 处');
+    const before = (await activeFixture.decl.invoke('outing', 'outingPlan', [])).session;
     continueButton.fire();
     await waitFor(() => activeFixture.invocations.some(({ method, result }) => method === 'outingGo' && result), '地点详情续逛');
     assert.deepEqual(activeFixture.invocations.find(({ method }) => method === 'outingGo').args[0], {
-      place: 'park', steps: 1, notify: true, tripId: (await activeFixture.decl.invoke('outing', 'outingPlan', [])).session.id,
+      place: 'park', steps: 1, notify: true, tripId: before.id, stamp: before.stamp,
     });
+  });
+
+  test('面板只进门、续逛、确认回家、回看与珍藏共用一份存档', async () => {
+    const b = await mountPanels();
+    const root = await b.mount('places');
+    const click = async (label) => (await waitFor(() => {
+      const button = root.findByText(label);
+      return button && !button.disabled && button;
+    }, label)).fire();
+    await click('只进门');
+    await click('再逛 1 处');
+    await click('回家收好');
+    await click('暂不结束');
+    assert.equal((await b.decl.invoke('book', 'list')).total, 0);
+    await click('回家收好');
+    await click('确认回家');
+    await click('查看这趟');
+    assert.ok(root.querySelector('.fun-trip-detail'));
+    await click('珍藏行程');
+    await waitFor(() => root.findByText('已珍藏'));
+    const book = await b.decl.invoke('book', 'list');
+    assert.equal(book.total, 1);
+    assert.equal(book.trips[0].kept, true);
+    assert.equal(book.trips[0].visited.length, 1);
+    assert.equal(book.trips[0].id, b.invocations.find((call) => call.method === 'closeOuting').result.savedId);
+    assert.equal(book.session, null);
+    await click('再选地点');
+    assert.equal(root.querySelector('.fun-settlement'), null);
+  });
+
+  test('普通行程收尾校验进度，同一趟并发只写一次，旧请求不影响新行程', async () => {
+    const b = await mountPanels();
+    const rpc = (method, payload = {}) => b.decl.raw.invoke('outing', method, [payload]);
+    await rpc('outingGo', { place: 'park' });
+    const first = (await rpc('list')).session;
+    assert.equal((await rpc('closeOuting')).ok, false);
+    assert.equal((await rpc('outingGo', { place: 'park' })).ok, false);
+    assert.match((await b.decl.invoke('story', 'status')).conflict, /自己去逛 → 此刻去逛/);
+    await rpc('outingGo', { place: 'park', tripId: first.id, steps: 1 });
+    assert.equal((await rpc('closeOuting', first)).ok, false);
+    const latest = (await rpc('list')).session;
+    const results = await Promise.all([rpc('closeOuting', latest), rpc('closeOuting', latest)]);
+    assert.equal(results.filter((x) => x.ok).length, 1);
+    assert.equal((await b.decl.invoke('book', 'list')).total, 1);
+    b.setNow(Date.parse('2026-11-15T16:00:00+08:00'));
+    await rpc('outingGo', { place: 'park' });
+    assert.equal((await rpc('closeOuting', latest)).ok, false);
+    assert.ok((await rpc('list')).session);
+  });
+
+  test('只进门即可回家，写入失败时保留当前行程与磁盘记录', async () => {
+    const b = await mountPanels();
+    const invoke = (method, data) => b.decl.raw.invoke('outing', method, [data]);
+    await invoke('outingGo', { place: 'park' });
+    const first = (await invoke('list')).session;
+    assert.equal(first.visited.length, 0);
+    const file = b.world.stateFile();
+    const before = await readFile(file, 'utf8');
+    await mkdir(file + '.tmp');
+    const result = await invoke('closeOuting', { id: first.id, stamp: first.stamp });
+    assert.equal(result.ok, false);
+    assert.equal(await readFile(file, 'utf8'), before);
+    assert.equal((await invoke('list')).session.id, first.id);
+    assert.equal((await b.decl.invoke('book', 'list')).total, 0);
+    await rmdir(file + '.tmp');
+    const closed = await invoke('closeOuting', { id: first.id, stamp: first.stamp });
+    assert.equal(closed.ok, true, closed.error);
+    assert.equal(closed.trip.visited.length, 0);
+    assert.equal(closed.trip.events.length, 0);
+  });
+
+  for (const mode of ['duo', 'free']) test('跨天故事在故事面板恢复与明确收尾 · ' + mode, async () => {
+    const b = await mountPanels();
+    const call = (panel, method, payload = {}) => b.decl.raw.invoke(panel, method, [payload]);
+    const status = await call('story', 'status');
+    const card = status.catalog.find((item) => item.available && (mode === 'duo' ? item.participation === 'duo' : item.mode === 'free'));
+    assert.ok(card);
+    const start = await call('story', 'start', { packId: card.id, revision: card.revision, startStamp: status.startStamp });
+    assert.equal(start.ok, true, start.error);
+    b.setNow(Date.parse('2026-11-16T10:00:00+08:00'));
+    const plan = await call('outing', 'list');
+    const draft = (await call('story', 'status')).trip;
+    assert.equal(draft.step, 'resume');
+    assert.equal(plan.draft.id, draft.id);
+    assert.equal(plan.current.kind, 'story');
+    assert.deepEqual((await call('journal', 'list')).current, plan.current);
+    const root = await b.mount('places');
+    await waitFor(() => root.textContent.includes('故事手账 → 出游'));
+    assert.ok(!root.findByText('按已有记录回家') && !root.findByText('继续逛'));
+    for (const [panel, method] of [['outing', 'resume'], ['outing', 'closeDraft'], ['places', 'closeDraft'], ['outing', 'placeCloseDraft'], ['outing', 'closeOuting']]) {
+      const result = await call(panel, method, { id: draft.id });
+      assert.equal(result.ok, false);
+      assert.match(result.error, /故事手账/);
+    }
+    if (mode === 'duo') {
+      assert.equal((await b.tool('fun_home')({ draftId: draft.id })).failed, true);
+      assert.equal((await b.tool('fun_story_act')({ intent: 'close', tripId: draft.id, stamp: draft.stamp, confirm: true })).failed, true);
+    }
+    assert.equal((await call('story', 'status')).trip.stamp, draft.stamp);
+    assert.equal((await call('journal', 'list')).total, 0);
+    const resumed = await call('story', 'resume', { tripId: draft.id, stamp: draft.stamp });
+    assert.equal(resumed.ok, true, resumed.error);
+    assert.equal(resumed.trip.state, 'active');
+    assert.equal(resumed.trip.id, draft.id);
+    const closed = await call('story', 'close', { tripId: draft.id, stamp: resumed.trip.stamp });
+    assert.equal(closed.ok, true, closed.error);
+    assert.equal((await call('journal', 'list')).total, 1);
   });
 
   test('故事进行中：出游计划、RPC 与面板均拒绝推进', async () => {
@@ -137,8 +246,9 @@ export function registerOutingTests({ test, mountPanels, waitFor }) {
     assert.match(result.error, /故事手账/);
     const root = await fixture.mount('places');
     const button = () => root.findAll((element) => element.getAttribute('data-focus-key') === 'outing-go')[0];
-    await waitFor(() => button());
-    assert.equal(button().disabled, true);
+    await waitFor(() => root.textContent.includes('请去故事手账'));
+    assert.equal(button(), undefined);
+    assert.ok(!root.findByText('回家收好'));
     assert.match(root.textContent, /请去故事手账/);
   });
 }

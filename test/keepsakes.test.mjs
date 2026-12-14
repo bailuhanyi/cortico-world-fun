@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { normalizeState } from '../src/state.js';
 import { VENUES } from '../src/venues.js';
 import { collectSouvenirs, progressFor, progressLine } from '../src/keepsakes.js';
 
@@ -213,4 +214,32 @@ test('游乐场也能算：确认不是只对漫展有效', () => {
   const p = progressFor(AMUSEMENT, [trip({ placeId: 'amusement', placeName: '游乐场', visited: ['过山车'] })]);
   assert.equal(p.areas.done, 1);
   assert.ok(p.areas.left.includes('鬼屋'));
+});
+
+test('无账本旧档按行程 ID 合并近期与珍藏，跳过非正史，显式空账本保持为空', () => {
+  const a = { ...trip({ souvenirs: ['吧唧'] }), id: 'a' };
+  const b = { ...a, id: 'b' };
+  const fork = { ...a, id: 'fork', storyRun: { packId: 'story', revision: '1', title: '支线', canonical: false } };
+  const raw = { trips: [a], keepsakeTrips: [a, b, fork] };
+  const before = structuredClone(raw);
+  const saved = normalizeState(raw, '2026-11-15');
+  assert.equal(saved.collection[0].times, 2);
+  assert.deepEqual(saved.collection[0].tripIds, ['a', 'b']);
+  assert.deepEqual(normalizeState({ ...raw, collection: [] }, '2026-11-15').collection, []);
+  assert.deepEqual(raw, before);
+});
+
+test('只关联真实行程的故事和购买时刻，跨日不把回家日当购买日', () => {
+  const old = { ...trip({ souvenirs: ['吧唧'] }), id: 'old' };
+  const real = { ...old, id: 'real', storyRun: { title: '暮色展厅' },
+    timeline: [{ kind: 'buy', text: '买了吧唧', at: Date.parse('2026-11-14T23:50:00+08:00') }] };
+  const other = { ...real, id: 'other', souvenirs: ['票根'] };
+  const ledger = [{ name: '吧唧', placeId: 'con', times: 4, tripIds: ['old', 'real', 'other', 'missing'] }];
+  const [item] = collectSouvenirs([real, other, old], 'Asia/Shanghai', ledger).items;
+  assert.equal(item.archivedCount, 2);
+  assert.equal(item.memories[0].storyTitle, '暮色展厅');
+  assert.equal(item.memories[0].purchased, '2026-11-14 23:50');
+  assert.equal(item.memories[0].day, '2026-11-15');
+  assert.equal(item.memories[1].purchased, undefined);
+  assert.equal(item.memories[1].storyTitle, undefined);
 });

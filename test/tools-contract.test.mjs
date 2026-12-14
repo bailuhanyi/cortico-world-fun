@@ -8,7 +8,7 @@ import { tempDir, trackWorld } from './tmp.mjs';
 
 const CONTRACTS = ['fun_places','fun_place_save','fun_go','fun_wander','fun_home','fun_story_start','fun_story_act','fun_story_current','fun_story_recap','fun_story_places','fun_story_candidates','fun_story_detail','fun_story_schedule','fun_story'];
 test('0.8.0 工具声明、跨插件契约、运行时 handler 与 describe 数量固定', async () => {
-  assert.equal(FUN_TOOL_DECLS.length, 16);
+  assert.equal(FUN_TOOL_DECLS.length, 15);
   const names = FUN_TOOL_DECLS.map(x => x.name);
   for (const name of CONTRACTS) assert.ok(names.includes(name), name);
   assert.equal(new Set(names).size, names.length);
@@ -46,7 +46,7 @@ test('0.8.0 工具声明、跨插件契约、运行时 handler 与 describe 数�
   const world = trackWorld(new FunWorld({ cfg: { ...DEFAULTS, enabled: true }, dataDir: dir, persist() {} }));
   await world.start({ log: { info() {}, warn() {} } });
   const runtime = world.tools().map(x => x.name);
-  assert.equal(runtime.length, 15);
+  assert.equal(runtime.length, 14);
   assert.ok(!runtime.includes('fun_story'));
   for (const name of runtime) assert.ok(typeof world.tools().find(x => x.name === name)?.handler === 'function', name);
   const rejected = await world.tools().find(x => x.name === 'fun_place_save').handler({ id: 'amusement', desc: '不可改预设' });

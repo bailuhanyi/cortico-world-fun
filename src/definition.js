@@ -23,7 +23,6 @@ const TOOL_SUMMARIES = {
     zh: '结束行程并返回本次摘要与记录提示。',
     en: 'End the trip and return its summary and logging prompt.',
   },
-  fun_home_room: { zh: '查看房间状态，可切换活动或写备注，不会写入经历。', en: 'Read the room, change an activity, or add a note without recording an outing.' },
   fun_journal: { zh: '查看行程、纪念品或珍藏，也可珍藏或取消珍藏行程。', en: 'Browse trips, souvenirs, or keepsakes; keep or unkeep a trip.' },
   fun_story: {
     zh: '管理、校验与预览本地故事工坊，支持自填地点。',

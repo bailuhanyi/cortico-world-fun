@@ -21,7 +21,7 @@ export const LABEL = '从0开始的肥鱼大冒险';
 /** `worlds.fun` 段的默认值；`enabled` 由框架的 World 开关管理。 */
 export const DEFAULTS = Object.freeze({
   enabled: false,
-  /** 总开关。关掉=不注入场所清单，工具与面板还在（想现在去随时能去）。 */
+  /** 总开关。关掉=不注入动态提示块（自主出门许可与剧情配图委派），工具与面板还在（想现在去随时能去）。 */
   funOn: true,
   /** 新配置名；旧名 funHomeAutoGo 在读取与迁移时兼容。 */
   funAutoOuting: false,
@@ -117,10 +117,10 @@ const ZH = {
     title: '从0开始的肥鱼大冒险',
     advancedPrefix: '高级 · ',
     funOn: '开着',
-    funOnDesc: '总开关。关掉之后不往提示词里注入场所清单；工具和面板照旧可用，她想逛随时能逛。',
+    funOnDesc: '总开关。关掉后不再往提示词里注入动态提示块（自主出门许可与剧情配图委派）；工具和面板照旧可用，想逛随时能逛。',
     funShareAfter: '回家说一声',
     funShareAfterDesc: '默认关闭；若已安装「鱼的每一天」可按需开启。开启时，回家回执会提醒她把「今天逛了什么」用 feast_life_play 记进自己的日程，再跟主人说一句。关掉就只给这段文字，不提记账。',
-    funAutoOuting: '家：允许她自己出门',
+    funAutoOuting: '允许她自己出门',
     funAutoOutingDesc: '打开后，她自己出门的许可跟着「鱼的每一天」的「她自己的时间」走：那边叫醒她时，先看当天日程（feast_life_now），自由就出门、写着上班睡觉就不出门。本插件不再单独设「自己出门的时段」，也不读对方的日程、不挑地方、不会自己把她送出门。默认关闭。',
     funSessionTTLMin: '一趟逛多久',
     funSessionTTLMinDesc: '一次出游最多挂多少分钟，过了这段时间就不再算「正在逛」。不会催她回家，也不会替她记一笔；下一次游逛时会提醒她这趟已经挂了很久。',
@@ -134,8 +134,6 @@ const ZH = {
     funAskReportDesc: '默认关闭；若已安装「鱼的每一天」可按需开启。开启时，回家回执会提醒她把「今天逛了什么」用 feast_life_play 记进自己的日程，再跟主人说一句。关掉就只给这段文字，不提记账。',
     funTasteFromFeast: '吃喝的味道去「鱼的每一天」拿',
     funTasteFromFeastDesc: '默认关闭；若已安装「鱼的每一天」可按需开启。开启时，咖啡店/奶茶店/餐厅/夜市的回执会让她用 feast_menu → feast_eat 去「鱼的每一天」点一道真的，那里才有九维口感、香气和余韵。关掉就只说「在这儿喝了什么」，一个字都不提味道。\n\n注意：这不是自动检测——本插件不会去探测别的扩展装没装（World 契约不允许互相依赖），需要你手动选择是否开启。',
-    funHomeAutoGo: '家：允许她自己出门',
-    funHomeAutoGoDesc: '打开后，她自己出门的许可跟着「鱼的每一天」的「她自己的时间」走：那边叫醒她时，先看当天日程（feast_life_now），自由就出门、写着上班睡觉就不出门。本插件不再单独设「自己出门的时段」，也不读对方的日程、不挑地方、不会自己把她送出门。默认关闭。',
     funStoryDM: '可选文本主持',
     funStoryDMDesc: '高级设置里的「主持方式」可选宿主默认或外接接口；外接设置只在选中时显示。宿主默认走角色兼容补丁 v2 的主持旁白会话（fun-story-narrator），不需要 API Key；没装补丁的实例会明确提示更新。外接的 DPAPI 密钥仅存本机密文。外接请求失败时回退宿主一次并明确提示，不会自动更改选择。主持只提议合法选项，当前行动者明确提交才执行。每趟 6 次、每步 2 次（含重试、失败、取消），未知 token 不估算。',
     funStoryNodeLimit: '故事长度（节点上限）',
@@ -172,7 +170,7 @@ const ZH = {
   },
   storage: {
     label: '出游记录',
-    note: '清掉之后，正在进行的那一趟和纪念册里的所有趟都会没（逛过哪些地方、买了什么、在哪儿拍过照）。场所库是内置的，不受影响；别的东西一概不动。',
+    note: '清空会重置整份 state.json：正在进行或暂停的行程、近期与珍藏行程、长期纪念品收藏账本、探索记录、故事进度/正史/足迹、回忆回收站、群聊参与者名单以及旧心愿都会一并清除。独立文件保留不动：地点库（venues.json）、故事包与启停设置（stories.json）、文本主持密钥（story-secrets.json）、直连图片与自定义工作流（story-images/）以及旧房间文件（home/）。清空前请先备份整个 fun/ 目录（并另留配置与浏览器本地插画）；旧房间备份 JSON 无法恢复行程、收藏账本或故事进度。',
   },
 };
 
@@ -187,10 +185,10 @@ const EN = {
     title: 'Adventures of Fat Fish from Scratch',
     advancedPrefix: 'Advanced · ',
     funOn: 'Enabled',
-    funOnDesc: 'Master switch. Off: no venue list in the prompt; the tools and panel still work, she can go any time.',
+    funOnDesc: 'Master switch. Off: dynamic prompt blocks (auto-outing permission and story image delegation) are not injected; tools and panels still work and she can go any time.',
     funShareAfter: 'Say something at the end',
     funShareAfterDesc: 'Off by default; enable as needed if Fish Every Day is installed. When on, the closing receipt reminds her to log the trip with feast_life_play and tell the owner one sentence.',
-    funAutoOuting: 'Home: let her go out on her own',
+    funAutoOuting: 'Let her go out on her own',
     funAutoOutingDesc: 'On: her permission to head out follows "her own time" in Fish Every Day. When that wake-up arrives she checks the day\'s schedule (feast_life_now) first — go out if the stretch is free, stay in if it says work or sleep. This plugin no longer keeps its own time slots, does not read the other world\'s schedule, never picks a place and never sends her out by itself. Off by default.',
     funSessionTTLMin: 'A trip lasts',
     funSessionTTLMinDesc: 'How many minutes an outing stays open. Past this it no longer counts as in progress — she is never nagged to wrap up and nothing is logged for her; the next fun_wander just mentions the trip should close.',
@@ -204,8 +202,6 @@ const EN = {
     funAskReportDesc: 'Off by default; enable as needed if Fish Every Day is installed. When on, the closing receipt reminds her to log the trip with feast_life_play and tell the owner one sentence.',
     funTasteFromFeast: 'Get tastes from Fish Every Day',
     funTasteFromFeastDesc: 'Off by default; enable as needed if Fish Every Day is installed. On: receipts at the coffee shop, tea stand, restaurant and night market tell her to order something real via feast_menu → feast_eat in Fish Every Day, where the nine-axis flavour profile lives. Off: she only says what she had, and never describes a taste.\n\nNote: this is not auto-detection — a World must not probe whether another extension is installed (the contract forbids interdependence). Choose whether to enable it yourself.',
-    funHomeAutoGo: 'Home: let her go out on her own',
-    funHomeAutoGoDesc: 'On: her permission to head out follows "her own time" in Fish Every Day. When that wake-up arrives she checks the day\'s schedule (feast_life_now) first — go out if the stretch is free, stay in if it says work or sleep. This plugin no longer keeps its own time slots, does not read the other world\'s schedule, never picks a place and never sends her out by itself. Off by default.',
     funStoryDM: 'Optional text DM',
     funStoryDMDesc: 'Choose host default or an external endpoint in Advanced settings; external controls appear only when selected. Host default uses the narration session of the compatibility patch v2 (fun-story-narrator) and needs no API key; without the patch the panel says so. The DPAPI key stays encrypted locally. A failed external request falls back to the host once with a visible notice, without changing the setting. The current actor must explicitly submit a valid proposal. Limits: 6 calls per run, 2 attempts per step, including retries, failures and cancellations; unknown tokens remain unknown.',
     funStoryNodeLimit: 'Story length (node limit)',
@@ -244,7 +240,7 @@ const EN = {
   },
   storage: {
     label: 'Outing records',
-    note: 'Clearing this erases the trip in progress and every trip in the book (where she went, what she bought, where she took photos). The venue list is built in and unaffected; nothing else is touched.',
+    note: 'Clearing resets the entire state.json, erasing active or paused trips, recent and keepsake trips, the long-term souvenir collection ledger, exploration records, story progress/canon/footprints, the memory recycle bin, the party list, and legacy wishes. Independent files are kept: the place library (venues.json), story packs and enable settings (stories.json), text DM secrets (story-secrets.json), direct image files and custom workflow (story-images/), and legacy room files (home/). Back up the entire fun/ directory (plus configuration and browser local artwork) before clearing; the legacy room backup JSON cannot restore trips, collections, or story progress.',
   },
 };
 

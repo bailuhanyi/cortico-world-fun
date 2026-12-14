@@ -6,7 +6,7 @@ import { collectSouvenirs, progressFor } from '../src/keepsakes.js';
 import { explorationFor } from '../src/exploration.js';
 import { normalizeRoute } from '../src/journeys.js';
 import {
-  buySouvenir, closeSession, dayIn, enterVenue, favoriteTrip, hmIn, isStale, minutesIn,
+  buySouvenir, closeSession, dayIn, enterVenue, favoriteTrip, hmIn, inspectStateFile, isStale, minutesIn,
   newState, normalizeState, photoSpotsFor, recentPlaceIds, sessionAlive, souvenirsFor,
   takePhoto, tripDay, tripSummary, venueById, visitedText, wanderOnce,
 } from '../src/state.js';
@@ -353,4 +353,383 @@ test('旧自由回忆只有 free.ended 也补建正史，重读不重复收录',
   const restored = normalizeState({ day: '2026-11-15', trips: [trip] }, '2026-11-15');
   assert.deepEqual(restored.storyCanon, [{ packId: 'free-legacy', runId: 'free-run', revision: 'r1', endingNodeId: 'home' }]);
   assert.deepEqual(normalizeState(restored, restored.day).storyCanon, restored.storyCanon);
+});
+
+test('inspectStateFile：合法极简存档、v0.1–v0.8 旧档与完整存档均通过', () => {
+  assert.equal(inspectStateFile({ trips: [] }), null);
+  assert.equal(inspectStateFile(newState('2026-11-15')), null);
+  // v0.1–v0.8 旧档：缺少所有新增可选字段、旧 trip 缺 id/timeline/leftDay、旧普通岔路与旧 exploration.places 结构
+  const legacySave = {
+    day: '2026-11-15',
+    session: {
+      placeId: 'aquarium',
+      placeName: '海洋馆',
+      enteredAt: 100,
+      pendingChoice: {
+        id: 'old-branch',
+        event: '旧岔路',
+        options: [{ id: 'wait', label: '等一会儿', result: '等了一会儿' }],
+      },
+    },
+    trips: [{ placeId: 'con', placeName: '漫展' }],
+    exploration: {
+      places: [{ placeId: 'con', areas: ['同人展台'], areaCounts: { 同人展台: 1 } }],
+    },
+  };
+  assert.equal(inspectStateFile(legacySave), null);
+
+  // 完整现代存档（含自由/静态故事、检查点、正史、联程、心愿、回收站、小队、回执、提示）
+  const fullSave = {
+    day: '2026-11-15',
+    tripSeq: 2,
+    routeSeq: 1,
+    notices: { freeDefaultOn: true },
+    storyReceipts: [],
+    party: [{ who: '阿岚', tag: '朋友' }],
+    session: {
+      id: 's1',
+      placeId: 'con',
+      placeName: '漫展',
+      visited: [{ area: '同人展台', note: '很热闹', at: 10 }],
+      souvenirs: ['吧唧'],
+      photos: ['海报墙前'],
+      events: ['路过摊位'],
+      phases: ['下午'],
+      branchSeen: ['b1'],
+      ate: [{ item: '冰美式', verb: '喝', at: 11 }],
+      choices: [{ event: '岔路', option: 'left', result: '向左走', at: 12 }],
+      timeline: [{ kind: 'enter', text: '进了漫展', at: 1 }],
+      storyProgress: [{ packId: 'story_1', revision: 'rev1', nodeId: 'n1', waitingChoiceId: null, options: [], done: false }],
+      storyRun: {
+        packId: 'story_1',
+        revision: 'rev1',
+        title: '测试故事',
+        party: [{ who: '阿岚', tag: '观察者' }],
+        checkpoints: [{ id: 'cp1', nodeId: 't1', free: { turn: 1, log: [{ narration: '风吹过树梢。' }], facts: {}, flags: {}, counters: {} } }],
+        free: { turn: 1, log: [{ narration: '有人经过。' }, { narration: '   自由文本', unstructured: true }], facts: { loc: '桥边' }, flags: { met: true }, counters: { mood: 2 } },
+      },
+      pendingChoice: { id: 'c1', event: '抉择', options: [{ id: 'a', label: '继续' }] },
+    },
+    draft: { placeId: 'park', placeName: '公园', pendingChoice: null },
+    trips: [{ id: 't1', placeId: 'con', placeName: '漫展', souvenirs: ['吧唧'] }],
+    keepsakeTrips: [{ id: 't1', placeId: 'con', placeName: '漫展', favorite: true }],
+    collection: [{ placeId: 'con', name: '吧唧', tripIds: ['t1'] }],
+    exploration: [{ placeId: 'con', areas: ['同人展台'], photos: ['海报墙前'], events: ['e1'], phases: ['下午'], tripIds: ['t1'], areaCounts: { 同人展台: 1 } }],
+    storyCanon: [
+      { packId: 'story_1', runId: 'run-1', revision: 'rev1', endingNodeId: 'end_1' },
+      { packId: 'free_1', runId: 'run-2', revision: 'rev2', free: { ended: 'home' } },
+    ],
+    route: { id: 'route-1', stops: [{ placeId: 'con', placeName: '漫展' }, { placeId: 'park', placeName: '公园' }], status: 'active' },
+    routes: [{ id: 'route-1', stops: [{ placeId: 'con', placeName: '漫展' }, { placeId: 'park', placeName: '公园' }], status: 'active' }],
+    wishes: [
+      { placeId: 'park', placeName: '公园', type: 'visit', target: '' },
+      { placeId: 'con', placeName: '漫展', type: 'souvenir', target: '吧唧' },
+    ],
+    trash: [{ id: 'tr1', from: 'trips', deletedAt: 1, trip: { placeId: 'park', placeName: '公园' } }],
+  };
+  assert.equal(inspectStateFile(fullSave), null);
+});
+
+test('inspectStateFile：识别各类部分损坏字段并返回中文原因', () => {
+  const validTrip = { id: 't1', placeId: 'con', placeName: '漫展', souvenirs: ['吧唧'] };
+  const validRoute = { id: 'r1', stops: [{ placeId: 'con', placeName: '漫展' }, { placeId: 'park', placeName: '公园' }] };
+  const cases = [
+    ['非对象根', null, /根节点/],
+    ['数组根', [], /根节点/],
+    ['缺 trips', { day: '2026-11-15' }, /trips/],
+    ['非法 day', { day: 123, trips: [] }, /day/],
+    ['复现场景：第二趟缺 placeId', { day: '2026-11-15', trips: [validTrip, { placeName: '海洋馆', souvenirs: ['鲸鱼挂件'] }], collection: {} }, /trips\[1\].*placeId/],
+    ['复现场景：collection 为对象', { day: '2026-11-15', trips: [validTrip], collection: {} }, /collection/],
+    ['collection 条目缺 name', { trips: [], collection: [{ placeId: 'con' }] }, /collection\[0\]/],
+    ['collection.tripIds 非字符串数组', { trips: [], collection: [{ placeId: 'con', name: '吧唧', tripIds: [1] }] }, /tripIds/],
+    ['trip.placeName 非字符串', { trips: [{ placeId: 'con', placeName: 123 }] }, /placeName/],
+    ['trip.visited 坏条目', { trips: [{ placeId: 'con', visited: [{ note: '无区域' }] }] }, /visited\[0\]/],
+    ['trip.souvenirs 含非字符串', { trips: [{ placeId: 'con', souvenirs: ['吧唧', 42] }] }, /souvenirs\[1\]/],
+    ['trip.ate 坏条目', { trips: [{ placeId: 'con', ate: [{ verb: '喝' }] }] }, /ate\[0\]/],
+    ['trip.choices 坏条目', { trips: [{ placeId: 'con', choices: [{ event: '事件' }] }] }, /choices\[0\]/],
+    ['trip.timeline 非法 kind', { trips: [{ placeId: 'con', timeline: [{ kind: 'bogus', text: '文本' }] }] }, /timeline\[0\]/],
+    ['trip.storyProgress 含坏条目', { trips: [{ placeId: 'con', storyProgress: [{ packId: 'ok' }] }] }, /storyProgress/],
+    ['trip.storyRun 缺标题', { trips: [{ placeId: 'con', storyRun: { packId: 's1', revision: 'r1' } }] }, /storyRun/],
+    ['trip.storyRun.checkpoints 缺 nodeId', { trips: [{ placeId: 'con', storyRun: { packId: 's1', revision: 'r1', title: '题', checkpoints: [{ id: 'c1' }] } }] }, /checkpoints\[0\]/],
+    ['trip.storyRun.free.log 缺 narration', { trips: [{ placeId: 'con', storyRun: { packId: 's1', revision: 'r1', title: '题', free: { log: [{ turn: 1 }] } } }] }, /free\.log\[0\]/],
+    ['trip.storyRun.free.facts 非对象', { trips: [{ placeId: 'con', storyRun: { packId: 's1', revision: 'r1', title: '题', free: { facts: [] } } }] }, /free\.facts/],
+    ['trip.storyRun.party 缺 who', { trips: [{ placeId: 'con', storyRun: { packId: 's1', revision: 'r1', title: '题', party: [{}] } }] }, /party\[0\]/],
+    ['keepsakeTrips 非数组', { trips: [], keepsakeTrips: {} }, /keepsakeTrips/],
+    ['keepsakeTrips 缺 placeId', { trips: [], keepsakeTrips: [{ placeName: '公园' }] }, /keepsakeTrips\[0\]/],
+    ['exploration 非法对象', { trips: [], exploration: {} }, /exploration/],
+    ['exploration 缺 placeId', { trips: [], exploration: [{ placeName: '漫展' }] }, /exploration\[0\]/],
+    ['exploration.areaCounts 非对象', { trips: [], exploration: [{ placeId: 'con', areaCounts: [] }] }, /areaCounts/],
+    ['storyCanon 非数组', { trips: [], storyCanon: {} }, /storyCanon/],
+    ['storyCanon 非法 packId', { trips: [], storyCanon: [{ packId: 'BAD ID', runId: 'r1', revision: 'v1', endingNodeId: 'e1' }] }, /storyCanon\[0\]/],
+    ['storyCanon 缺结局', { trips: [], storyCanon: [{ packId: 'ok', runId: 'r1', revision: 'v1' }] }, /storyCanon\[0\]/],
+    ['wishes 非数组', { trips: [], wishes: 'bad' }, /wishes/],
+    ['wishes 非 visit 缺 target', { trips: [], wishes: [{ placeId: 'con', placeName: '漫展', type: 'area', target: '' }] }, /wishes\[0\]/],
+    ['trash 非数组', { trips: [], trash: {} }, /trash/],
+    ['trash.trip 缺 placeId', { trips: [], trash: [{ id: 'tr1', trip: { placeName: '公园' } }] }, /trash\[0\]\.trip/],
+    ['session 缺 placeId', { trips: [], session: { placeName: '漫展' } }, /session/],
+    ['session.pendingChoice 空选项', { trips: [], session: { placeId: 'con', pendingChoice: { id: 'c1', event: 'e', options: [] } } }, /pendingChoice/],
+    ['draft 坏结构', { trips: [], draft: 'bad' }, /draft/],
+    ['route 无效', { trips: [], route: { id: 'r1', stops: [{ placeId: 'con', placeName: '漫展' }] } }, /route/],
+    ['routes 含坏项', { trips: [], routes: [validRoute, {}] }, /routes\[1\]/],
+    ['party 缺 who', { trips: [], party: [{ tag: '朋友' }] }, /party\[0\]/],
+    ['tripSeq 负数', { trips: [], tripSeq: -1 }, /tripSeq/],
+    ['routeSeq 小数', { trips: [], routeSeq: 1.5 }, /routeSeq/],
+    ['notices 非对象', { trips: [], notices: [] }, /notices/],
+    ['storyReceipts 非数组', { trips: [], storyReceipts: {} }, /storyReceipts/],
+  ];
+  for (const [label, raw, pattern] of cases) {
+    const reason = inspectStateFile(raw);
+    assert.equal(typeof reason, 'string', `${label} 应当返回错误原因`);
+    assert.match(reason, pattern, `${label}: 实际原因 ${reason}`);
+  }
+});
+
+test('当前进度与检查点保留有效的触发记录，兼容未记录触发节点的旧档', () => {
+  const cursor = { packId: 'story', revision: 'v1', nodeId: 'start', options: [], done: false };
+  const triggered = Array.from({ length: 17 }, (_, i) => 'node-' + i);
+  for (const extra of [{}, { triggered: [] }, { triggered }]) {
+    const progress = [{ ...cursor, ...extra }];
+    const state = { trips: [{
+      placeId: 'park', storyProgress: progress,
+      storyRun: { packId: 'story', revision: 'v1', title: '旅程', checkpoints: [{ id: 'cp', nodeId: 'start', progress }] },
+    }] };
+    assert.equal(inspectStateFile(state), null);
+    const trip = normalizeState(state, '2026-12-14').trips[0];
+    for (const items of [trip.storyProgress, trip.storyRun.checkpoints[0].progress]) {
+      assert.deepEqual(items[0].triggered ?? [], extra.triggered ?? []);
+    }
+  }
+});
+
+test('触发记录中的非法节点不能被静默过滤，错误指出具体的数组下标', () => {
+  for (const invalid of [null, 42, '', 'invalid id', { id: 'n' }]) {
+    const entry = { packId: 'story', revision: 'v1', nodeId: 'start', options: [], done: false, triggered: ['start', invalid] };
+    const state = { trips: [], draft: { placeId: 'park', storyProgress: [entry] } };
+    assert.match(inspectStateFile(state), /draft\.storyProgress\[0\]\.triggered\[1\]/);
+  }
+});
+
+test('inspectStateFile：子字段合法缺省、双人/非正史标记、null 时间戳与结构合法的过期 storyReceipts 均通过', () => {
+  const now = at('2026-11-15T14:00:00+08:00');
+  const expiredAt = now - 30 * 24 * 60 * 60 * 1000;
+
+  // 旧档缺省：缺失 participation / canonical / times / progress / facts / leftAt / storyReceipts
+  const legacyMissing = {
+    day: '2026-11-15',
+    session: {
+      placeId: 'con',
+      storyRun: {
+        packId: 'story_1',
+        revision: 'r1',
+        title: '旧故事',
+        checkpoints: [{ id: 'cp1', nodeId: 'n1' }],
+        free: { turn: 1, log: [{ narration: '旧自由日志' }] },
+      },
+    },
+    trips: [{
+      placeId: 'con',
+      storyRun: { packId: 'story_1', revision: 'r1', title: '旧故事' },
+    }],
+    collection: [{ placeId: 'con', name: '吧唧' }],
+  };
+  assert.equal(inspectStateFile(legacyMissing), null);
+
+  // 合法现代对照：canonical: false、participation: 'duo'、timeline[0].at: null、route.startedAt: null、30天前过期回执
+  const expiredReceipt = {
+    key: 'a'.repeat(43),
+    digest: 'b'.repeat(43),
+    at: expiredAt,
+    action: 'choose',
+    actor: 'joint',
+    runId: 'run-old-1',
+    stepId: 'step-1',
+    revision: 'rev1',
+    turn: 2,
+    votes: [{ actor: 'owner', option: 'rail' }, { actor: 'fish', option: 'rail' }],
+  };
+  const validControls = {
+    day: '2026-11-15',
+    notices: { freeDefaultOn: true },
+    session: {
+      id: 's-duo',
+      placeId: 'con',
+      enteredAt: now - 60000,
+      lastAt: now - 30000,
+      storyRun: {
+        packId: 'duo_1',
+        revision: 'rev1',
+        title: '双人故事',
+        participation: 'duo',
+        budget: { steps: 2, calls: 1, attemptStep: '', attempts: 0, segment: 0 },
+        dmBudget: { calls: 1, attemptStep: '', attempts: 1, knownUsageCalls: 1, unknownUsageCalls: 0, inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      },
+      pendingChoice: {
+        id: 'c1',
+        event: '共同决定',
+        actor: 'joint',
+        options: [{ id: 'rail', label: '看栏杆' }, { id: 'bench', label: '坐长椅' }],
+      },
+    },
+    trips: [{
+      id: 't-branch',
+      placeId: 'con',
+      enteredAt: now - 3600000,
+      leftAt: now - 1800000,
+      favorite: false,
+      timeline: [{ kind: 'event', text: '路过摊位', at: null }],
+      storyRun: {
+        packId: 'story_1',
+        revision: 'rev1',
+        title: '支线故事',
+        canonical: false,
+        checkpoints: [{ id: 'cp1', nodeId: 'n1', progress: [] }],
+        free: { turn: 1, facts: { item: '卡片' }, flags: { ok: true }, counters: { clue: 3 }, log: [{ narration: '桌上有一张卡片。' }] },
+      },
+    }],
+    collection: [{ placeId: 'con', name: '吧唧', times: 3, tripIds: ['t-branch'] }],
+    exploration: [{ placeId: 'con', areas: ['a'], areaCounts: { a: 2 } }],
+    route: {
+      id: 'route-1',
+      stops: [{ placeId: 'con', placeName: '漫展' }, { placeId: 'park', placeName: '公园' }],
+      startedAt: null,
+      status: 'planned',
+    },
+    wishes: [{ placeId: 'con', placeName: '漫展', type: 'visit', target: '', status: 'paused' }],
+    trash: [{ id: 'tr1', from: 'keepsakeTrips', deletedAt: now - 1000, trip: { placeId: 'park' } }],
+    storyReceipts: [expiredReceipt],
+  };
+  assert.equal(inspectStateFile(validControls), null);
+  const normalized = normalizeState(validControls, '2026-11-15', now, 90, TZ);
+  assert.deepEqual(normalized.storyReceipts, [], '结构合法的过期 storyReceipts 应正常裁剪');
+});
+
+test('inspectStateFile：识别权限、正史、计数、时间戳、自由槽位、回执及同类子字段损坏并返回精确路径', async (t) => {
+  const validReceipt = {
+    key: 'a'.repeat(43),
+    digest: 'b'.repeat(43),
+    at: at('2026-11-15T13:00:00+08:00'),
+    action: 'move',
+    actor: 'owner',
+    runId: 'run-1',
+  };
+  const validRoute = {
+    id: 'r1',
+    stops: [{ placeId: 'con', placeName: '漫展' }, { placeId: 'park', placeName: '公园' }],
+  };
+  const cases = [
+    ['session.storyRun.participation 非字符串数字', {
+      trips: [],
+      session: { placeId: 'con', storyRun: { packId: 's1', revision: 'r1', title: '题', participation: 42 } },
+    }, /session\.storyRun\.participation/],
+    ['session.storyRun.participation 未知枚举', {
+      trips: [],
+      session: { placeId: 'con', storyRun: { packId: 's1', revision: 'r1', title: '题', participation: 'invalid' } },
+    }, /session\.storyRun\.participation/],
+    ['trips[0].storyRun.canonical 字符串 false', {
+      trips: [{ placeId: 'con', storyRun: { packId: 's1', revision: 'r1', title: '题', canonical: 'false' } }],
+    }, /trips\[0\]\.storyRun\.canonical/],
+    ['collection[0].times 为对象', {
+      trips: [],
+      collection: [{ placeId: 'con', name: '吧唧', times: { old: 9 } }],
+    }, /collection\[0\]\.times/],
+    ['trips[0].storyRun.checkpoints[0].progress 为对象', {
+      trips: [{
+        placeId: 'con',
+        storyRun: { packId: 's1', revision: 'r1', title: '题', checkpoints: [{ id: 'cp1', nodeId: 'n1', progress: { old: 1 } }] },
+      }],
+    }, /trips\[0\]\.storyRun\.checkpoints\[0\]\.progress/],
+    ['trips[0].storyRun.free.facts 值非字符串', {
+      trips: [{
+        placeId: 'con',
+        storyRun: { packId: 's1', revision: 'r1', title: '题', free: { facts: { item: { value: '卡片' } } } },
+      }],
+    }, /trips\[0\]\.storyRun\.free\.facts/],
+    ['trips[0].storyRun.free.flags 值非布尔', {
+      trips: [{
+        placeId: 'con',
+        storyRun: { packId: 's1', revision: 'r1', title: '题', free: { flags: { ok: 'true' } } },
+      }],
+    }, /trips\[0\]\.storyRun\.free\.flags/],
+    ['trips[0].storyRun.free.counters 值非整数', {
+      trips: [{
+        placeId: 'con',
+        storyRun: { packId: 's1', revision: 'r1', title: '题', free: { counters: { clue: '3' } } },
+      }],
+    }, /trips\[0\]\.storyRun\.free\.counters/],
+    ['trips[0].leftAt 为对象', {
+      trips: [{ placeId: 'con', leftAt: { old: 100 } }],
+    }, /trips\[0\]\.leftAt/],
+    ['trips[0].enteredAt 为对象', {
+      trips: [{ placeId: 'con', enteredAt: { old: 1 } }],
+    }, /trips\[0\]\.enteredAt/],
+    ['trips[0].favorite 为字符串', {
+      trips: [{ placeId: 'con', favorite: 'true' }],
+    }, /trips\[0\]\.favorite/],
+    ['storyReceipts[0] key 非法', {
+      trips: [],
+      storyReceipts: [{ ...validReceipt, key: 'bad' }],
+    }, /storyReceipts\[0\]/],
+    ['storyReceipts[0] digest 非法', {
+      trips: [],
+      storyReceipts: [{ ...validReceipt, digest: 'short' }],
+    }, /storyReceipts\[0\]/],
+    ['storyReceipts[0] at 为对象', {
+      trips: [],
+      storyReceipts: [{ ...validReceipt, at: { old: 1 } }],
+    }, /storyReceipts\[0\]/],
+    ['storyReceipts[0] 未知 action', {
+      trips: [],
+      storyReceipts: [{ ...validReceipt, action: 'unknown' }],
+    }, /storyReceipts\[0\]/],
+    ['storyReceipts[0] 未知 actor', {
+      trips: [],
+      storyReceipts: [{ ...validReceipt, actor: 'stranger' }],
+    }, /storyReceipts\[0\]/],
+    ['storyReceipts[0] turn 非整数', {
+      trips: [],
+      storyReceipts: [{ ...validReceipt, action: 'say', turn: '3' }],
+    }, /storyReceipts\[0\]/],
+    ['storyReceipts[0] votes 结构损坏', {
+      trips: [],
+      storyReceipts: [{ ...validReceipt, action: 'choose', actor: 'joint', votes: [{ actor: 'bad', option: 123 }] }],
+    }, /storyReceipts\[0\]/],
+    ['exploration[0].areaCounts 值非计数', {
+      trips: [],
+      exploration: [{ placeId: 'con', areaCounts: { a: { n: 1 } } }],
+    }, /exploration\[0\]\.areaCounts/],
+    ['wishes[0].status 非法枚举', {
+      trips: [],
+      wishes: [{ placeId: 'con', placeName: '漫展', type: 'visit', target: '', status: 'bad' }],
+    }, /wishes\[0\]\.status/],
+    ['route.status 非法枚举', {
+      trips: [],
+      route: { ...validRoute, status: 'bad' },
+    }, /route\.status/],
+    ['trash[0].from 非法枚举', {
+      trips: [],
+      trash: [{ id: 'tr1', from: 'bad', deletedAt: 1, trip: { placeId: 'con' } }],
+    }, /trash\[0\]\.from/],
+    ['session.pendingChoice.actor 为数字', {
+      trips: [],
+      session: { placeId: 'con', pendingChoice: { id: 'c1', event: '抉择', options: [{ id: 'a', label: '继续' }], actor: 99 } },
+    }, /session\.pendingChoice\.actor/],
+    ['trips[0].storyRun.budget.steps 非整数', {
+      trips: [{ placeId: 'con', storyRun: { packId: 's1', revision: 'r1', title: '题', budget: { steps: '3' } } }],
+    }, /trips\[0\]\.storyRun\.budget/],
+    ['trips[0].storyRun.dmBudget.calls 为对象', {
+      trips: [{ placeId: 'con', storyRun: { packId: 's1', revision: 'r1', title: '题', dmBudget: { calls: {} } } }],
+    }, /trips\[0\]\.storyRun\.dmBudget/],
+    ['notices.freeDefaultOn 非布尔', {
+      trips: [],
+      notices: { freeDefaultOn: 'yes' },
+    }, /notices\.freeDefaultOn/],
+  ];
+
+  for (const [label, raw, pattern] of cases) {
+    await t.test(label, () => {
+      const reason = inspectStateFile(raw);
+      assert.equal(typeof reason, 'string', `${label} 应当返回错误原因`);
+      assert.match(reason, pattern, `${label}: 实际原因 ${reason}`);
+    });
+  }
 });

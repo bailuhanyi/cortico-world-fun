@@ -94,7 +94,7 @@ export function freeTripView(outing, row, venue, isDraft, freeTurnLimit) {
   const maxTurns = effectiveMaxTurns(row.pack, freeTurnLimit);
   const turnsLeft = freeTurnsLeft(free, maxTurns);
   const canContinue = freeCanContinue(free, maxTurns);
-  let step = isDraft ? 'say' : free.ended ? 'close' : 'say';
+  let step = isDraft ? 'resume' : free.ended ? 'close' : 'say';
   let blocked = '';
   if (!row.enabled || !venue) { blocked = '故事版本、启用状态或绑定地点已变更。可以按已发生的记录回家。'; step = 'blocked'; }
   const goalProgress = (setting.goals ?? []).filter((goal) => evaluateWhen(goal.when, free));

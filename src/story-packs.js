@@ -590,6 +590,21 @@ function progressId(value) {
   return typeof value === 'string' && ID_RE.test(value) ? value : null;
 }
 
+/** 存档读取时先检查触发记录，避免容错整理在不减少进度条数的情况下丢失节点。 */
+export function inspectStoryProgress(raw, path) {
+  if (!Array.isArray(raw) || normalizeStoryProgress(raw).length !== raw.length) {
+    return `${path} 包含无效记录`;
+  }
+  for (const [i, entry] of raw.entries()) {
+    if (entry.triggered === undefined) continue;
+    const field = `${path}[${i}].triggered`;
+    if (!Array.isArray(entry.triggered)) return `${field} 不是数组`;
+    const invalid = entry.triggered.findIndex((id) => !progressId(id));
+    if (invalid !== -1) return `${field}[${invalid}] 节点 ID 无效`;
+  }
+  return null;
+}
+
 /** Keep only the small JSON-safe cursor snapshots needed to resume a story. */
 export function normalizeStoryProgress(raw) {
   if (!Array.isArray(raw)) return [];
@@ -617,7 +632,8 @@ export function normalizeStoryProgress(raw) {
     if (invalidOptions || new Set(options.map((option) => option.id)).size !== options.length) continue;
     if (waitingChoiceId && (options.length < 2 || options.length > 4 || item.done)) continue;
     if (!waitingChoiceId && options.length) continue;
-    const triggered = Array.isArray(item.triggered) ? [...new Set(item.triggered.filter((id) => typeof id === 'string' && ID_RE.test(id)))].slice(0, 16) : [];
+    // 自定义故事可超过默认的 16 个节点，已经触发的节点在重启后仍用于解锁资料。
+    const triggered = Array.isArray(item.triggered) ? [...new Set(item.triggered.filter(progressId))] : [];
     out.push({ packId, revision, nodeId, waitingChoiceId, options, done: item.done, ...(triggered.length ? { triggered } : {}) });
   }
   return out;

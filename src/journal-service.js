@@ -1,3 +1,4 @@
+import { outingSummary } from './outing-summary.js';
 import { ID, text } from './config.js';
 import { findVenue } from './venues.js';
 import { dayPhrase, historyFor } from './memories.js';
@@ -179,7 +180,13 @@ export class JournalService {
       lines.push(`正在逛：${tripSummary(session)}。`);
       if (session.pendingChoice) lines.push(this.#ctx.storyChoiceHint(session.pendingChoice));
     }
-    if (draft) { lines.push(this.#ctx.draftHint(draft), `已有记录：${tripSummary(draft)}。`); if (draft.pendingChoice) lines.push(this.#ctx.storyChoiceHint(draft.pendingChoice)); }
+    if (draft) {
+      const hint = this.#ctx.draftHint(draft);
+      const summary = `已有记录：${tripSummary(draft)}。`;
+      lines.push(hint);
+      if (!hint.includes(summary)) lines.push(summary);
+      if (draft.pendingChoice) lines.push(this.#ctx.storyChoiceHint(draft.pendingChoice));
+    }
     if (trips.length) {
       lines.push('去过的地方：');
       for (const t of trips) {
@@ -220,6 +227,11 @@ export class JournalService {
     return { text: result.kept ? `已珍藏「${result.trip.placeName}」这一趟，之后仍可在纪念册查看。` : `已取消珍藏「${result.trip.placeName}」这一趟；近期纪念册中的记录不受影响。` };
   }
 
+  /** 珍藏柜和工具共用长期收藏账本。 */
+  souvenirRack(trips = this.savedTrips()) {
+    return collectSouvenirs(trips, this.#ctx.getTimezone(), this.#ctx.getState()?.collection);
+  }
+
   shelfTool(args) {
     const places = this.#ctx.places();
     const want = typeof args?.place === 'string' ? args.place.trim() : '';
@@ -236,13 +248,12 @@ export class JournalService {
     }
 
     const trips = this.savedTrips();
-    const allMemories = trips;
-    const rack = collectSouvenirs(allMemories, this.#ctx.getTimezone(), this.#ctx.getState().collection);
+    const rack = this.souvenirRack(trips);
     const target = only ? rack.byPlace.find((p) => p.placeId === only.id) : null;
 
     const lines = [];
     if (only) {
-      const prog = progressFor(only, allMemories, this.#ctx.getState().collection, this.#ctx.getState().exploration);
+      const prog = progressFor(only, trips, this.#ctx.getState().collection, this.#ctx.getState().exploration);
       lines.push('进度按当前场所清单统计；移除或改名的旧项目仍保留在回忆中。');
       const group = target;
       lines.push(`${only.name}的架子（去过 ${prog.visits} 次）：`);
@@ -364,6 +375,7 @@ export class JournalService {
       visitedAreaCount: trips.reduce((n, t) => n + t.visited.length, 0),
       mostVisited,
       trips,
+      current: outingSummary({ session, draft, route: st.route }),
       session: session ? { placeName: session.placeName, summary: tripSummary(session) } : null,
       draft: draft ? { placeName: draft.placeName, summary: tripSummary(draft) } : null,
     };
@@ -377,21 +389,13 @@ export class JournalService {
   /**
    * 「纪念品架」面板：跨趟归集的收藏 + 每处的集齐进度。
    *
-   * 只读、幂等、不写盘（和 book / places 同一套契约）。数据全部从 `trips`
-   * 现算，所以面板永远和纪念册一致，不会出现「架子上有、册子里没有」。
+   * 只读。账本保留累计数量，详细回忆仅关联仍保留的行程。
    */
   shelfData() {
     const now = this.#ctx.now();
     const st = this.#ctx.getState() ?? newState(dayIn(this.#ctx.getTimezone(), now));
     const trips = this.savedTrips();
-    const allMemories = trips;
-    const rack = collectSouvenirs(allMemories, this.#ctx.getTimezone(), st.collection);
-    const detailMemories = new Map(allMemories.map((t) => [t.id, t]));
-    for (const item of rack.items) {
-      item.memories = (st.collection ?? []).find((x) => x.key === item.key)?.tripIds
-        ?.map((id) => detailMemories.get(id)).filter(Boolean).map((t) => ({ id: t.id, day: tripDay(t, this.#ctx.getTimezone()), summary: tripSummary(t), note: t.note, company: t.company })) ?? item.memories;
-      if (item.memories.length < item.times) item.archivedCount = item.times - item.memories.length;
-    }
+    const rack = this.souvenirRack(trips);
     const places = this.#ctx.places();
 
     // 每一处都给进度：面板上按「去过但没逛遍」排前面，没去过的排最后。

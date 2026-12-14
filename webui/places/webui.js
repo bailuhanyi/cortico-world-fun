@@ -127,6 +127,8 @@ export function mountPlaces(ctx) {
   let browseFilter = { text: '', kind: '', quick: '', chips: [] };
   // 列表 / 卡片是显式切换；宿主给的面板存储（ctx.memo）能记住上次选择。
   let browseMode = ctx.memo?.get('fpl-browse-view', 'list') === 'grid' ? 'grid' : 'list';
+  let pasteOpen = false;
+  let pasteDraft = '';
   /** 列表封面缩略图：id → data URL（或 null，表示这处没有可用封面）。 */
   const coverCache = new Map();
   let detailId;
@@ -344,12 +346,16 @@ export function mountPlaces(ctx) {
     }, { class: 'fpl-viewtoggle', 'aria-pressed': 'false' });
     const importFile = node('input', { type: 'file', accept: '.json,.png,application/json,image/png', hidden: true, 'aria-label': '导入地点 JSON 或 PNG 地点卡' });
     const importButton = button('导入地点卡', () => importFile.click(), { class: 'fpl-import' });
-    const importPlace = async (input) => {
+    const importPlace = async (input, { fromPaste = false } = {}) => {
       const result = await call('create', { input, revision: snapshot?.revision });
       if (!live()) return;
-      accept(result); tell(`已导入地点「${input.name}」。`); render();
+      accept(result);
+      if (fromPaste) { pasteOpen = false; pasteDraft = ''; }
+      tell(`已导入地点「${input.name}」。`); render();
     };
-    const pasteText = node('textarea', { rows: 8, 'aria-label': '地点 JSON 或地点草稿', placeholder: '{ "name": "河畔书店", "desc": "窗边总有阳光。", "areas": ["阅读区"] }', spellcheck: 'false' });
+    const pasteText = node('textarea', { rows: 8, 'aria-label': '地点 JSON 或地点草稿', placeholder: '{ "name": "河畔书店", "desc": "窗边总有阳光。", "areas": ["阅读区"] }', spellcheck: 'false' }, pasteDraft);
+    pasteText.value = pasteDraft;
+    pasteText.addEventListener('input', () => { pasteDraft = pasteText.value; });
     const pasteEdit = node('div', { role: 'tabpanel', id: 'fpl-paste-edit', 'aria-labelledby': 'fpl-tab-edit' },
       field('地点 JSON 或地点草稿', pasteText, '支持 little-world 地点卡（取第一个地点）、单个地点对象或 { "place": { … } }。'));
     const pastePreview = node('div', { class: 'fpl-stack', role: 'tabpanel', id: 'fpl-paste-preview', 'aria-labelledby': 'fpl-tab-preview', 'aria-live': 'polite' });
@@ -386,19 +392,29 @@ export function mountPlaces(ctx) {
     showPasteTab(false);
     const pastePanel = node('section', { class: 'fpl-card fpl-stack fpl-paste', 'aria-label': '粘贴导入地点' },
       pasteTabs, pasteEdit, pastePreview,
-      row(button('直接导入', () => void run(() => importPlace(parsePlace(pasteText.value)), { write: true }), { class: 'fpl-primary' }),
+      row(button('直接导入', () => void run(() => importPlace(parsePlace(pasteText.value), { fromPaste: true }), { write: true }), { class: 'fpl-primary' }),
         button('填入新建表单', () => void run(async () => {
           const draft = parsePlace(pasteText.value);
+          pasteOpen = false;
+          pasteDraft = '';
           go('create', draft);
           tell('已填入新建表单，微调后点击「添加地点」保存。');
         })),
-        button('取消粘贴', () => { pastePanel.hidden = true; pasteButton.setAttribute('aria-expanded', 'false'); pasteButton.focus(); })));
-    pastePanel.hidden = true;
+        button('取消粘贴', () => {
+          pasteOpen = false;
+          pasteDraft = '';
+          pasteText.value = '';
+          pastePanel.hidden = true;
+          pasteButton.setAttribute('aria-expanded', 'false');
+          pasteButton.focus();
+        })));
+    pastePanel.hidden = !pasteOpen;
     const pasteButton = button('粘贴导入', () => {
-      pastePanel.hidden = !pastePanel.hidden;
-      pasteButton.setAttribute('aria-expanded', String(!pastePanel.hidden));
-      if (!pastePanel.hidden) { showPasteTab(false); pasteText.focus(); }
-    }, { class: 'fpl-import', 'aria-expanded': 'false' });
+      pasteOpen = !pasteOpen;
+      pastePanel.hidden = !pasteOpen;
+      pasteButton.setAttribute('aria-expanded', String(pasteOpen));
+      if (pasteOpen) { showPasteTab(false); pasteText.focus(); }
+    }, { class: 'fpl-import', 'aria-expanded': String(pasteOpen) });
     importFile.addEventListener('change', () => {
       const file = importFile.files?.[0]; importFile.value = '';
       if (!file) return;
@@ -937,7 +953,8 @@ export function mountPlaces(ctx) {
     if (busy) lock(true);
     if (focusAfterRender) { focusAfterRender = false; main.querySelector('h3')?.focus(); }
   }
-  async function refresh() {
+  async function refresh({ passive = false } = {}) {
+    if (passive && (busy || ['create', 'edit', 'cover', 'settings', 'migration'].includes(view) || pasteOpen || pasteDraft.trim())) return;
     await run(async () => {
       await refreshSnapshot();
       if (!live()) return;

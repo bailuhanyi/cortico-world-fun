@@ -168,6 +168,27 @@ function harness(handler, initial = snapshot()) {
   return { ctx, calls, current, env, aborter };
 }
 
+test('未完故事在待选项和自由模式下都有恢复入口，查看不自动推进', async () => {
+  for (const mode of ['static', 'free']) {
+    const initial = snapshot();
+    Object.assign(initial.trip, { state: 'draft', step: 'resume', mode });
+    if (mode === 'free') initial.trip.pending = null;
+    const h = harness(undefined, initial);
+    globalThis.document = h.env.document; globalThis.window = h.env.window;
+    const root = document.createElement('div');
+    const mounted = mountPanel(root, h.ctx); await flush();
+    const control = (key) => root.querySelector('[data-focus="' + key + '"]');
+    assert.equal(control('start-letter'), null);
+    control('stories-continue').click();
+    assert.ok(control('resume') && control('close-early'));
+    assert.equal(control('option-follow'), null);
+    assert.ok(!h.calls.some(({ method }) => method === 'resume'));
+    control('resume').click(); await flush();
+    assert.deepEqual(h.calls.find(({ method }) => method === 'resume').payload, { tripId: 'trip-1', stamp: 'stamp-1' });
+    mounted.dispose();
+  }
+});
+
 test('main-chat autonomy refreshes without running host autoplay RPCs', async () => {
   const initial = snapshot();
   initial.autonomy = { available: true, driver: 'main-chat', enabled: false, remaining: 8, token: null };
@@ -1299,4 +1320,168 @@ test('R1/R2 English copy covers the advanced page, auto-image switch and where t
   assert.equal(h.control('save').textContent, 'Save settings');
   assert.match(h.root.textContent, /Auto images/);
   h.mounted.dispose();
+});
+
+test('故事首页在普通出游进行中与暂停时不误报「此刻 · 在家」，并给出准确状态与指引', async () => {
+  const cases = [
+    {
+      name: 'active-outing',
+      setup: (initial) => {
+        initial.trip = null;
+        initial.current = {
+          kind: 'outing',
+          paused: false,
+          placeName: '海洋馆',
+          hint: '「海洋馆」有一趟进行中的普通出游，请在「自己去逛 → 此刻去逛」继续或回家收好。',
+        };
+        initial.conflict = initial.current.hint;
+      },
+      status: '旅途进行中',
+      tag: '住所 · 普通出游中',
+      sceneDesc: '当前正在外面出游，这里仅展示住所插画。',
+      heading: '正在「海洋馆」普通出游',
+      bodyMatch: /自己去逛 → 此刻去逛/,
+      actionLabel: '查看作品库',
+      primary: false,
+    },
+    {
+      name: 'paused-outing',
+      setup: (initial) => {
+        initial.trip = null;
+        initial.current = {
+          kind: 'outing',
+          paused: true,
+          placeName: '海洋馆',
+        };
+      },
+      status: '等待继续',
+      tag: '住所 · 普通出游未完',
+      sceneDesc: '外面还有一趟未完的出游，这里仅展示住所插画。',
+      heading: '「海洋馆」有未完的普通出游',
+      bodyMatch: /请回到「自己去逛 → 此刻去逛」恢复或按已有记录回家。/,
+      actionLabel: '查看作品库',
+      primary: false,
+    },
+    {
+      name: 'pending-route',
+      setup: (initial) => {
+        initial.trip = null;
+        initial.current = {
+          kind: 'route',
+          placeName: '植物园',
+          hint: '旧联程下一站是「植物园」。请在「自己去逛 → 此刻去逛」选择地点。',
+        };
+        initial.conflict = initial.current.hint;
+      },
+      status: '旧联程待续',
+      tag: '住所 · 旧联程待续',
+      heading: '有一条旧联程还没走完',
+      bodyMatch: /植物园/,
+      actionLabel: '看看地点与故事',
+      primary: false,
+    },
+  ];
+  for (const item of cases) {
+    const initial = snapshot();
+    item.setup(initial);
+    const h = harness(null, initial);
+    globalThis.document = h.env.document; globalThis.window = h.env.window;
+    const root = document.createElement('div');
+    const mounted = mountPanel(root, h.ctx); await flush();
+    root.querySelector('[data-focus="nav-home"]').click();
+    const hero = root.querySelector('article.sw-card');
+    assert.ok(hero, item.name);
+    assert.equal(hero.querySelector('.sw-scene').getAttribute('data-resource-slot'), 'home-day', item.name);
+    assert.equal(hero.querySelector('.sw-scene-tag').textContent, item.tag, item.name);
+    if (item.sceneDesc) assert.equal(hero.querySelector('.sw-scene-label').querySelector('p').textContent, item.sceneDesc, item.name);
+    assert.equal(root.querySelector('.sw-status').textContent, item.status, item.name);
+    const caption = hero.querySelector('.sw-home-caption');
+    assert.equal(caption.querySelector('strong').textContent, item.heading, item.name);
+    assert.match(caption.querySelector('p').textContent, item.bodyMatch, item.name);
+    assert.doesNotMatch(hero.textContent, /此刻 · 在家|今天，想去哪里走走/, item.name);
+    const btn = caption.querySelector('[data-focus="home-primary"]');
+    assert.ok(btn, item.name);
+    assert.equal(btn.textContent, item.actionLabel, item.name);
+    assert.equal(btn.className.includes('sw-btn-primary'), item.primary, item.name);
+    assert.equal(root.querySelector('[data-focus="start-letter"]'), null, item.name);
+    btn.click();
+    assert.equal(root.querySelector('[data-focus="nav-stories"]').getAttribute('aria-current'), 'page', item.name);
+    mounted.dispose();
+  }
+});
+
+test('故事首页在故事进行中、故事暂停与真正空闲时各自显示对应标签、文案和顶栏状态', async () => {
+  const cases = [
+    {
+      name: 'active-story',
+      setup: (initial) => {
+        initial.trip.state = 'active';
+        delete initial.current;
+      },
+      status: '旅途进行中',
+      tag: '住所 · 故事进行中',
+      heading: '故事正在进行中',
+      body: '傍晚溪边 · 旧木桥',
+      actionLabel: '继续这趟故事',
+      primary: true,
+      targetTab: 'nav-play',
+    },
+    {
+      name: 'paused-story',
+      setup: (initial) => {
+        initial.trip.state = 'draft';
+        initial.trip.step = 'resume';
+        delete initial.current;
+      },
+      status: '等待继续',
+      tag: '住所 · 故事等待继续',
+      heading: '上次的故事，还在这里',
+      body: '傍晚溪边 · 旧木桥',
+      actionLabel: '继续这趟故事',
+      primary: true,
+      targetTab: 'nav-play',
+    },
+    {
+      name: 'idle-home',
+      setup: (initial) => {
+        initial.trip = null;
+        initial.current = null;
+        delete initial.conflict;
+      },
+      status: '欢迎回家',
+      tag: '此刻 · 在家',
+      heading: '今天，想去哪里走走？',
+      body: '选一个地方，亲自出发；也可以让鱼自己走一趟。',
+      actionLabel: '看看地点与故事',
+      primary: true,
+      targetTab: 'nav-stories',
+    },
+  ];
+  for (const item of cases) {
+    const initial = snapshot();
+    item.setup(initial);
+    const h = harness(null, initial);
+    globalThis.document = h.env.document; globalThis.window = h.env.window;
+    const root = document.createElement('div');
+    const mounted = mountPanel(root, h.ctx); await flush();
+    root.querySelector('[data-focus="nav-home"]').click();
+    const hero = root.querySelector('article.sw-card');
+    assert.equal(hero.querySelector('.sw-scene').getAttribute('data-resource-slot'), 'home-day', item.name);
+    assert.equal(hero.querySelector('.sw-scene-tag').textContent, item.tag, item.name);
+    if (item.sceneDesc) assert.equal(hero.querySelector('.sw-scene-label').querySelector('p').textContent, item.sceneDesc, item.name);
+    assert.equal(root.querySelector('.sw-status').textContent, item.status, item.name);
+    const caption = hero.querySelector('.sw-home-caption');
+    assert.equal(caption.querySelector('strong').textContent, item.heading, item.name);
+    assert.equal(caption.querySelector('p').textContent, item.body, item.name);
+    const btn = caption.querySelector('[data-focus="home-primary"]');
+    assert.ok(btn, item.name);
+    assert.equal(btn.textContent, item.actionLabel, item.name);
+    assert.equal(btn.className.includes('sw-btn-primary'), item.primary, item.name);
+    if (item.name !== 'idle-home') {
+      assert.doesNotMatch(hero.textContent, /此刻 · 在家|今天，想去哪里走走/, item.name);
+    }
+    btn.click();
+    assert.equal(root.querySelector(`[data-focus="${item.targetTab}"]`).getAttribute('aria-current'), 'page', item.name);
+    mounted.dispose();
+  }
 });

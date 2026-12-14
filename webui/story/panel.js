@@ -253,7 +253,7 @@ export function mountPanel(root, ctx) {
   function storyCard(story, state, compact = false) {
     const snapshot = state.snapshot;
     const playable = story.available;
-    const blockedByTrip = Boolean(snapshot.trip) || Boolean(conflict(snapshot));
+    const blockedByTrip = Boolean(snapshot.trip) || Boolean(conflict(snapshot)) || Boolean(snapshot.current?.kind);
     const card = createCard({ className: 'sw-card sw-story-card' });
     card.append(scene(null, text(story.placeName, '故事地点'), '', { location: story.locationArt, tag: t.storyEnabled }));
     const info = node('div', { class: 'sw-story-info' },
@@ -270,22 +270,97 @@ export function mountPanel(root, ctx) {
       list(story.metadata.requirements).length ? note(`能力要求：${story.metadata.requirements.join('；')}`) : note('能力要求：无额外要求'));
     else info.append(note('作者与类型未标注 · 单人 · 时长未知'));
     if (story.problem) info.append(note(text(story.problem)));
-    const primary = button(blockedByTrip ? t.storyContinue : t.storyStart, () => blockedByTrip ? navigate('play') : startStory(story),
-      { icon: 'arrow', primary: true, disabled: blockedByTrip ? !snapshot.trip : !playable || !canAct(state), key: `start-${story.id}` });
+    const primary = blockedByTrip ? null : button(t.storyStart, () => startStory(story),
+      { icon: 'arrow', primary: true, disabled: !playable || !canAct(state), key: `start-${story.id}` });
     info.append(node('div', { class: 'sw-story-footer' }, node('small', {}, playable ? t.storyProgress : t.storyBlocked), primary));
     card.append(info);
     return card;
   }
 
+  function homeActivity(snapshot) {
+    const trip = snapshot?.trip ?? null;
+    const current = snapshot?.current ?? null;
+    const conflictText = conflict(snapshot);
+    if (trip || current?.kind === 'story') {
+      const paused = trip ? trip.state === 'draft' : Boolean(current?.paused);
+      const placeName = text(trip?.placeName) || text(current?.placeName);
+      const area = text(trip?.area);
+      const fallbackArea = paused ? '等待继续' : '正在进行';
+      return {
+        status: paused ? '等待继续' : '旅途进行中',
+        tag: paused ? '住所 · 故事等待继续' : '住所 · 故事进行中',
+        sceneDesc: paused ? '有一段故事还等着继续，这里仅展示住所插画。' : '当前正在故事旅途中，这里仅展示住所插画。',
+        title: paused ? '上次的故事，还在这里' : '故事正在进行中',
+        body: placeName ? `${placeName} · ${area || fallbackArea}` : (area || fallbackArea),
+        actionLabel: '继续这趟故事',
+        actionView: 'play',
+        primary: true,
+      };
+    }
+    if (current?.kind === 'outing') {
+      const paused = Boolean(current.paused);
+      const placeName = text(current.placeName);
+      const hint = text(current.hint);
+      return {
+        status: paused ? '等待继续' : '旅途进行中',
+        tag: paused ? '住所 · 普通出游未完' : '住所 · 普通出游中',
+        sceneDesc: paused ? '外面还有一趟未完的出游，这里仅展示住所插画。' : '当前正在外面出游，这里仅展示住所插画。',
+        title: paused
+          ? (placeName ? `「${placeName}」有未完的普通出游` : '有一趟未完的普通出游')
+          : (placeName ? `正在「${placeName}」普通出游` : '正在外面普通出游'),
+        body: hint || (paused ? '请回到「自己去逛 → 此刻去逛」恢复或按已有记录回家。' : '请回到「自己去逛 → 此刻去逛」继续或回家收好。'),
+        actionLabel: '查看作品库',
+        actionView: 'stories',
+        primary: false,
+      };
+    }
+    if (current?.kind === 'route') {
+      const hint = text(current.hint) || conflictText;
+      return {
+        status: '旧联程待续',
+        tag: '住所 · 旧联程待续',
+        sceneDesc: '有一条旧联程还没走完，这里仅展示住所插画。',
+        title: '有一条旧联程还没走完',
+        body: hint || '请在「自己去逛 → 此刻去逛」选择地点，或改去别处停止旧联程。',
+        actionLabel: '看看地点与故事',
+        actionView: 'stories',
+        primary: false,
+      };
+    }
+    if (conflictText) {
+      return {
+        status: '旅途进行中',
+        tag: '住所 · 行程未结束',
+        sceneDesc: '当前有未结束的行程，这里仅展示住所插画。',
+        title: '先处理当前行程',
+        body: conflictText,
+        actionLabel: '查看作品库',
+        actionView: 'stories',
+        primary: false,
+      };
+    }
+    return {
+      status: '欢迎回家',
+      tag: '此刻 · 在家',
+      sceneDesc: '门外有新的故事，家里也有安稳的日常。',
+      title: '今天，想去哪里走走？',
+      body: '选一个地方，亲自出发；也可以让鱼自己走一趟。',
+      actionLabel: '看看地点与故事',
+      actionView: 'stories',
+      primary: true,
+    };
+  }
+
   function home(state) {
     const snapshot = state.snapshot;
-    const current = snapshot.trip;
+    const activity = homeActivity(snapshot);
     const memories = list(snapshot.memories);
     const left = node('div', { class: 'sw-stack' });
-    const hero = node('article', { class: 'sw-card' }, scene('home-day', snapshot.home?.name || '鱼的家', snapshot.home?.desc || (current ? '有一段旅程，还等着继续。' : '门外有新的故事，家里也有安稳的日常。'), { location: snapshot.home, tag: current ? '住所 · 行程未结束' : '此刻 · 在家' }),
-      node('div', { class: 'sw-home-caption' }, node('div', {}, node('strong', {}, current ? '上次的故事，还在这里' : '今天，想去哪里走走？'),
-        node('p', {}, current ? `${text(current.placeName)} · ${text(current.area, '等待继续')}` : '选一个地方，亲自出发；也可以让鱼自己走一趟。')),
-      button(current ? '继续这趟故事' : '看看地点与故事', () => navigate(current ? 'play' : 'stories'), { primary: true, icon: 'arrow', key: 'home-primary' })));
+    const hero = node('article', { class: 'sw-card' },
+      scene('home-day', snapshot.home?.name || '鱼的家', snapshot.home?.desc || activity.sceneDesc, { location: snapshot.home, tag: activity.tag }),
+      node('div', { class: 'sw-home-caption' },
+        node('div', {}, node('strong', {}, activity.title), node('p', {}, activity.body)),
+        button(activity.actionLabel, () => navigate(activity.actionView), { primary: activity.primary, icon: 'arrow', key: 'home-primary' })));
     left.append(hero);
     const catalog = list(snapshot.catalog);
     const firstStory = catalog.find((story) => story.available === true) ?? catalog[0];
@@ -377,7 +452,7 @@ export function mountPanel(root, ctx) {
           : button('重置筛选', () => { participationFilter = 'all'; storyModeFilter = 'all'; storySearch = ''; render(); }, { key: 'story-filter-reset' })
           : button(t.storyWrite, () => openAuthor(true), { primary: true, icon: 'book', key: 'stories-empty-write' })) : null);
     return node('div', { class: 'sw-stack' }, intro,
-      snapshot.trip ? button('继续这趟故事', () => navigate('play'), { primary: true, key: 'stories-continue' }) : null,
+      snapshot.trip ? button(`${snapshot.trip.state === 'draft' ? '查看未完故事' : '继续这趟故事'} · ${text(snapshot.trip.title, snapshot.trip.placeName)}`, () => navigate('play'), { primary: true, key: 'stories-continue' }) : null,
       preset,
       selection,
       freeNotice,
@@ -438,7 +513,17 @@ export function mountPanel(root, ctx) {
    */
   function play(state) {
     const current = state.snapshot?.trip;
+    if (!current && conflict(state.snapshot)) return empty('先处理当前行程', conflict(state.snapshot),
+      button('刷新行程', () => controller.refresh(), { key: 'refresh-outing', disabled: !canAct(state) }));
     if (!current) return empty('故事还没有开始', '先选一篇故事，确认后再出发。已结束的行程可以在回忆里翻看。', button('去看看故事', () => navigate('stories'), { primary: true, icon: 'arrow', key: 'empty-play' }));
+    // 有待选项或自由输入时，也先显式恢复，避免在冻结的回合里操作。
+    if (current.state === 'draft') return node('section', { class: 'sw-card sw-card-pad' },
+      node('div', { class: 'sw-kicker' }, '等待继续 · ' + text(current.placeName)),
+      node('h2', {}, text(current.title, current.placeName)),
+      note(current.blocked || (current.canResume === false ? '原地点已不在清单，可以先收好已经发生的片段。'
+        : current.pending ? '上次的选择仍然保留。恢复后再继续决定。' : '继续上次的进度，或只收好已经发生的片段。')),
+      current.joint ? jointBoard(current.joint) : null,
+      actionRow(current.canResume === false ? null : advanceButton(state, current), closeEarlyButton(state)));
     const stage = current.mode === 'free' ? (immersive ? playFreeImmersive(state, current) : playFree(state, current))
       : (immersive ? playImmersive(state, current) : playChat(state, current));
     return node('div', { class: 'sw-stack' }, authorNoteEditor(state, current), stage);
@@ -499,10 +584,19 @@ export function mountPanel(root, ctx) {
   function closeEarlyButton(state, opts = {}) {
     const manually = canAct(state) && !state.snapshot.autonomy.enabled;
     return button('先回家', async () => {
+      const { id: tripId, stamp } = state.snapshot.trip;
       const confirmed = ctx.ui?.confirm
         ? await ctx.ui.confirm({ title: '现在先回家吗？', body: '按已经发生的片段结束这一趟。未走到的结局不会记入回忆。' })
         : globalThis.confirm?.('按已经发生的片段结束这一趟？未走到的结局不会记入回忆。');
-      if (confirmed && !disposed) await controller.mutate('close');
+      if (confirmed && !disposed) {
+        const latest = controller.state.snapshot?.trip;
+        if (!latest || latest.id !== tripId || latest.stamp !== stamp) {
+          localError = '行程或进度已变化，请重新核对后再结束。';
+          render();
+          return;
+        }
+        await controller.mutate('close');
+      }
     }, { quiet: opts.quiet ?? true, small: opts.small, disabled: !manually, key: 'close-early' });
   }
 
@@ -1345,8 +1439,9 @@ export function mountPanel(root, ctx) {
     } else if (view !== 'play') {
       playScroll = { key: '', top: 0, atBottom: true };
     }
+    const activity = homeActivity(snapshot);
     top.replaceChildren(node('div', { class: 'sw-brand' }, node('span', { class: 'sw-logo' }, icon('fish')), node('div', {}, node('strong', {}, t.storyTitle), node('small', {}, '把日常，慢慢过成故事'))),
-      node('div', { class: 'sw-top-actions' }, node('span', { class: 'sw-status' }, node('span', { class: 'sw-dot' }), snapshot?.trip ? '旅途进行中' : '欢迎回家'),
+      node('div', { class: 'sw-top-actions' }, node('span', { class: 'sw-status' }, node('span', { class: 'sw-dot' }), activity.status),
         autoImageSwitch(snapshot),
         view === 'play' ? button(immersive ? '沉浸中' : '沉浸', () => { immersive = !immersive; drawerOpen = false; render(); },
           { quiet: !immersive, primary: immersive, small: true, icon: immersive ? 'book' : 'image', key: 'immersive', pressed: immersive, ariaLabel: immersive ? '退出沉浸模式，回到对话式' : '切换沉浸模式：一屏一幕' }) : null,
@@ -1357,7 +1452,7 @@ export function mountPanel(root, ctx) {
         id === 'memories' && list(snapshot?.memories).length ? node('span', { class: 'sw-count' }, list(snapshot.memories).length) : null)));
     const notices = [];
     if (state?.loading || state?.recovering) notices.push(node('div', { class: 'sw-loader', role: 'progressbar', 'aria-label': state.recovering ? '正在核对实际进度' : '正在读取故事状态' }));
-    for (const [message, error] of [[state?.error, true], [localError, true], [conflict(snapshot), true], [localNotice || state?.notice, false]]) {
+    for (const [message, error] of [[state?.error, true], [localError, true], [view === 'play' ? '' : conflict(snapshot), false], [localNotice || state?.notice, false]]) {
       if (!message) continue;
       notices.push(node('div', { class: `sw-notice${error ? ' sw-notice-error' : ''}`, role: error ? 'alert' : 'status' }, icon('info'), node('p', {}, message),
         error ? button('读取最新进度', () => controller?.refresh(), { small: true, disabled: state?.loading || Boolean(state?.busy) || state?.recovering, key: 'retry-status' }) : null));

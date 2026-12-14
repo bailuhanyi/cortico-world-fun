@@ -1,6 +1,6 @@
 import { mountStories } from './stories.js';
 import { mountFishStory } from './story-mount.js';
-import { mountHome } from './home/webui.js';
+import { roomBackupControl } from './room-backup.js';
 import { mountPlaces as mountLocations } from './places/webui.js';
 import { el, elIn, errorCard, feedback, heading } from './dom.js';
 import { SHARED_CSS, injectSharedStyles } from './shared/styles.js';
@@ -20,11 +20,8 @@ export { createCard, createBadge, createEmptyState, createActionBar, createBanne
  * 颜色走宿主主题的自定义属性（--surface/--foreground/--border/--accent…），
  * 自定义属性会继承进 shadow root，所以明暗两套主题都不用自己写。
  *
- * 四个面板（经 npm run build:webui 打包为宿主声明的一份 JS）：
- *   places —— 二十处地方（以及自己加的、改过的）此刻的状态，以及她正在逛的这一趟
- *   book   —— 纪念册：去过的每一趟与沿途回忆
- *   shelf  —— 纪念品架：长期收藏与探索进度
- *   stories —— 故事工坊：用户创作与启停管理
+ * 三个宿主面板共用单文件入口。outing 管理地点和出游，story 管理故事游玩与创作，
+ * journal 展示行程与收藏，并提供旧房间的只读备份。
  */
 
 import { venueArtwork, souvenirArtwork, souvenirCategory } from './artwork.js';
@@ -190,8 +187,6 @@ const CSS = `
 .fun-trip-detail{border-top:1px dashed var(--f-line);margin-top:12px;padding-top:4px}
 .fun-trip-detail .fun-sec{margin-top:10px}.fun-trip-detail p{margin:4px 0;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
 .fun-postcard{margin:7px 0;padding:9px 12px;border-left:3px solid var(--f-warm);border-radius:8px;background:color-mix(in srgb,var(--f-warm) 10%,var(--f-card));font:italic 13px/1.7 Georgia,"Songti SC",serif;white-space:pre-wrap;overflow-wrap:anywhere}
-.fun-wish{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:12px 15px;border:1px solid color-mix(in srgb,var(--f-warm) 45%,var(--f-line));border-radius:var(--f-round);background:color-mix(in srgb,var(--f-warm) 8%,var(--f-card))}
-.fun-wish-copy{min-width:0}.fun-wish-label{display:block;color:var(--f-dim);font-size:11.5px}.fun-wish-text{margin:2px 0 0;font-weight:650;overflow-wrap:anywhere}.fun-wish button{flex:0 0 auto}
 .fun-global-progress{margin:0 0 14px;padding:12px 15px;border:1px solid var(--f-line);border-radius:var(--f-round);background:var(--f-soft)}.fun-global-progress .fun-progress{margin:8px 0 0}
 .fun-prompt-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}.fun-image-prompt{min-height:92px}.fun-prompt-status{margin:0}
 .fun-visited-history{margin-top:14px}.fun-visited-history>summary{cursor:pointer;padding:8px 0;color:var(--f-dim)}
@@ -218,6 +213,8 @@ const CSS = `
 }
 .fun-heading{border-bottom:1px solid var(--f-line);padding-bottom:14px;margin-bottom:20px}
 .fun-heading h2{font-size:25px;letter-spacing:.04em;font-weight:650;line-height:1.3;margin:0 0 7px}
+.fun-heading-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 7px}
+.fun-heading-row h2{margin:0}
 .fun-heading p{font-size:12.5px;line-height:1.75}
 .fun-tabs button,.fun-filters button{min-height:32px;font-size:12.5px;padding:6px 14px}
 .fun-tabs button[aria-pressed="true"],.fun-filters button[aria-pressed="true"]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--f-accent) 35%,transparent)}
@@ -337,7 +334,14 @@ const CSS = `
 .fun-memories .fun-empty .fun-ui-empty-icon{display:grid;place-items:center}
 .fun-memories .fun-memory-outing{display:inline-flex;margin-top:12px;text-decoration:none}
 .fun-memories .fun-shelf-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0}
-.fun-memories .fun-shelf-filters select{min-height:38px;max-width:100%}
+.fun-memories .fun-shelf-filters select,.fun-memories .fun-shelf-filters input{min-height:38px;max-width:100%}
+.fun-memories .fun-shelf-filters .fun-search{flex:1 1 185px;min-width:0}
+.fun-memories .fun-shelf-filters label{min-width:0}
+.fun-memories .fun-keepsake-records .fun-trip-sum{overflow-wrap:anywhere}
+.fun.fun-room-backup{margin-top:18px;border-top:1px solid var(--f-line);padding:12px 0;font-size:13px}
+.fun-room-backup summary{cursor:pointer;color:var(--f-dim);padding:6px 0}
+.fun-room-backup-json{margin-top:8px}
+.fun-room-backup textarea{display:block;width:100%;margin-top:8px;box-sizing:border-box}
 .fun-memories .fun-keepsake .fun-keepsake-records{border:0;border-radius:0;border-top:1px solid var(--f-line);background:var(--f-soft);padding:12px 14px;text-align:left}
 .fun-memories .fun-progress-card{margin:0}
 .fun-memories .fun-progress-card .fun-ui-card-body{margin-top:0}
@@ -359,6 +363,14 @@ function shell(root) {
   const box = el('div', { class: 'fun' });
   root.appendChild(box);
   return box;
+}
+
+/** 带右侧操作按钮的抬头（保留 .fun-heading > ... h2 结构）。 */
+function actionHeading(title, subtitle, action) {
+  return el('header', { class: 'fun-heading' },
+    el('p', { class: 'fun-kicker', text: `从0开始的肥鱼大冒险 · ${title}` }),
+    el('div', { class: 'fun-heading-row' }, el('h2', { text: title }), action),
+    subtitle ? el('p', { class: 'fun-heading-lead', text: subtitle }) : null);
 }
 
 function sceneArt(place, detail = false) {
@@ -555,6 +567,9 @@ function mountPlaces(ctx) {
   let expandedOrigin = 'list';
   const historyView = tripLookup(ctx, 'history', 'placeId', '回看这里的行程');
   let outingAction = '';
+  let closing = null;
+  let savedTrip = null;
+  let showTrip = false;
   let notice = null;
   let outingPlace = '';
   let outingSteps = 1;
@@ -573,41 +588,56 @@ function mountPlaces(ctx) {
       outingNotifyDefault = data.outing?.notifyOnGo !== false;
       outingNotify = outingNotifyDefault;
     }
-    body.replaceChildren(heading('今天，想去哪儿？', '有些地方适合热闹，有些地方适合慢慢待着。'));
-
-    const wish = typeof data.wish === 'string' ? data.wish.trim() : '';
-    const wishVenue = wish ? (data.places ?? []).find((place) => place.id === wish || place.name === wish
-      || (place.aliases ?? []).includes(wish)) : null;
-    if (wish) body.appendChild(el('section', { class: 'fun-wish', 'aria-label': '当前小心愿' },
-      el('div', { class: 'fun-wish-copy' },
-        el('span', { class: 'fun-wish-label', text: '她此刻的小心愿' }),
-        el('p', { class: 'fun-wish-text', text: wish })),
-      wishVenue && wishVenue.state !== 'closed' ? el('button', {
-        type: 'button', class: 'fun-btn-primary',
-        disabled: data.outing?.available !== true || Boolean(data.session || data.draft || outingAction) ? 'disabled' : null,
-        onclick: () => { outingPlace = wishVenue.id; outingSteps = 1; void goOuting(); },
-      }, '顺势出发') : null));
+    const trip = data.session ?? data.draft;
+    const story = data.outing?.storyActive;
+    if (trip) savedTrip = null;
+    if (closing && (closing.id !== trip?.id || closing.stamp !== trip?.stamp || closing.draft !== Boolean(data.draft) || story)) closing = null;
+    body.replaceChildren(heading(trip ? (story ? '故事还在继续' : '这一趟还在路上') : '今天，想去哪儿？',
+      trip ? (story ? data.outing.reason : '按上次的进度继续，或把已经走过的地方收进手账。') : '有些地方适合热闹，有些地方适合慢慢待着。'));
+    if (savedTrip) body.appendChild(settlement(savedTrip));
+    if (data.current?.kind === 'route') body.appendChild(createBanner(data.current.hint));
 
     const draft = data.draft;
-    if (draft) {
+    const closeButton = (target, label) => {
+      const paused = Boolean(draft);
+      if (closing) return el('div', { class: 'fun-close-check', role: 'group', 'aria-label': '确认结束这趟出游' },
+        el('div', { class: 'fun-meta', text: `「${target.placeName}」走过 ${target.visited.length} 处 · 纪念品 ${target.souvenirs.length} 件 · 拍照点 ${target.photos.length} 个。收好后只能回看，不能续逛。` }),
+        el('div', { class: 'fun-draft-actions' },
+          el('button', { type: 'button', class: 'fun-primary', 'data-focus-key': 'outing-close',
+            disabled: outingAction ? 'disabled' : null, onclick: () => {
+              if (closing) void changeTrip(paused ? 'closeDraft' : 'closeOuting', target);
+            } }, outingAction ? '正在收好…' : '确认回家'),
+          el('button', { type: 'button', disabled: outingAction ? 'disabled' : null,
+            onclick: () => { closing = null; render(currentData); } }, '暂不结束')));
+      return el('button', { type: 'button', 'data-focus-key': 'outing-close',
+        disabled: outingAction ? 'disabled' : null, onclick: () => {
+          closing = { id: target.id, stamp: target.stamp, draft: paused };
+          render(currentData);
+        } }, label);
+    };
+    if (draft && !story) {
       const draftAction = (method, label) => el('button', {
         type: 'button',
-        disabled: outingAction || (method === 'resume' && draft.canResume === false) ? 'disabled' : null,
-        onclick: () => resolveDraft(method, draft.id),
+        disabled: outingAction || closing || (method === 'resume' && draft.canResume === false) ? 'disabled' : null,
+        onclick: () => changeTrip(method, draft),
       }, outingAction === method ? '处理中…' : label);
       body.appendChild(el('section', { class: 'fun-draft' },
         el('h3', { text: `未逛完 · ${draft.placeName}` }),
         el('div', { class: 'fun-meta', text: `最后活动 ${draft.lastDay ? `${draft.lastDay} ` : ''}${draft.lastHm} · 逛了 ${draft.visited.length} 处` }),
         el('div', { class: 'fun-meta', text: draft.visited.length ? `逛过：${draft.visited.map((v) => v.area).join('、')}` : '还没逛到哪儿' }),
         draft.canResume === false ? el('div', { class: 'fun-meta', text: '这处已不在地点清单中，可以按已有记录回家。' }) : null,
-        el('div', { class: 'fun-draft-actions' }, draftAction('resume', '继续逛'), draftAction('closeDraft', '按已有记录回家'))));
+        el('div', { class: 'fun-draft-actions' }, draftAction('resume', '继续逛'), closeButton(draft, '按已有记录回家'))));
     }
 
     const actionHub = createCard({ className: `fun-live${!data.session ? ' fun-live-idle' : ''}` });
     actionHub.setAttribute('aria-label', '让她去逛');
-    body.appendChild(actionHub);
+    if (!draft && !story) body.appendChild(actionHub);
+    if (story) body.appendChild(createCard({ className: 'fun-live', title: trip.placeName,
+      badge: createBadge(draft ? '等待恢复' : '故事进行中', 'warm'),
+      body: `上次活动 ${trip.lastDay} ${trip.lastHm} · 走过 ${trip.visited.length} 处` }));
     // ---- 正在逛的那一趟 ----
-    if (data.session) {
+    let exhausted = false;
+    if (data.session && !story) {
       const s = data.session;
       const venue = data.places.find((p) => p.id === s.placeId);
       const leftAreas = venue
@@ -615,11 +645,12 @@ function mountPlaces(ctx) {
         : [];
       const leftText = venue?.state === 'closed' ? '这处已经打烊'
         : leftAreas.length ? `还能逛：${leftAreas.slice(0, 5).join('、')}` : '这会儿开放的都逛过了';
-      const progress = s.venueAreaCount ? `${s.visited.length}/${s.venueAreaCount}` : String(s.visited.length);
+      exhausted = !leftAreas.length;
+      const progress = s.venueAreaCount && s.visited.every((v) => venue?.areas.includes(v.area)) ? `${s.visited.length}/${s.venueAreaCount}` : String(s.visited.length);
       actionHub.appendChild(el('div', null,
         el('div', { class: 'fun-live-summary' },
           el('h3', { text: `正在${s.placeName}逛` }), createBadge(`已逛 ${progress} 处`, 'open')),
-        s.venueAreaCount > 0 ? el('progress', { class: 'fun-progress', max: s.venueAreaCount,
+        s.venueAreaCount > 0 && progress.includes('/') ? el('progress', { class: 'fun-progress', max: s.venueAreaCount,
           value: Math.min(s.visited.length, s.venueAreaCount), 'aria-label': `已逛 ${progress} 处` }) : null,
         el('div', { class: 'fun-meta' },
           `${s.enteredHm} 进门 · 待了 ${s.stayedMin} 分钟 · 逛了 ${progress} 处`,
@@ -633,9 +664,9 @@ function mountPlaces(ctx) {
           ? el('div', { class: 'fun-chips' }, s.ate.map((x) => el('span', { class: 'fun-chip fun-chip-ate', text: `${x.verb}了 ${x.item}` })))
           : null,
         s.events.length ? el('ul', { class: 'fun-list' }, s.events.slice(-3).map((e) => el('li', { text: e }))) : null,
-        venue ? el('div', { class: 'fun-meta', text: leftText }) : null,
+        venue ? el('div', { class: 'fun-meta', text: leftText }) : el('div', { class: 'fun-meta', text: '地点已不在清单中，仍可收好这一趟。' }),
       ));
-    } else if (!draft) {
+    } else if (!draft && !story) {
       actionHub.appendChild(createEmptyState({ icon: '☀', title: '这会儿没在逛',
         description: `现在 ${data.nowHm} · ${data.total} 处地方里 ${data.openCount} 处开着。选一个喜欢的地方，从第一次出门开始。`,
         actionLabel: '挑一个地方', onAction: () => {
@@ -645,7 +676,7 @@ function mountPlaces(ctx) {
 
     const availablePlaces = data.places.filter((place) => place.state !== 'closed');
     const plan = data.outing;
-    const blocked = Boolean(outingAction) || plan?.available !== true || !availablePlaces.length;
+    const blocked = Boolean(outingAction || closing || exhausted) || plan?.available !== true || !availablePlaces.length;
     if (!availablePlaces.some((place) => place.id === outingPlace)) outingPlace = data.recommendationIds?.[0] ?? availablePlaces[0]?.id ?? '';
     if (data.session) outingPlace = data.session.placeId;
     const placeSelect = el('select', { 'aria-label': '让她去逛的地点', 'data-focus-key': 'outing-place',
@@ -658,7 +689,7 @@ function mountPlaces(ctx) {
       el('option', { value: index + 1, text: `${index + 1}${!data.session && index === 0 ? ' 步（只进门）' : ' 处'}` })));
     stepSelect.value = String(outingSteps);
     stepSelect.addEventListener('change', () => { outingSteps = Number(stepSelect.value); render(currentData); });
-    const goLabel = data.session ? `再逛 ${outingSteps} 处` : '让她去逛';
+    const goLabel = data.session ? `再逛 ${outingSteps} 处` : outingSteps === 1 ? '只进门' : `进门并逛 ${outingSteps} 处`;
     actionHub.appendChild(el('div', null,
       el('div', { class: 'fun-outing-controls' }, el('div', { class: 'fun-bar' }, placeSelect, stepSelect,
         el('button', { type: 'button', 'aria-label': goLabel, 'data-focus-key': 'outing-go',
@@ -669,11 +700,13 @@ function mountPlaces(ctx) {
           'data-focus-key': 'outing-notify', disabled: outingAction ? 'disabled' : null,
           onchange: (event) => { outingNotify = event.currentTarget.checked; } }),
         ' 通知她聊一聊')),
-      data.session ? createBanner('想回家时，在聊天里告诉她「回家吧」。这一趟会按已有记录收好。') : null,
-      el('div', { class: 'fun-meta', text: plan?.reason || (data.session
+      data.session ? el('div', { class: 'fun-draft-actions' }, closeButton(data.session, '回家收好')) : null,
+      el('div', { class: 'fun-meta', text: plan?.reason || (exhausted ? '可以按已有记录回家。' : data.session
         ? '继续当前地点，1–8 处；不会换地方、代选、购买或拍照。'
         : '确认地点和步数后点击出发：1 步只进门，2–8 步在同一地点批量逛。不会代选、购买或拍照。') })));
 
+    body.appendChild(el('button', { type: 'button',
+      disabled: outingAction ? 'disabled' : null, onclick: () => { closing = null; notice = null; void load(); } }, '刷新行程'));
     if (notice) body.appendChild(el('div', {
       class: 'fun-meta fun-outing-result', role: notice.error ? 'alert' : 'status', tabindex: '-1', text: notice.text,
     }));
@@ -901,10 +934,10 @@ function mountPlaces(ctx) {
           el('h4', { text: p.name },
             p.overridden ? el('span', { class: 'fun-chip fun-chip-on', text: '已改', style: { marginLeft: '6px' } }) : null),
           el('div', { class: 'fun-detail-actions' },
-            p.state !== 'closed' && data.outing?.available === true && (!data.session || data.session.placeId === p.id)
-              ? el('button', { type: 'button', class: 'fun-primary', disabled: outingAction ? 'disabled' : null,
+            p.state !== 'closed' && !exhausted && data.outing?.available === true && (!data.session || data.session.placeId === p.id)
+              ? el('button', { type: 'button', class: 'fun-primary', disabled: outingAction || closing ? 'disabled' : null,
                 onclick: (ev) => { ev?.stopPropagation?.(); outingPlace = p.id; void goOuting(); } },
-              outingAction === 'outingGo' ? '正在逛…' : data.session ? '在这里再逛几步' : '带她去这里逛') : null,
+              outingAction === 'outingGo' ? '正在逛…' : goLabel) : null,
             el('button', {
               class: 'fun-detail-close',
               type: 'button',
@@ -966,6 +999,11 @@ function mountPlaces(ctx) {
       const data = await ctx.invoke('list');
       if (sequence !== loadSequence || ctx.signal?.aborted) return;
       if (!data?.ok) throw new Error(data?.error ?? '返回不正常');
+      if (!outingAction && currentData) {
+        const previous = currentData.session ?? currentData.draft;
+        const next = data.session ?? data.draft;
+        if (previous?.id !== next?.id || previous?.stamp !== next?.stamp || Boolean(currentData.draft) !== Boolean(data.draft)) notice = null;
+      }
       status.replaceChildren();
       render(data);
     } catch (err) {
@@ -980,16 +1018,24 @@ function mountPlaces(ctx) {
   };
 
   async function goOuting() {
-    if (outingAction || currentData?.outing?.available !== true) return;
+    if (outingAction || closing || currentData?.outing?.available !== true) return;
     const payload = { place: outingPlace, steps: outingSteps, notify: outingNotify,
-      ...(currentData.session ? { tripId: currentData.session.id } : {}) };
+      ...(currentData.current?.kind === 'route' ? { routeId: currentData.current.id } : {}),
+      ...(currentData.session ? { tripId: currentData.session.id, stamp: currentData.session.stamp } : {}) };
     outingAction = 'outingGo';
     notice = null;
     ++loadSequence;
     render(currentData);
     try {
       const result = await ctx.invoke('outingGo', [payload]);
-      notice = { text: result.text || result.error || '行程已更新。', error: !result.ok };
+      const batch = result.batch;
+      if (!result.ok) notice = { text: result.error || result.text || '未能更新行程，请刷新后重试。', error: true };
+      else if (batch) notice = { text: [
+        `${batch.requested === 1 ? '本次' : '批量'}逛了 ${batch.completed} 处，剩 ${batch.remaining} 步未走。`,
+        ...batch.visits.map(({ area, event }) => event ? `${area} · ${event}` : area),
+        batch.stop !== 'requested' ? batch.reason : '',
+      ].filter(Boolean).join('\n') };
+      else notice = { text: '已进门，还没有走到第一个区域。可以选步数继续逛。' };
     } catch (error) {
       notice = { text: error?.message ?? String(error), error: true };
     } finally {
@@ -1003,32 +1049,65 @@ function mountPlaces(ctx) {
     }
   }
 
-  async function resolveDraft(method, id) {
+  function settlement(trip) {
+    const busy = outingAction ? 'disabled' : null;
+    const card = el('section', { class: 'fun-live fun-settlement', 'aria-label': '本趟结算', tabindex: '-1' },
+      el('div', { class: 'fun-live-summary' }, el('h3', { text: trip.placeName }), createBadge('已收进回忆手账', 'open')),
+      el('div', { class: 'fun-meta', text: [trip.day, trip.company && `同行 · ${trip.company}`, `走过 ${trip.visited.length} 处`, `纪念品 ${trip.souvenirs.length} 件`, `拍照点 ${trip.photos.length} 个`].filter(Boolean).join(' · ') }),
+      !showTrip && trip.postcard ? el('p', { class: 'fun-postcard', text: trip.postcard }) : null,
+      !showTrip && trip.events.length ? el('p', { class: 'fun-note', text: trip.events.at(-1) }) : null,
+      el('div', { class: 'fun-draft-actions' },
+        el('button', { type: 'button', 'aria-expanded': String(showTrip), 'data-focus-key': 'outing-detail',
+          onclick: () => { showTrip = !showTrip; render(currentData); } }, showTrip ? '收起详情' : '查看这趟'),
+        el('button', { type: 'button', disabled: trip.kept ? 'disabled' : busy,
+          onclick: () => { void changeTrip('keepTrip', trip); } }, trip.kept ? '已珍藏' : '珍藏行程'),
+        el('button', { type: 'button', disabled: busy, onclick: () => { savedTrip = null; notice = null; render(currentData); } }, '再选地点')),
+      showTrip ? tripDetails(trip) : null);
+    return card;
+  }
+
+  async function changeTrip(method, trip) {
     if (outingAction) return;
     outingAction = method;
+    ++loadSequence;
     notice = null;
     render(currentData);
     try {
-      const result = await ctx.invoke(method, [{ id }]);
+      const result = await ctx.invoke(method, [{ id: trip.id, ...(trip.stamp ? { stamp: trip.stamp } : {}) }]);
       if (!result?.ok) throw new Error(result?.error ?? '行程更新失败');
-      notice = { text: result.text || '行程已更新。' };
-      // 写操作已成功，刷新失败时也不重新启用这张旧草稿的按钮。
-      currentData = { ...currentData, draft: null };
+      if (method === 'keepTrip') {
+        savedTrip = { ...trip, kept: true };
+        notice = { text: '已珍藏这趟行程。' };
+      } else {
+        notice = { text: result.text || '行程已更新。' };
+        savedTrip = result.trip ?? null;
+        showTrip = false;
+        // 写入成功而重读失败时，不再允许从旧页面重复提交。
+        currentData = { ...currentData, current: null, session: null, draft: null,
+          outing: { ...currentData.outing, available: false, reason: '请刷新确认当前行程。' } };
+      }
     } catch (err) {
       notice = { text: err?.message ?? String(err), error: true };
     } finally {
+      closing = null;
+      if (!ctx.signal?.aborted && method !== 'keepTrip') await load();
       outingAction = '';
-      if (ctx.signal?.aborted) return;
-      render(currentData);
-      await load();
-      body.querySelector('.fun-outing-result')?.focus?.();
+      if (!ctx.signal?.aborted) {
+        render(currentData);
+        body.querySelector(savedTrip && !notice.error ? '.fun-settlement' : '.fun-outing-result')?.focus?.();
+      }
     }
   }
 
+  const refresh = ({ passive = false } = {}) => {
+    if (passive && outingAction) return;
+    return load();
+  };
+
   void load();
-  // 状态会随时间变（几点、开没开）：一分钟刷一次就够，不打断操作。
-  ctx.interval(() => { void load(); }, 60000);
-  return { refresh: load };
+  // 状态会随时间变（几点、开没开）：一分钟刷一次就够，不打断操作；隐藏页签不浪费请求。
+  if (typeof ctx.interval === 'function') ctx.interval(() => { if (!outingAction && !root.hidden) void load(); }, 60000);
+  return { refresh };
 }
 
 // ---------------------------------------------------------------------------
@@ -1060,14 +1139,24 @@ function mountBook(ctx) {
   const pending = new Set();
   const errors = new Map();
   let currentData = null;
+  let loadSequence = 0;
+  let loading = false;
+  let refreshButton = null;
   const render = (data) => {
     const restoreFocus = rememberFocus(body);
     currentData = data;
-    body.replaceChildren(heading('那些一起出门的日子。', '每一趟都留在这里，想起时再翻一翻。'));
+    refreshButton = el('button', {
+      type: 'button',
+      class: 'fun-ui-button fun-ui-button-ghost',
+      disabled: loading || pending.size ? 'disabled' : null,
+      onclick: () => { void load(); },
+    }, '刷新手账');
+    body.replaceChildren(actionHeading('那些一起出门的日子。', '每一趟都留在这里，想起时再翻一翻。', refreshButton));
+    if (data.current?.kind === 'route') body.appendChild(createBanner(data.current.hint));
     if (data.session) body.appendChild(createCard({ className: 'fun-live', title: '正在逛 · ' + data.session.placeName,
-      badge: createBadge('进行中', 'open'), body: data.session.summary }));
+      badge: createBadge('进行中', 'open'), body: [data.session.summary, data.current?.hint].filter(Boolean).join(' ') }));
     else if (data.draft) body.appendChild(createCard({ className: 'fun-live', title: '未完行程 · ' + data.draft.placeName,
-      badge: createBadge('等待继续', 'warm'), body: '这趟还没有收进手账，回到「自己去逛」即可继续。' }));
+      badge: createBadge('等待继续', 'warm'), body: data.current?.hint || '这趟还没有收进手账，回到「自己去逛」即可继续。' }));
 
     const tabs = el('nav', { class: 'fun-tabs', 'aria-label': '纪念册分类' });
     for (const [id, label] of [['all', '全部行程'], ['kept', '珍藏']]) tabs.appendChild(el('button', {
@@ -1076,7 +1165,7 @@ function mountBook(ctx) {
     if (!data.total && !(data.keepsakeCount > 0)) {
       body.appendChild(tabs);
       body.appendChild(memoryEmpty(ctx, '纪念册还是空的', data.session || data.draft
-        ? '这趟行程还在路上，回到「自己去逛」继续，回家收摊后就会收进手账。'
+        ? '这趟行程还在路上，回家收好后就能在这里翻看。'
         : '去「自己去逛」选个地方，逛一逛再回家，第一趟行程就会留在这里。'));
       restoreFocus();
       return;
@@ -1091,10 +1180,12 @@ function mountBook(ctx) {
     main.appendChild(tabs);
     const search = el('input', { class: 'fun-book-search', type: 'search', placeholder: '搜地点、同行人、日期、备注或沿途回忆', value: bookKeyword, 'aria-label': '搜索纪念册', 'data-focus-key': 'book-search' });
     const placeOptions = new Map((data.trips ?? []).map((trip) => [trip.placeId, trip.placeName]));
+    if (bookPlace && !placeOptions.has(bookPlace)) bookPlace = '';
     const place = el('select', { class: 'fun-book-place', 'aria-label': '按地点筛选行程', 'data-focus-key': 'book-place' },
       el('option', { value: '', text: '所有地点' }), [...placeOptions].map(([id, name]) => el('option', { value: id, text: name })));
     place.value = bookPlace;
     const days = [...new Set((data.trips ?? []).map((trip) => trip.day || 'unknown'))];
+    if (bookDate && !days.includes(bookDate)) bookDate = '';
     const date = el('select', { class: 'fun-book-date', 'aria-label': '按日期筛选行程', 'data-focus-key': 'book-date' },
       el('option', { value: '', text: '所有日期' }), days.map((day) => el('option', { value: day, text: day === 'unknown' ? '日期不详' : day })));
     date.value = bookDate;
@@ -1126,7 +1217,9 @@ function mountBook(ctx) {
         const open = expandedTrips.has(trip.id);
         const toggleKeep = async () => {
           if (pending.has(trip.id)) return;
-          pending.add(trip.id); errors.delete(trip.id); renderResults();
+          pending.add(trip.id); errors.delete(trip.id);
+          if (refreshButton) refreshButton.disabled = true;
+          renderResults();
           try {
             const result = await ctx.invoke('favorite', [{ id: trip.id, keep: !trip.kept }]);
             if (!result?.ok) throw new Error(result?.error ?? '珍藏状态保存失败');
@@ -1192,12 +1285,20 @@ function mountBook(ctx) {
     el('b', { text: String(n) }), el('span', { text: label }));
 
   const load = async (propagate = false) => {
+    const sequence = ++loadSequence;
+    loading = true;
+    if (refreshButton) refreshButton.disabled = true;
     try {
       const data = await ctx.invoke('list');
+      if (sequence !== loadSequence || ctx.signal?.aborted) return;
       if (!data?.ok) throw new Error(data?.error ?? '返回不正常');
+      loading = false;
       status.replaceChildren();
       render(data);
     } catch (err) {
+      if (sequence !== loadSequence || ctx.signal?.aborted) return;
+      loading = false;
+      if (refreshButton) refreshButton.disabled = pending.size > 0;
       if (propagate) throw err;
       if (currentData) status.replaceChildren(errorCard(err, load, true));
       else {
@@ -1208,8 +1309,14 @@ function mountBook(ctx) {
     }
   };
 
+  const refresh = ({ passive = false } = {}) => {
+    if (passive && pending.size) return;
+    return load();
+  };
+
   void load();
-  return { refresh: load };
+  if (typeof ctx.interval === 'function') ctx.interval(() => { if (!root.hidden && !pending.size) void load(); }, 60000);
+  return { refresh };
 }
 
 /**
@@ -1228,6 +1335,11 @@ function mountShelf(ctx) {
   const status = feedback(box);
   let currentData = null;
   let shelfPlace = '';
+  let shelfQuery = '';
+  let loadSequence = 0;
+  let loading = false;
+  let refreshButton = null;
+  const expandedKeepsakes = new Set();
   body.appendChild(el('div', { class: 'fun-loading', role: 'status', text: '正在整理纪念品架…' }));
 
   const stat = (n, label) => el('div', { class: 'fun-stat' },
@@ -1243,21 +1355,40 @@ function mountShelf(ctx) {
       .map((item) => ({ ...item, placeName: item.placeName || group.placeName })));
   };
 
-  const keepsakeCard = (it) => el('details', { class: 'fun-keepsake' },
-    el('summary', null, itemIcon(it.name), el('strong', { text: it.name }),
-      el('span', { class: 'fun-keepsake-place', text: `${it.placeName || '未记地点'}${it.firstDay ? ` · ${it.firstDay}` : ''}` }),
-      createBadge(it.times > 1 ? `收藏 ${it.times} 次` : '收藏 1 次', 'warm')),
-    createCard({ className: 'fun-keepsake-records', body: [
-      it.archivedCount ? el('div', { class: 'fun-note', text: `${it.archivedCount} 次收藏仅保留账本，详细行程已不在近期记录中。` }) : null,
-      ...(it.memories ?? []).map((m) => el('div', { class: 'fun-trip-sum' },
-        el('div', { text: `${m.day || '日期不详'} · ${m.summary}` }),
-        m.note ? el('div', { text: `你记的：${m.note}` }) : null,
-        m.id ? memoryTrip(m.id) : null))] }));
+  const keepsakeCard = (it) => {
+    const key = `${it.placeName}::${it.name}`;
+    const isOpen = expandedKeepsakes.has(key);
+    const details = el('details', { class: 'fun-keepsake', open: isOpen ? 'open' : null },
+      el('summary', null, itemIcon(it.name), el('strong', { text: it.name }),
+        el('span', { class: 'fun-keepsake-place', text: `${it.placeName || '未记地点'}${it.firstDay ? ` · ${it.firstDay}` : ''}` }),
+        createBadge(it.times > 1 ? `收藏 ${it.times} 次` : '收藏 1 次', 'warm')),
+      createCard({ className: 'fun-keepsake-records', body: [
+        it.lastDay && it.firstDay !== it.lastDay ? el('div', { class: 'fun-note', text: `最近带回 · ${it.lastDay}` }) : null,
+        it.archivedCount ? el('div', { class: 'fun-note', text: `${it.archivedCount} 次收藏仅保留账本，详细行程已不在近期记录中。` }) : null,
+        ...(it.memories ?? []).map((m) => el('div', { class: 'fun-trip-sum' },
+          el('div', { text: `${m.day || '日期不详'} · ${m.summary}` }),
+          m.purchased ? el('div', { class: 'fun-note', text: `购于 ${m.purchased}` }) : null,
+          m.storyTitle ? el('div', { text: `同行故事《${m.storyTitle}》` }) : null,
+          m.note ? el('div', { text: `你记的：${m.note}` }) : null,
+          m.id ? memoryTrip(m.id) : null))] }));
+    details.open = isOpen;
+    details.addEventListener('toggle', () => {
+      if (details.open) expandedKeepsakes.add(key);
+      else expandedKeepsakes.delete(key);
+    });
+    return details;
+  };
 
   const render = (data) => {
     const restoreFocus = rememberFocus(body);
     currentData = data;
-    body.replaceChildren(heading('带回来的小东西。', '一件纪念品，连着一处地方，也连着那一天。'));
+    refreshButton = el('button', {
+      type: 'button',
+      class: 'fun-ui-button fun-ui-button-ghost',
+      disabled: loading ? 'disabled' : null,
+      onclick: () => { void load(); },
+    }, '刷新珍藏柜');
+    body.replaceChildren(actionHeading('带回来的小东西。', '一件纪念品，连着一处地方，也连着那一天。', refreshButton));
     const progressRows = Array.isArray(data.progress) ? data.progress : [];
     if (progressRows.length) {
       const visitedPlaces = Number.isFinite(data.visitedPlaces) ? data.visitedPlaces : progressRows.filter((place) => place.visits > 0).length;
@@ -1290,14 +1421,24 @@ function mountShelf(ctx) {
       const place = el('select', { 'aria-label': '按地点筛选纪念品', 'data-focus-key': 'shelf-place' },
         el('option', { value: '', text: '所有地点' }), places.map((name) => el('option', { value: name, text: name })));
       place.value = shelfPlace;
+      const search = el('input', { type: 'search', class: 'fun-search', 'data-focus-key': 'shelf-search',
+        'aria-label': '搜索纪念品、地点或故事', placeholder: '搜索纪念品、地点或故事' });
+      search.value = shelfQuery;
       const cabinet = el('div', { class: 'fun-shelf-cabinet' });
       const count = el('span', { role: 'status', class: 'fun-note' });
       const paintCabinet = () => {
-        const visible = keepsakes.filter((item) => !shelfPlace || (item.placeName || '未记地点') === shelfPlace);
-        cabinet.replaceChildren(...visible.map(keepsakeCard)); count.textContent = `${visible.length} 样纪念品`;
+        const query = shelfQuery.trim().toLowerCase();
+        const visible = keepsakes.filter((item) => {
+          if (shelfPlace && (item.placeName || '未记地点') !== shelfPlace) return false;
+          return !query || [item.name, item.placeName, ...(item.memories ?? []).map((m) => m.storyTitle)]
+            .some((value) => value?.toLowerCase().includes(query));
+        });
+        cabinet.replaceChildren(...visible.map(keepsakeCard));
+        count.textContent = visible.length ? `${visible.length} 样纪念品` : '没有匹配的纪念品，试试其他关键词或地点。';
       };
       place.addEventListener('change', () => { shelfPlace = place.value; paintCabinet(); });
-      body.appendChild(el('div', { class: 'fun-shelf-filters' }, el('label', {}, '纪念品地点 ', place), count));
+      search.addEventListener('input', () => { shelfQuery = search.value; paintCabinet(); });
+      body.appendChild(el('div', { class: 'fun-shelf-filters' }, search, el('label', {}, '纪念品地点 ', place), count));
       body.appendChild(cabinet); paintCabinet();
       if (shelves.length) body.appendChild(el('div', { class: 'fun-chips fun-shelf-places' },
         shelves.map((group) => el('span', { class: 'fun-chip', text: `${group.placeName} ${group.items.length} 样` }))));
@@ -1327,12 +1468,20 @@ function mountShelf(ctx) {
   };
 
   const load = async () => {
+    const sequence = ++loadSequence;
+    loading = true;
+    if (refreshButton) refreshButton.disabled = true;
     try {
       const data = await ctx.invoke('list');
+      if (sequence !== loadSequence || ctx.signal?.aborted) return;
       if (!data?.ok) throw new Error(data?.error ?? '返回不正常');
+      loading = false;
       status.replaceChildren();
       render(data);
     } catch (err) {
+      if (sequence !== loadSequence || ctx.signal?.aborted) return;
+      loading = false;
+      if (refreshButton) refreshButton.disabled = false;
       if (currentData) status.replaceChildren(errorCard(err, load, true));
       else {
         status.replaceChildren();
@@ -1343,7 +1492,8 @@ function mountShelf(ctx) {
   };
 
   void load();
-  return { refresh: load };
+  if (typeof ctx.interval === 'function') ctx.interval(() => { if (!root.hidden) void load(); }, 60000);
+  return { refresh: () => load() };
 }
 
 let panelSequence = 0;
@@ -1359,7 +1509,9 @@ function mergedPanel(ctx, sections, initial = 0) {
   nav.setAttribute('aria-orientation', 'horizontal');
   const panes = [];
   const buttons = [];
+  const handles = [];
   const activate = (next, focus = false) => {
+    const prev = active;
     active = (next + sections.length) % sections.length;
     sections.forEach((_, i) => {
       const selected = i === active;
@@ -1368,6 +1520,7 @@ function mergedPanel(ctx, sections, initial = 0) {
       buttons[i].setAttribute('tabindex', selected ? '0' : '-1');
     });
     if (focus) buttons[active].focus();
+    if (active !== prev) void handles[active]?.refresh?.({ passive: true });
   };
   sections.forEach((section, index) => {
     const pane = doc.createElement('section');
@@ -1395,23 +1548,26 @@ function mergedPanel(ctx, sections, initial = 0) {
     nav.appendChild(button);
     ctx.root.appendChild(pane);
     const childCtx = { ...ctx, root: pane, invoke: (method, args = []) => ctx.invoke(method, [...args, { __panelSource: section.source }]) };
-    section.mount(childCtx);
+    handles[index] = section.mount(childCtx);
   });
   ctx.root.prepend(nav);
+  return { refresh: () => handles[active]?.refresh?.() };
 }
 
 function mountOuting(ctx) {
-  mergedPanel(ctx, [
+  return mergedPanel(ctx, [
     { title: '此刻去逛', source: 'places', mount: mountPlaces },
     { title: '地点册', source: 'locations', mount: mountLocations },
   ]);
 }
 
 function mountJournal(ctx) {
-  mergedPanel(ctx, [
+  const handle = mergedPanel(ctx, [
     { title: '行程手账', source: 'book', mount: mountBook },
     { title: '珍藏柜', source: 'shelf', mount: mountShelf },
   ]);
+  ctx.root.appendChild(roomBackupControl(ctx));
+  return handle;
 }
 
 function mountStoryJournal(ctx) {
@@ -1442,17 +1598,10 @@ function mountStoryJournal(ctx) {
   injectSharedStyles(ctx.root);
 }
 
-function mountHomePanel(ctx) {
-  const mounted = mountHome(ctx);
-  injectSharedStyles(ctx.root);
-  return mounted;
-}
-
-export const testMounts = { home: mountHome, places: mountPlaces, locations: mountLocations, story: mountFishStory, stories: mountStories, book: mountBook, shelf: mountShelf };
+export const testMounts = { places: mountPlaces, locations: mountLocations, story: mountFishStory, stories: mountStories, book: mountBook, shelf: mountShelf };
 
 export default {
   panels: {
-    home: { mount: mountHomePanel },
     outing: { mount: mountOuting },
     story: { mount: mountStoryJournal },
     journal: { mount: mountJournal },

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FunWorld } from '../src/world.js';
-import { DEFAULTS, configGroup } from '../src/config.js';
+import { DEFAULTS, configGroup, text } from '../src/config.js';
 
 function fakeSecrets() {
   let saved = false;
@@ -135,4 +135,25 @@ test('image selector maps off, delegation, and direct modes without losing loopb
   assert.equal(direct.ok, true, direct.error);
   assert.equal(cfg.funStoryImages, true);
   assert.equal(cfg.funStoryImageSource, 'http://127.0.0.1:8188');
+});
+
+test('storage clear disclosure and funOn descriptions match actual clear and prompt scopes in zh and en', () => {
+  const zhNote = text('zh').storage.note;
+  assert.doesNotMatch(zhNote, /一概不动/);
+  for (const token of ['state.json', '行程', '珍藏', '收藏账本', '探索', '故事进度', '正史', '足迹', '回收站', '名单', '旧心愿', 'venues.json', 'stories.json', 'story-secrets.json', 'story-images/', 'home/', 'fun/', '旧房间备份 JSON', '无法恢复']) {
+    assert.ok(zhNote.includes(token), `zh storage.note missing ${token}`);
+  }
+
+  const enNote = text('en').storage.note;
+  assert.doesNotMatch(enNote, /nothing else is touched/i);
+  for (const pattern of [/state\.json/, /active or paused trips/i, /keepsake/i, /collection ledger/i, /exploration/i, /story progress/i, /canon/i, /footprints/i, /recycle bin/i, /party list/i, /wishes/i, /venues\.json/, /stories\.json/, /story-secrets\.json/, /story-images\//, /home\//, /fun\//, /legacy room backup JSON cannot restore/i]) {
+    assert.match(enNote, pattern, `en storage.note missing ${pattern}`);
+  }
+
+  const zhFunOn = configGroup('zh').schema.properties['worlds.fun.funOn'].description;
+  const enFunOn = configGroup('en').schema.properties['worlds.fun.funOn'].description;
+  assert.doesNotMatch(zhFunOn, /场所清单|地点清单/);
+  assert.doesNotMatch(enFunOn, /venue list/i);
+  assert.match(zhFunOn, /动态提示块/);
+  assert.match(enFunOn, /dynamic prompt blocks/i);
 });

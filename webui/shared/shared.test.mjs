@@ -162,17 +162,9 @@ test('合入既有样式节点时保持 DOM、原样式及类名，再次注入�
   assert.equal(style.textContent, SHARED_CSS + '.existing { color: red; }');
 });
 
-test('家面板公开入口注入公共样式并保留 ready/dispose 生命周期', async () => {
-  const doc = createDocument();
-  const root = doc.createElement('div');
-  const mounted = client.panels.home.mount({ root, invoke: async () => ({ ok: false, error: '测试加载失败' }), interval: () => () => {} });
-  await mounted.ready;
-  const styles = root.querySelectorAll('style');
-  assert.equal(styles.filter((style) => style.textContent.includes(SHARED_CSS)).length, 1);
-  assert.equal(root.childNodes.length, 1);
-  assert.ok(byClass(root, 'fhm').length);
-  assert.ok(byClass(root, 'fhm-error-card').length);
-  mounted.dispose();
+test('移除居家入口后仍公开探索、故事、手账三个挂载点', () => {
+  assert.deepEqual(Object.keys(client.panels), ['outing', 'story', 'journal']);
+  for (const panel of Object.values(client.panels)) assert.equal(typeof panel.mount, 'function');
 });
 
 test('原 DOM 导出及错误卡、抬头、反馈节点协议保持不变', (context) => {

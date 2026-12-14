@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FunWorld } from '../src/world.js';
 import { jointActor, jointStage } from '../src/joint.js';
@@ -291,6 +291,39 @@ async function reachJoint(b, started) {
   assert.equal(status.trip.actor, 'owner');
   return status;
 }
+
+test('跨天保留共同决定的一票，普通面板与文字不能代收尾，用户明确结束不会补票', async (t) => {
+  let now = Date.parse(AT);
+  const b = await boot(t, { now: () => now });
+  const started = await startPack(b, jointPack(b.venue.id));
+  const { trip } = await reachJoint(b, started);
+  const voted = await b.panel('story', 'choose', {
+    tripId: trip.id, stamp: trip.stamp, choiceId: trip.pending.id, optionId: 'rail',
+  });
+  assert.equal(voted.ok, true);
+  const nextDay = async () => {
+    now += 24 * 60 * 60 * 1000;
+    const draft = (await b.panel('story', 'status')).trip;
+    assert.equal(draft.step, 'resume');
+    assert.deepEqual(draft.jointVotes, { owner: 'rail' });
+    return { tripId: trip.id, stamp: draft.stamp };
+  };
+  const first = await nextDay();
+  assert.equal((await b.panel('outing', 'closeDraft', { id: trip.id })).ok, false);
+  assert.equal((await b.panel('story', 'close', { ...first, as: 'fish' })).ok, false);
+  assertRecovery(await b.tool('fun_story_act', { ...first, intent: 'close', confirm: true }));
+  const resumed = await b.panel('story', 'resume', first);
+  assert.equal(resumed.trip.actor, 'fish');
+  assert.deepEqual(resumed.trip.jointVotes, { owner: 'rail' });
+  assert.equal((await b.panel('story', 'close', first)).ok, false);
+  const second = await nextDay();
+  const closed = await b.panel('story', 'close', second);
+  assert.equal(closed.ok, true, closed.error);
+  assert.equal(closed.memories[0].complete, false);
+  assert.match(closed.memories[0].summary, /共同决定未完成/);
+  assert.deepEqual(closed.memories[0].choices, voted.trip.choices);
+  assert.equal((await b.panel('journal', 'list')).total, 1);
+});
 
 test('文字通道：共同决定先记用户那一票，再让鱼自己投她那一票', async (t) => {
   const b = await boot(t);
@@ -680,4 +713,81 @@ test('鱼自己游玩是持久偏好：用户回合也记住，轮到鱼自动�
   await reopened.start({ cognition: { request: async () => ({ text: '{}' }) }, log: { info() {}, warn() {} } });
   const restarted = await reopened.webUi().invoke('story', 'status');
   assert.equal(restarted.autoplay, true, '重启后偏好还在');
+});
+
+test('双人故事 session.storyRun.participation 损坏时不降级成单人归档，原存档字节不变', async (t) => {
+  const b = await boot(t);
+  const started = await startPack(b, duoPack(b.venue.id));
+  await b.world.stop();
+
+  const stateFile = b.world.stateFile();
+  const validRaw = await readFile(stateFile, 'utf8');
+  const validObj = JSON.parse(validRaw);
+  assert.equal(validObj.session?.storyRun?.participation, 'duo');
+
+  const nextDay = Date.parse(AT) + 24 * 60 * 60 * 1000;
+  const openAtNextDay = async (warn = () => {}) => {
+    const world = new FunWorld({
+      dataDir: b.dir,
+      cfg: { enabled: true, funStoryTextOn: true },
+      timezone: 'Asia/Shanghai',
+      now: () => nextDay,
+      random: () => 0,
+    });
+    await world.start({
+      cognition: { request: async () => ({ text: '{}' }) },
+      log: { info() {}, warn, error() {} },
+    });
+    const tool = (name, args = {}) => world.tools().find((row) => row.name === name).handler(args);
+    return { world, tool };
+  };
+
+  // 对照：合法 "duo" 跨天重启后 fun_home({ draftId }) 仍被拦截，trips 为空
+  const control = await openAtNextDay();
+  try {
+    const refused = await control.tool('fun_home', { draftId: started.tripId });
+    assert.equal(refused.failed, true);
+    assert.match(refused.text, /双人故事由用户在故事面板明确结束/);
+    const book = await control.world.webUi().invoke('book', 'list', []);
+    assert.equal(book.trips.length, 0);
+  } finally {
+    await control.world.stop();
+  }
+  assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).trips.length, 0);
+
+  // 损坏：仅把已停机存档的 session.storyRun.participation 改为 42，跨天重启
+  const damagedObj = JSON.parse(validRaw);
+  damagedObj.session.storyRun.participation = 42;
+  await writeFile(stateFile, JSON.stringify(damagedObj, null, 2), 'utf8');
+  const beforeBytes = await readFile(stateFile);
+
+  const warnings = [];
+  const damaged = await openAtNextDay((msg) => warnings.push(msg));
+  try {
+    const journal = await damaged.tool('fun_journal', { view: 'trips' });
+    assert.equal(journal.ok, false);
+    assert.equal(journal.failed, true);
+    assert.match(journal.error, /session\.storyRun\.participation/);
+    assert.match(journal.text, /存档.*未改动/);
+
+    const home = await damaged.tool('fun_home', { draftId: started.tripId });
+    assert.equal(home.failed, true);
+    assert.match(home.text, /session\.storyRun\.participation/);
+    assert.match(home.text, /存档.*未改动/);
+
+    await assert.rejects(
+      () => damaged.world.webUi().storage[0].clear(),
+      /session\.storyRun\.participation/,
+    );
+
+    const exported = await damaged.world.webUi().invoke('journal', 'exportRoom', []);
+    assert.equal(exported.ok, false);
+    assert.equal(exported.code, 'NO_ROOM');
+  } finally {
+    await damaged.world.stop();
+  }
+
+  assert.deepEqual(await readFile(stateFile), beforeBytes);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /session\.storyRun\.participation/);
 });

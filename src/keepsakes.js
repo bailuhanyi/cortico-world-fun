@@ -1,19 +1,35 @@
-import { tripDay, tripSummary } from './state.js';
+import { dayIn, hmIn, tripDay, tripSummary } from './state.js';
 import { explorationFor } from './exploration.js';
 const norm = (v, max) => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+
+// 账本日期是回家日。只有该物品在真实时间线中留有时间，才展示购买时刻。
+function purchaseTime(timeline, name, timezone) {
+  if (!Array.isArray(timeline)) return '';
+  const at = timeline.find((p) => p?.kind === 'buy' && p.text === '买了' + name)?.at;
+  if (!Number.isFinite(at) || at <= 0 || at > 8.64e15) return '';
+  return `${dayIn(timezone, at)} ${hmIn(timezone, at)}`;
+}
 
 /** 收藏可来自旧行程，或持久账本。详细回忆只关联仍保存的近期/珍藏行程。 */
 export function collectSouvenirs(trips, timezone = 'Asia/Shanghai', collection = null) {
   const list = Array.isArray(trips) ? trips : [];
   const map = new Map();
   for (const t of list) {
-    if (!t || typeof t !== 'object') continue;
+    if (!t || typeof t !== 'object' || t.storyRun?.canonical === false) continue;
     const placeId = norm(t.placeId, 80); if (!placeId) continue;
     const placeName = norm(t.placeName, 40) || placeId;
     const day = tripDay(t, timezone);
-    const memory = { day, leftAt: Number(t.leftAt) || 0, company: norm(t.company, 40), note: norm(t.note, 120), summary: tripSummary({ ...t, placeName, visited: (Array.isArray(t.visited) ? t.visited : []).filter((v) => norm(v?.area, 40)) }) };
+    const summary = tripSummary({ ...t, placeName, visited: (Array.isArray(t.visited) ? t.visited : []).filter((v) => norm(v?.area, 40)) });
+    const storyTitle = norm(t.storyRun?.title, 80);
     for (const name of new Set((Array.isArray(t.souvenirs) ? t.souvenirs : []).map((s) => norm(s, 40)).filter(Boolean))) {
       const key = `${placeId}::${name}`;
+      const purchased = purchaseTime(t.timeline, name, timezone);
+      const memory = {
+        id: norm(t.id, 100), day, leftAt: Number(t.leftAt) || 0,
+        company: norm(t.company, 40), note: norm(t.note, 120), summary,
+        ...(storyTitle ? { storyTitle } : {}),
+        ...(purchased ? { purchased } : {}),
+      };
       const cur = map.get(key);
       if (!cur) map.set(key, { key, name, placeId, placeName, firstDay: day, lastDay: day, times: 1, memories: [memory] });
       else { cur.times += 1; cur.memories.push(memory); if (day && (!cur.firstDay || day < cur.firstDay)) cur.firstDay = day; if (day && (!cur.lastDay || day > cur.lastDay)) cur.lastDay = day; }
@@ -25,7 +41,16 @@ export function collectSouvenirs(trips, timezone = 'Asia/Shanghai', collection =
     for (const x of collection) {
       const placeId = norm(x?.placeId, 80); const name = norm(x?.name, 40); if (!placeId || !name) continue;
       const key = `${placeId}::${name}`;
-      map.set(key, { key, placeId, placeName: norm(x.placeName, 40) || placeId, name, firstDay: norm(x.firstDay, 10), lastDay: norm(x.lastDay, 10), times: Math.max(1, Number(x.times) || 1), memories: historical.get(key)?.memories ?? (Array.isArray(x.tripIds) ? x.tripIds : []).map((id) => ({ tripId: id, archived: true })) });
+      const times = Math.max(1, Number(x.times) || 1);
+      const ids = new Set(Array.isArray(x.tripIds) ? x.tripIds.filter(Boolean) : []);
+      // 同时核对地点、物品与已记录的 ID，不能把失效 ID 指向其他回忆。
+      const memories = (historical.get(key)?.memories ?? [])
+        .filter((memory) => !ids.size || ids.has(memory.id));
+      map.set(key, {
+        key, placeId, placeName: norm(x.placeName, 40) || placeId, name,
+        firstDay: norm(x.firstDay, 10), lastDay: norm(x.lastDay, 10), times, memories,
+        ...(times > memories.length ? { archivedCount: times - memories.length } : {}),
+      });
     }
   }
   const items = [...map.values()].sort((a, b) => b.lastDay.localeCompare(a.lastDay) || a.placeName.localeCompare(b.placeName) || a.name.localeCompare(b.name));

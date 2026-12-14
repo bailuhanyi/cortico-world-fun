@@ -106,7 +106,6 @@ export const FUN_TOOL_DECLS = [
       additionalProperties: false,
     },
   },
-  { name: 'fun_home_room', tags: ['read', 'write', 'snapshot'], description: '读取房间状态；主对话开启或切换活动时同步姿势与备注，延续不重复调用，不写入出游经历。', parameters: { type: 'object', properties: { activity: { type: 'string', enum: ['idle', 'reading', 'watching', 'cards', 'gaming', 'painting', 'cooking', 'looking_outside', 'sleeping', 'chatting'], description: '可选：idle 发呆、reading 看书、watching 看剧、cards 玩牌、gaming 游戏、painting 画画、cooking 做饭、looking_outside 看窗外、sleeping 睡觉、chatting 聊天。' }, note: { type: 'string', description: '可选房间备注。' }, pose: { type: 'string', description: 'activity 的兼容别名。' } }, additionalProperties: false } },
 {
     name: 'fun_story',
     tags: ['write'],

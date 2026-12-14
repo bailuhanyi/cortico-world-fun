@@ -1,14 +1,16 @@
 # 从0开始的肥鱼大冒险发布准备说明
 
-当前工作版本为 0.9.0。发布前运行 `npm run build:webui`、`node tools/make-describe.mjs --check`、`npm test`、`npm run verify`；`describe.json` 由 `node tools/make-describe.mjs` 生成。默认值以 `src/config.js` 为准，`funTerseReceipts` 默认关闭。`npm test` 包含 `test/linkage-contract.test.mjs`。当前候选的功能范围见 `CHANGELOG.md` 的 0.9.0 条目；全量测试若在受限环境遇到 DPAPI 用例失败，须单独报告，不得标作全绿。0.9.0 是四个面板的整体翻新（含世界书、导演备注、快捷动作、重演/分支、PNG 故事卡与地点卡、主对话自演），市场简介已同步，无数据迁移。
+本次准备发布 0.10.0，上一版为 0.9.6。先运行 `npm run build:webui`、`npm test`、`npm run verify`、`node tools/verify-tarball.mjs` 和 `npm run check:publish`。核对三面板、15 个工具声明与默认 14 个工具。用 `npm pack --dry-run` 检查清单，再用 `npm pack` 生成发布包并核对摘要。未经授权不发布。
 
-房间背景源码与内嵌模块位于 `webui/home/`，通过 `tools/make-home-art.mjs` 校验后只嵌入 `dist/webui.js`；npm 包不带 `webui/`，`assets/home/` 保留服务端使用的 `chibi-*.webp`。`install.ps1` 同样排除 `webui/`、工具、测试和根目录临时 `fun/`。提示词自检使用独立临时目录并清理，不写仓库或用户数据。
+前端为单文件 `dist/webui.js`，包内保留图标、故事与地点资源。检查不再分发旧房间美术和 Three.js。「回忆手账」只读导出旧房间和快照，图片需另存原件。不得修改旧存档。
 
-房间导入允许明确确认后的覆盖，坏档保持只读；导出只含布局、快照和图片引用，不含图片字节。外接主持远端必须 HTTPS，HTTP 仅限本机回环；API Key 只存本机 DPAPI 密文。受限环境若 DPAPI 用例失败，需单独列明失败与其余测试结果，不能标作全量通过。
+外接主持远端必须 HTTPS，HTTP 仅限本机回环。API Key 只存本机 DPAPI 密文。
+
+## 以下为早期版本记录
 
 以下保留 0.4.3 历史记录；历史验收数量不代表当前测试数量。
 
-> 本文保留 0.4.3 的历史记录。当前版本功能说明见 [CHANGELOG.md](CHANGELOG.md) 的 0.9.0 条目。
+> 当前版本功能说明见 [CHANGELOG.md](CHANGELOG.md) 的 0.10.0 条目。
 
 0.4.3 的范围是「旅行手账」UI 改造：统一主题层，地点册四组编辑器，去哪儿推荐主卡，纪念册票笺与心愿侧栏，纪念品架展示柜，故事工坊作品库版式与改名。**本轮只改源码、跑测试、生成 0.4.3 本地包并核验**，不发布 npm、不安装/卸载 Coo、不做市场重装、不操作真实用户数据。下面的发布流程留待人工另行确认，不构成本轮执行授权。
 

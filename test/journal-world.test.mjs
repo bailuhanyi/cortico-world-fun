@@ -137,3 +137,64 @@ test('长期探索不随40趟裁剪倒退，重启仍保留早期项目和拍照
   assert.equal(aquarium.visits,1);assert.equal(aquarium.areas.done,1);assert.equal(aquarium.photos.done,1);
   const returned=await again.tool('fun_go',{place:'海洋馆'}); assert.match(returned.text,/来过这里 1 次/);
 });
+
+test('fun_wander 拒绝已下线的 choiceId / optionId，不推进普通出游也不落盘', async () => {
+  const b = await boot();
+  await b.tool('fun_go', { place: '海洋馆' });
+  const before = await readFile(b.world.stateFile(), 'utf8');
+  for (const args of [
+    { choiceId: 'old', optionId: 'opt1' },
+    { choiceId: 'old' },
+    { optionId: 'opt1' },
+    { area: '鲸豚湾', choiceId: 'old' },
+  ]) {
+    const rejected = await b.tool('fun_wander', args);
+    assert.equal(rejected.failed, true);
+    assert.match(rejected.text, /choiceId \/ optionId/);
+    assert.match(rejected.text, /fun_story_act/);
+    assert.match(rejected.text, /当前在「海洋馆」/);
+    assert.match(rejected.text, /已逛 0\//);
+    assert.equal(await readFile(b.world.stateFile(), 'utf8'), before);
+    assert.equal(JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session.visited.length, 0);
+  }
+  const normal = await b.tool('fun_wander', { area: '鲸豚湾' });
+  assert.equal(normal.failed, undefined);
+  assert.match(normal.text, /鲸豚湾/);
+  const after = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  assert.deepEqual(after.session.visited.map((entry) => entry.area), ['鲸豚湾']);
+});
+
+test('跨天未完普通出游在 fun_journal 中只打印一次「已有记录：」并保留续逛/回家提示', async () => {
+  const b = await boot({ now: Date.parse('2026-11-19T18:00:00+08:00') });
+  await b.tool('fun_go', { place: '海洋馆' });
+  await b.tool('fun_wander', { area: '鲸豚湾' });
+  b.setNow(Date.parse('2026-11-20T14:00:00+08:00'));
+  const { draft } = await b.data();
+  assert.ok(draft?.id);
+  const journal = await b.tool('fun_journal', { view: 'trips' });
+  assert.equal(journal.failed, undefined);
+  assert.equal(journal.text.match(/已有记录：/g)?.length, 1);
+  assert.ok(journal.text.includes(`fun_go(${JSON.stringify({ tripId: draft.id })})`));
+  assert.ok(journal.text.includes(`fun_home(${JSON.stringify({ draftId: draft.id })})`));
+
+  const duoDraft = {
+    id: 'duo-draft-1',
+    placeId: 'aquarium',
+    placeName: '海洋馆',
+    visited: [{ area: '鲸豚湾', note: '', at: Date.parse('2026-11-19T18:05:00+08:00') }],
+    souvenirs: [],
+    photos: [],
+    ate: [],
+    storyRun: { participation: 'duo', title: '深海夜巡' },
+  };
+  const service = new JournalService({
+    getState: () => ({ trips: [], keepsakeTrips: [] }),
+    getTimezone: () => 'Asia/Shanghai',
+    outings: () => ({ session: null, draft: duoDraft }),
+    draftHint: () => '双人故事《深海夜巡》未完，请去故事手账 → 出游恢复。提前结束须由你在故事面板确认。',
+  });
+  const duoView = service.viewTool({});
+  assert.equal(duoView.text.match(/已有记录：/g)?.length, 1);
+  assert.match(duoView.text, /双人故事《深海夜巡》未完/);
+  assert.match(duoView.text, /已有记录：海洋馆，逛了鲸豚湾。/);
+});

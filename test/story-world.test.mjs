@@ -162,10 +162,7 @@ test('手动委派配图推送完整参数，宿主可重入串行写操作', {t
  const deliveries=[];
  const b=await boot({cfg:{funStoryImages:true,funStoryAutoImages:false,funStoryImageSource:''},host:{pushEvent:(event,options)=>{
   events.push({event,options});
-  const delivery=(async()=>{
-   const room=await b.invoke('home','state');
-   return b.invoke('home','setNote',[{note:'收到配图',revision:room.revision}]);
-  })();
+  const delivery=b.invoke('outing','save',[{name:'配图回执地点'+events.length,desc:'收到配图'}]);
   deliveries.push(delivery);
   return delivery;
  }}});

@@ -1,3 +1,4 @@
+import { outingSummary } from './outing-summary.js';
 import { ID, text } from './config.js';
 import { CROWD_LABEL, KIND_LABEL, VENUES, allPlaces, findVenue, hasFood, hasScene, hoursState } from './venues.js';
 import { areasNow, descNow, eventPool, eventsNow, phaseLabelAt, rareEventsNow } from './phases.js';
@@ -70,6 +71,7 @@ export class OutingService {
   }
 
   draftHint(draft) {
+    if (draft.storyRun?.participation === 'duo') return outingSummary({ draft }).hint;
     const venue = this.#ctx.places().find(({ id }) => id === draft.placeId);
     return `「${draft.placeName}」还有一趟未逛完（draftId：${draft.id}），已逛 ${draft.visited.length}/${venue?.areas.length ?? '未知'}（全地点总项目）。已有记录：${tripSummary(draft)}。\n`
       + (venue ? `继续：fun_go(${JSON.stringify({ tripId: draft.id })})；` : '地点已不在清单，无法继续；')
@@ -218,7 +220,8 @@ export class OutingService {
     const lines = [`这会儿 ${hmIn(this.#ctx.getTimezone(), now)}，能去逛的：`];
     lines.push(...picks.map((p) => this.recommendationLine(p, true)));
     const { session, draft } = this.outings(now);
-    if (session) lines.push(`（你正在「${session.placeName}」逛着，${visitedText(session)}；要换地方先 fun_home 收个摊。）`);
+    if (session?.storyRun?.participation === 'duo') lines.push(outingSummary({ session }).hint);
+    else if (session) lines.push(`（你正在「${session.placeName}」逛着，${visitedText(session)}；要换地方先 fun_home 收个摊。）`);
     if (draft) lines.push(this.draftHint(draft));
     if (!all && !kindFilter && places.length > picks.length) {
       lines.push(`（一共 ${places.length} 处，这里只排了 ${picks.length} 处；想看全的就 all 填 true，只想看室内/户外/夜就填 kind。）`);
@@ -434,6 +437,12 @@ export class OutingService {
   }
 
   async wanderTool(args, actor = 'owner') {
+    if (args && typeof args === 'object' && ['choiceId', 'optionId'].some((key) => Object.hasOwn(args, key) && args[key] !== undefined)) {
+      return {
+        failed: true,
+        text: `fun_wander 不再接受 choiceId / optionId（普通出游的旧岔路选择已下线，保留随机见闻；故事选项请在「故事手账」或用 fun_story_act 提交）。\n${this.outingErrorContext()}`,
+      };
+    }
     const now = this.#ctx.now();
     const day = dayIn(this.#ctx.getTimezone(), now);
     this.#ctx.setState(this.#ctx.normalizeState());
@@ -632,7 +641,24 @@ export class OutingService {
     return { text: lines.join('\n') };
   }
 
-  async homeTool(args) {
+  // 只给普通出游面板用。在串行队列内核对目标，不信任客户端传来的行程类型。
+  async panelAction(method, { id, stamp }) {
+    const error = this.#ctx.getStateError();
+    if (error) return { ok: false, error };
+    const current = this.outings();
+    const info = outingSummary(current);
+    if (info?.kind === 'story') return { ok: false, error: info.hint };
+    const active = method === 'closeOuting';
+    const target = active ? current.session : current.draft;
+    if (!id || target?.id !== id || (stamp !== undefined && stamp !== storyStamp(target))) {
+      return { ok: false, error: '行程或进度已变化，请刷新后再操作。' };
+    }
+    const result = method === 'resume' ? await this.resumeTool(id)
+      : await this.homeTool(active ? {} : { draftId: id }, { panel: true });
+    return result.failed ? { ok: false, error: result.text } : { ok: true, text: result.text.split('\n')[0], ...(result.savedId ? { savedId: result.savedId } : {}) };
+  }
+
+  async homeTool(args, { panel = false } = {}) {
     const now = this.#ctx.now();
     const next = this.#ctx.normalizeState();
     if (args?.draftId !== undefined && (!next.draft || args.draftId !== next.draft.id || next.session)) {
@@ -663,16 +689,12 @@ export class OutingService {
     const closed = closeSession(next, endAt, args?.note, dayIn(this.#ctx.getTimezone(), endAt), this.#ctx.getTimezone());
     const visitCount = priorVisits + 1;
     const familiarity = visitCount >= 5 ? '熟门熟路' : visitCount >= 2 ? '常客' : '初来乍到';
-    const fulfilledWish = await this.#ctx.hasHomeWish?.(outing.placeName) ?? false;
-    const postcard = fulfilledWish
-      ? `你终于到了${outing.placeName}，那条小心愿在今天轻轻实现了。`
-      : `今天去了${outing.placeName}${closed.trip.visited.length ? `，走过${closed.trip.visited.slice(0, 2).map((item) => item.area).join('和')}` : ''}，把这段时光收进手账。`;
+    const postcard = `今天去了${outing.placeName}${closed.trip.visited.length ? `，走过${closed.trip.visited.slice(0, 2).map((item) => item.area).join('和')}` : ''}，把这段时光收进手账。`;
     closed.trip.visitCount = visitCount;
     closed.trip.familiarity = familiarity;
     closed.trip.postcard = postcard;
-    if (fulfilledWish) closed.trip.wishCompleted = true;
     // normalizeTrip 保留既有 events 字段；把摘要存进这条兼容字段，重启后仍可由纪念册解码。
-    closed.trip.events.unshift(`${fulfilledWish ? '[postcard:wish]' : '[postcard]'} ${postcard}`);
+    closed.trip.events.unshift(`[postcard] ${postcard}`);
     const route = (next.routes ?? []).find((r) => r.id === outing.routeId);
     if (route) {
       if (!route.tripIds.includes(closed.trip.id)) route.tripIds.push(closed.trip.id);
@@ -681,14 +703,15 @@ export class OutingService {
       storeRoute(next, route);
     }
     await this.#ctx.commitState(next);
-    if (fulfilledWish) await this.#ctx.completeHomeWish?.(outing.placeName);
 
     const { trip, stayedMin, note } = closed;
+    // 面板从已保存的手账读取结算详情，不生成聊天、配图或跨插件指令。
+    if (panel) return { savedId: trip.id, text: `已回家，「${trip.placeName}」已收进回忆手账。` };
     const summary = tripSummary(trip);
     const terse = this.#ctx.getConfig()?.funTerseReceipts === true;
     const lines = [`回家：这一趟在${summary}。`];
     if (trip.souvenirs?.length && !terse) {
-      lines.push(`买回的纪念品（${trip.souvenirs.join('、')}）已收进纪念册（可用 fun_journal view:"shelf" 查看，也可在「鱼的家」摆件槽位摆出来）。`);
+      lines.push(`买回的纪念品（${trip.souvenirs.join('、')}）已收进纪念册（可用 fun_journal view:"shelf" 查看）。`);
     }
     if (route) {
       const nextStop = route.stops?.[route.nextIndex];
@@ -868,15 +891,17 @@ export class OutingService {
     });
 
 
+    const current = outingSummary({ session, draft, route: st.route });
+    const storyActive = current?.kind === 'story';
     return {
       ok: true,
+      current,
       outing: {
         stepsMax: 8,
         notifyOnGo: this.#ctx.getConfig()?.funPanelNotifyOnGo !== false,
-        storyActive: Boolean(session?.storyRun || draft?.storyRun || session?.pendingChoice || draft?.pendingChoice),
-        available: !this.#ctx.getStateError() && !draft && !session?.storyRun && !session?.pendingChoice,
-        reason: this.#ctx.getStateError() || (session?.storyRun || draft?.storyRun || session?.pendingChoice || draft?.pendingChoice
-          ? '故事或待选项正在进行，请去故事手账继续。' : draft ? '请先继续未完行程，或按已有记录回家。' : ''),
+        storyActive,
+        available: !this.#ctx.getStateError() && !draft && !storyActive,
+        reason: this.#ctx.getStateError() || (storyActive ? current.hint : draft ? '请先继续未完行程，或按已有记录回家。' : ''),
       },
       nowHm: hmIn(tz, now),
       day: dayIn(tz, now),
@@ -902,6 +927,7 @@ export class OutingService {
     const venue = places.find((v) => v.id === outing.placeId);
     return {
       id: outing.id,
+      stamp: outing.storyRun ? undefined : storyStamp(outing),
       placeId: outing.placeId,
       placeName: outing.placeName,
       scene: outing.scene,
@@ -934,7 +960,10 @@ export class OutingService {
       }
       const venue = findVenue(this.#ctx.places(), payload.place);
       if (!venue || venue.id !== (plan.session?.placeId ?? venue.id)
-        || (payload.tripId !== undefined && payload.tripId !== plan.session?.id)) {
+        || payload.tripId !== plan.session?.id
+        || (payload.stamp !== undefined && payload.stamp !== plan.session?.stamp)
+        || (plan.current?.kind === 'route' && payload.routeId !== plan.current.id)
+        || (payload.routeId !== undefined && plan.current?.kind !== 'route')) {
         return { ok: false, error: '地点或当前行程已变化，请刷新后再试；换地方前请先回家。' };
       }
       if (!plan.places.some((place) => place.id === venue.id && place.state !== 'closed')) {

@@ -13,7 +13,7 @@
  */
 import { test, report } from './harness.mjs';
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadStandaloneWebUi } from '../tools/load-webui.mjs';
 import { tempDir, trackWorld } from './tmp.mjs';
@@ -337,8 +337,7 @@ test('服务端面板声明带 getMethods，且声明的方法真的能调', asy
   const authored = { ...JSON.parse(template.json), id: 'user-rpc-story' };
   assert.equal((await decl.invoke('stories', 'import', [{ json: JSON.stringify(authored) }])).ok, true);
   const builtin = authored;
-  // 页签顺序：家 → 去哪儿 → 地点册 → 出游 → 纪念册 → 纪念品架 → 故事工坊。
-  assert.deepEqual(decl.panels.map((p) => p.id), ['home', 'outing', 'story', 'journal']);
+  assert.deepEqual(decl.panels.map((p) => p.id), ['outing', 'story', 'journal']);
   for (const p of decl.panels) {
     assert.ok(p.title && p.description, `${p.id} 缺标题或说明`);
     assert.ok(Array.isArray(p.getMethods) && p.getMethods.length, `${p.id} 没声明 getMethods`);
@@ -354,49 +353,11 @@ test('服务端面板声明带 getMethods，且声明的方法真的能调', asy
       else if ((p.id === 'story' && m === 'validate') || m === 'authorValidate') args = [{ json: template.json }];
       else if ((p.id === 'story' && ['preview', 'playtest', 'export'].includes(m)) || ['authorPreview', 'authorPlaytest', 'authorExport'].includes(m)) args = [{ id: builtin.id }];
       const r = await decl.invoke(p.id, m, args);
-      if (m === 'storyImageRead') assert.equal(r.ok, false, '未传图片 ID 时安全返回失败');
+      if (m === 'exportRoom') assert.equal(r.code, 'NO_ROOM');
+      else if (m === 'storyImageRead') assert.equal(r.ok, false, '未传图片 ID 时安全返回失败');
       else assert.equal(r.ok, true, `${p.id}.${m} 失败了：${r.error}`);
     }
   }
-});
-
-test('家：出门中只读显示，切姿势不改行程，也不写旧存档', async () => {
-  const { decl, tool, dataDir } = await mountPanels();
-  const stateFile = join(dataDir, 'fun', 'state.json');
-
-  const idle = await decl.invoke('home', 'state', []);
-  assert.equal(idle.ok, true, idle.error);
-  assert.equal(idle.trip.mode, 'home');
-  assert.equal(idle.activities.length, 10);
-  assert.equal(idle.place, null, '没设住所时明确说没有，而不是编一个');
-  // 固定 now 是 14:00 → 时段默认「读书」；room.json 里仍不写这个活动。
-  assert.equal(idle.room.activity, 'reading');
-  assert.equal(idle.room.source, 'default');
-  // 没传角色图时给内置 Q 版立绘（不是 null）：面板据此画人，不留破图标。
-  const art = await decl.invoke('home', 'art', [{ slot: 'character' }]);
-  assert.equal(art.image.builtin, 'idle');
-  assert.match(art.image.dataUrl, /^data:image\/webp;base64,/);
-
-  await tool('fun_go')({ place: '海洋馆' });
-  const before = await readFile(stateFile);
-  const out = await decl.invoke('home', 'state', []);
-  assert.equal(out.trip.mode, 'out');
-  assert.equal(out.trip.placeName, '海洋馆');
-  assert.ok(out.trip.total > 0, '出门中要能算出逛了几处');
-
-  const switched = await decl.invoke('home', 'setActivity', [{ activity: 'reading', revision: out.revision }]);
-  assert.equal(switched.ok, true, switched.error);
-  assert.equal(switched.room.activity, 'reading');
-  assert.equal(switched.room.source, 'panel', '点一下之后固定成 panel');
-  assert.equal(switched.trip.mode, 'out', '在房间里换姿势不该影响出门状态');
-  assert.deepEqual(await readFile(stateFile), before, '房间只写 fun/home，行程存档一个字节都不动');
-
-  const stale = await decl.invoke('home', 'setActivity', [{ activity: 'gaming', revision: 0 }]);
-  assert.equal(stale.ok, false);
-  assert.equal(stale.code, 'STALE_ROOM');
-  const unknown = await decl.invoke('home', 'setActivity', [{ activity: 'flying', revision: switched.revision }]);
-  assert.equal(unknown.ok, false);
-  assert.equal(unknown.code, 'INVALID_ACTIVITY');
 });
 
 async function mountStoriesView(decl, options = {}) {
@@ -1616,12 +1577,11 @@ test('英文界面也有标题，不回落成中文', async () => {
 
 test('面板标题互不相同：两个故事面板不能都叫「故事工坊」', async () => {
   // 宿主把面板标题直接排成页签；同名就会变成两个一模一样的「故事工坊」，点哪个都像点错。
-  // 按方案图：从鱼的家出发玩故事的那个叫「出游」，写作/导入作品的那个才叫「故事工坊」。
   const { decl, mount } = await mountPanels();
   const titles = decl.panels.map((panel) => panel.title);
   assert.equal(new Set(titles).size, titles.length, `面板标题重复：${titles.join('、')}`);
-  assert.deepEqual(titles, ['家', '自己去逛', '故事手账', '回忆手账']);
-  assert.deepEqual(Object.keys((await loadPanelClient()).default.panels).sort(), ['home', 'journal', 'outing', 'story']);
+  assert.deepEqual(titles, ['自己去逛', '故事手账', '回忆手账']);
+  assert.deepEqual(Object.keys((await loadPanelClient()).default.panels).sort(), ['journal', 'outing', 'story']);
 });
 
 test('shelf 面板：空架子给一句话', async () => {
@@ -1766,6 +1726,9 @@ test('places 面板：按已有记录回家后更新画面和纪念册', async (
   const root = await b.mount('places');
   const button = await waitFor(() => root.findByText('按已有记录回家'), '回家入口');
   button.fire();
+  assert.ok(root.findByText('确认回家'));
+  assert.equal((await b.decl.invoke('book', 'list', [])).trips.length, 0);
+  root.findByText('确认回家').fire();
   await waitFor(() => root.querySelector('.fun-outing-result')?.textContent.includes('回家'), '回家反馈');
   assert.equal(root.querySelector('.fun-draft'), null);
   assert.equal((await b.decl.invoke('book', 'list', [])).trips.length, 1);
@@ -2050,13 +2013,14 @@ test('顶级页签：选中项可聚焦、ARIA 双向关联、方向键首尾循
     await mount(panel);
     const nav = root.querySelector('.fun-panel-tabs');
     const tabs = nav.querySelectorAll('button');
-    const panes = root.findAll((node) => node.getAttribute('role') === 'tabpanel');
+    const panes = root.childNodes.filter((node) => node.getAttribute('role') === 'tabpanel');
     assert.equal(tabs.length, 2);
     assert.deepEqual(tabs.map((tab) => tab.getAttribute('tabindex')), ['0', '-1']);
     tabs.forEach((tab, index) => {
       assert.equal(tab.getAttribute('aria-controls'), panes[index].getAttribute('id'));
       assert.equal(panes[index].getAttribute('aria-labelledby'), tab.getAttribute('id'));
     });
+    const shells = panes.map((pane) => pane.childNodes.at(-1));
     const callsBefore = invocations.length;
     const key = (tab, value) => tab.fire('keydown', { key: value, preventDefault() {} });
     key(tabs[0], 'ArrowRight');
@@ -2074,7 +2038,13 @@ test('顶级页签：选中项可聚焦、ARIA 双向关联、方向键首尾循
     assert.equal(document.activeElement, tabs[1]);
     tabs[0].fire();
     assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
-    assert.equal(invocations.length, callsBefore, '切换不重新挂载或丢弃编辑内容');
+    assert.deepEqual(panes.map((pane) => pane.childNodes.at(-1)), shells, '切换不重新挂载页签容器');
+    const switchCalls = invocations.slice(callsBefore);
+    assert.ok(switchCalls.length > 0, '切换页签应触发只读被动刷新');
+    assert.ok(switchCalls.every((call) => call.method === 'list'), '切换页签只触发只读 list 刷新');
+    const callsAtActive = invocations.length;
+    tabs[0].fire();
+    assert.equal(invocations.length, callsAtActive, '重复点击当前页签不重复刷新');
   }
 });
 
@@ -2137,27 +2107,6 @@ test('珍藏柜地点筛选只影响展示柜，刷新保留地点与焦点', as
   assert.deepEqual(calls.map(({ method }) => method), ['list', 'list']);
 });
 
-test('出游心愿条显示当前位置并一键顺势出发', async () => {
-  const fixture = await mountPanels();
-  const data = await fixture.decl.invoke('places', 'list', []);
-  const wishPlace = data.places.find((place) => place.state !== 'closed');
-  data.wish = wishPlace.name;
-  data.outing = { ...data.outing, available: true };
-  let outingArgs;
-  const { root } = await mountView('places', data, { outingGo: (args) => {
-    outingArgs = args[0];
-    return { ok: true, text: '已出发。' };
-  } });
-  const wish = root.querySelector('.fun-wish');
-  assert.match(wish.textContent, new RegExp(wishPlace.name));
-  const button = wish.findByText('顺势出发');
-  assert.ok(button);
-  button.fire();
-  await waitFor(() => outingArgs, '心愿快捷出发');
-  assert.equal(outingArgs.place, wishPlace.id);
-  assert.equal(outingArgs.steps, 1);
-});
-
 test('地点卡片展示熟客度，未踏足时不显示去过字样', async () => {
   const fixture = await mountPanels();
   const data = await fixture.decl.invoke('places', 'list', []);
@@ -2203,6 +2152,240 @@ test('珍藏柜顶部展示全地点踏足数量、纪念品总数与探索进�
   assert.match(progress.textContent, /收集 3 件纪念品/);
   assert.equal(progress.querySelector('progress').getAttribute('max'), 2);
   assert.equal(progress.querySelector('progress').getAttribute('value'), 1);
+});
+
+test('珍藏柜按故事、名称与地点组合搜索，刷新保留关键词，不调用房间', async () => {
+  const items = [{ name: '蓝鲸票根', placeName: '海洋馆', times: 1,
+    memories: [{ storyTitle: '海港来信', day: '2026-11-15', purchased: '2026-11-14 23:50', summary: '看鲸鱼' }] },
+    { name: '银杏书签', placeName: '公园', times: 1, archivedCount: 1, memories: [] }];
+  const { root, calls, mounted } = await mountView('shelf', { ok: true, total: 2, pieces: 2, places: 2, items, progress: [] });
+  const query = root.querySelector('input');
+  query.value = '来信';
+  query.fire('input');
+  assert.equal(root.querySelectorAll('.fun-keepsake').length, 1);
+  assert.match(root.querySelector('.fun-keepsake').textContent, /购于 2026-11-14 23:50.*海港来信/);
+  const place = root.querySelector('select');
+  place.value = '公园';
+  place.fire('change');
+  assert.match(root.textContent, /没有匹配/);
+  query.value = '银杏';
+  query.fire('input');
+  await mounted.refresh();
+  assert.equal(root.querySelector('input').value, '银杏');
+  assert.match(root.querySelector('.fun-keepsake').textContent, /仅保留账本/);
+  assert.doesNotMatch(root.querySelector('.fun-keepsake').textContent, /购于|回看这趟行程|同行故事/);
+  assert.deepEqual(calls.map((c) => c.method), ['list', 'list']);
+});
+
+test('回忆手账只在点击时导出房间，无法下载时提供可复制备份', async () => {
+  const { mount, dataDir, invocations } = await mountPanels();
+  await mkdir(join(dataDir, 'fun', 'home'), { recursive: true });
+  await writeFile(join(dataDir, 'fun', 'home', 'room.json'), JSON.stringify({
+    version: 2, revision: 1, room: { activity: 'idle', since: null, source: 'default', note: '旧房间' },
+    art: { background: '', characters: {}, hotspots: [], foreground: '', painting: '' }, placements: {}, updatedAt: null,
+  }));
+  const root = await mount('merged-journal');
+  assert.equal(invocations.some((c) => c.method === 'exportRoom'), false);
+  const control = root.querySelector('.fun-room-backup');
+  control.findByText('导出房间备份').fire();
+  const field = await waitFor(() => control.querySelector('textarea'), 'JSON 备份');
+  assert.equal(JSON.parse(field.value).room.room.note, '旧房间');
+  assert.equal(invocations.filter((c) => c.method === 'exportRoom').length, 1);
+});
+
+test('旧房间备份：宿主模拟 a.click() 静默成功时，点击「显示／复制 JSON」仍显示可解析的 format 1 JSON', async () => {
+  const { mount, dataDir, invocations } = await mountPanels();
+  await mkdir(join(dataDir, 'fun', 'home'), { recursive: true });
+  await writeFile(join(dataDir, 'fun', 'home', 'room.json'), JSON.stringify({
+    version: 2, revision: 1, room: { activity: 'idle', since: null, source: 'default', note: '静默下载兜底测试' },
+    art: { background: '', characters: {}, hotspots: [], foreground: '', painting: '' }, placements: {}, updatedAt: null,
+  }));
+  const root = await mount('merged-journal');
+  assert.equal(invocations.some((c) => c.method === 'exportRoom'), false);
+  const control = root.querySelector('.fun-room-backup');
+  assert.ok(control.findByText('导出房间备份'), '保留下载导出按钮');
+  assert.ok(control.findByText('显示／复制 JSON'), '提供独立显示／复制 JSON 按钮');
+
+  const prevCreateElement = globalThis.document.createElement;
+  const prevDefaultView = globalThis.document.defaultView;
+  const prevCreateObjectURL = globalThis.URL?.createObjectURL;
+  const prevRevokeObjectURL = globalThis.URL?.revokeObjectURL;
+  let clicked = 0;
+  let copied = '';
+  globalThis.document.createElement = (tag) => {
+    const el = prevCreateElement(tag);
+    if (String(tag).toLowerCase() === 'a') el.click = () => { clicked += 1; };
+    return el;
+  };
+  if (globalThis.URL) {
+    globalThis.URL.createObjectURL = () => 'blob:mock-room-backup';
+    globalThis.URL.revokeObjectURL = () => {};
+  }
+  try {
+    control.findByText('导出房间备份').fire();
+    await waitFor(() => control.textContent.includes('已请求下载房间备份。'), '模拟下载提示');
+    assert.equal(clicked, 1);
+    assert.equal(control.querySelector('textarea'), null);
+
+    control.findByText('显示／复制 JSON').fire();
+    const field = await waitFor(() => control.querySelector('textarea'), '房间备份 JSON 文本框');
+    assert.equal(field.getAttribute('aria-label'), '房间备份 JSON');
+    assert.ok(field.getAttribute('readonly'));
+    const parsed = JSON.parse(field.value);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.format, 1);
+    assert.equal(parsed.room.room.note, '静默下载兜底测试');
+    assert.match(control.textContent, /已显示房间备份 JSON/);
+    assert.equal(invocations.filter((c) => c.method === 'exportRoom').length, 2);
+
+    globalThis.document.defaultView = {
+      navigator: { clipboard: { writeText: async (text) => { copied = text; } } },
+    };
+    control.findByText('复制 JSON').fire();
+    await waitFor(() => control.textContent.includes('已复制房间备份 JSON。'), '复制按钮反馈');
+    assert.equal(JSON.parse(copied).room.room.note, '静默下载兜底测试');
+  } finally {
+    globalThis.document.createElement = prevCreateElement;
+    globalThis.document.defaultView = prevDefaultView;
+    if (globalThis.URL) {
+      globalThis.URL.createObjectURL = prevCreateObjectURL;
+      globalThis.URL.revokeObjectURL = prevRevokeObjectURL;
+    }
+  }
+});
+
+test('自己去逛：同挂载内地点册新建可玩场所后切回此刻去逛自动刷新，且保留搜索筛选与未保存草稿', async () => {
+  const { mount, root, invocations } = await mountPanels();
+  await mount('merged-outing');
+  const tabs = root.querySelector('.fun-panel-tabs').querySelectorAll('button');
+  const panes = root.childNodes.filter((node) => node.getAttribute('role') === 'tabpanel');
+  const placesPane = panes[0];
+  const locationsPane = panes[1];
+
+  await waitFor(() => placesPane.querySelectorAll('.fun-card').length === VENUES.length, '此刻去逛初次加载');
+  await waitFor(() => locationsPane.querySelectorAll('.fpl-listrow').length === VENUES.length, '地点册初次加载');
+
+  // 先在「此刻去逛」设置搜索词与快捷筛选
+  const search = placesPane.querySelector('.fun-search');
+  search.value = '晴空';
+  search.fire('input');
+  placesPane.findByText('我的地点').fire();
+  assert.equal(placesPane.querySelectorAll('.fun-card').length, 0);
+
+  // 切到「地点册」新建一处可玩场所
+  tabs[1].fire();
+  assert.equal(locationsPane.hidden, false);
+  await waitFor(() => locationsPane.childNodes[0]?.getAttribute('aria-busy') === 'false', '地点册空闲');
+  locationsPane.findByText('添加地点').fire('click');
+  const form = await waitFor(() => locationsPane.querySelector('form'), '地点册添加表单');
+  form.querySelectorAll('input')[0].value = '晴空茶屋';
+  form.querySelector('textarea').value = '靠窗的木桌晒得到午后太阳。';
+  form.querySelector('.fpl-more').open = true;
+  form.querySelectorAll('textarea').find((t) => String(t.placeholder).includes('至少一处')).value = '窗边吧台\n露台';
+  form.fire('submit', { preventDefault() {} });
+  const created = await waitFor(() => invocations.find((call) => call.method === 'create')?.result, 'create 回执');
+  assert.equal(created.ok, true, created.error);
+  await waitFor(() => locationsPane.findByText('返回浏览') && locationsPane.textContent.includes('晴空茶屋'), '地点册进入新地点详情');
+
+  // 不点击「刷新行程」，直接切回「此刻去逛」：新地点自动出现，搜索词与筛选保留
+  tabs[0].fire();
+  assert.equal(placesPane.hidden, false);
+  await waitFor(() => placesPane.querySelectorAll('.fun-card-name').some((n) => n.textContent === '晴空茶屋'), '切回此刻去逛自动出现新地点');
+  assert.equal(placesPane.querySelector('.fun-search').value, '晴空');
+  const activeFilter = placesPane.querySelector('.fun-filters').querySelectorAll('button')
+    .find((btn) => btn.getAttribute('aria-pressed') === 'true');
+  assert.equal(activeFilter?.textContent, '我的地点');
+
+  // 在「地点册」编辑草稿期间来回切页签，不打断也不丢弃未保存内容
+  tabs[1].fire();
+  await waitFor(() => locationsPane.childNodes[0]?.getAttribute('aria-busy') === 'false', '地点册详情刷新完成');
+  locationsPane.findByText('编辑地点').fire('click');
+  const editForm = await waitFor(() => locationsPane.querySelector('form'), '地点编辑表单');
+  const editName = editForm.querySelectorAll('input')[0];
+  editName.value = '尚未保存的新茶屋名';
+  const listCountBeforeSwitch = invocations.filter((c) => c.method === 'list').length;
+  tabs[0].fire();
+  tabs[1].fire();
+  assert.equal(locationsPane.querySelector('form'), editForm, '切回编辑态不重建表单');
+  assert.equal(editName.value, '尚未保存的新茶屋名', '未保存草稿完整保留');
+  assert.equal(invocations.filter((c) => c.method === 'list').length, listCountBeforeSwitch + 1);
+});
+
+test('回忆手账：聊天完成海洋馆出游后切到珍藏柜立即显示鲸鱼挂件、保留筛选与展开态，手动刷新生效', async () => {
+  const { mount, root, tool, intervals } = await mountPanels();
+  await mount('merged-journal');
+  const tabs = root.querySelector('.fun-panel-tabs').querySelectorAll('button');
+  const panes = root.childNodes.filter((node) => node.getAttribute('role') === 'tabpanel');
+  const bookPane = panes[0];
+  const shelfPane = panes[1];
+
+  assert.ok(intervals.filter((entry) => entry.ms === 60000).length >= 2, '行程手账与珍藏柜均应登记 60s 定时刷新');
+
+  await waitFor(() => bookPane.querySelector('.fun-empty'), '行程手账初始为空');
+  await waitFor(() => shelfPane.querySelector('.fun-empty'), '珍藏柜初始为空');
+
+  // 面板已开着时，聊天里逛完海洋馆并带回鲸鱼挂件
+  await tool('fun_go')({ place: '海洋馆' });
+  await tool('fun_wander')({ area: '纪念品店', buy: '鲸鱼挂件' });
+  await tool('fun_home')({ note: '海底隧道很安静' });
+
+  // 切到「珍藏柜」：立即刷新出鲸鱼挂件
+  tabs[1].fire();
+  assert.equal(shelfPane.hidden, false);
+  await waitFor(() => shelfPane.querySelector('.fun-keepsake')?.textContent.includes('鲸鱼挂件'), '切到珍藏柜立即出现鲸鱼挂件');
+
+  // 设置地点筛选、搜索关键词并展开鲸鱼挂件卡片
+  const shelfSelect = shelfPane.querySelector('select');
+  shelfSelect.value = '海洋馆';
+  shelfSelect.fire('change');
+  const shelfSearch = shelfPane.querySelector('input');
+  shelfSearch.value = '鲸鱼';
+  shelfSearch.fire('input');
+  const keepsake = shelfPane.querySelector('.fun-keepsake');
+  keepsake.open = true;
+  keepsake.fire('toggle');
+
+  // 切回「行程手账」：自动刷新出海洋馆行程
+  tabs[0].fire();
+  assert.equal(bookPane.hidden, false);
+  await waitFor(() => bookPane.querySelector('.fun-trip')?.textContent.includes('海洋馆'), '切回行程手账显示海洋馆行程');
+
+  // 再完成一趟公园出游并买回棉花糖
+  await tool('fun_go')({ place: '公园' });
+  await tool('fun_wander')({ area: '湖边长椅', buy: '棉花糖' });
+  await tool('fun_home')({});
+
+  // 点击「刷新手账」手动刷新：立即显示公园行程
+  const bookRefresh = bookPane.findByText('刷新手账');
+  assert.ok(bookRefresh, '行程手账应提供「刷新手账」按钮');
+  bookRefresh.fire();
+  await waitFor(() => bookPane.querySelectorAll('.fun-trip-name').some((n) => n.textContent === '公园'), '手动刷新手账拉到公园行程');
+
+  // 切回「珍藏柜」：自动刷新出新数据，同时保留地点筛选、搜索关键词与展开态
+  tabs[1].fire();
+  await waitFor(() => shelfPane.querySelector('.fun-shelf-places')?.querySelectorAll('.fun-chip')
+    .some((n) => n.textContent.includes('公园')), '切回珍藏柜刷新出公园收藏计数');
+  assert.equal(shelfPane.querySelector('select').value, '海洋馆', '刷新保留珍藏柜地点筛选');
+  assert.equal(shelfPane.querySelector('input').value, '鲸鱼', '刷新保留珍藏柜搜索关键词');
+  assert.equal(shelfPane.querySelectorAll('.fun-keepsake').length, 1);
+  assert.equal(shelfPane.querySelector('.fun-keepsake').open, true, '刷新保留已展开的纪念品卡片');
+
+  // 清空筛选后，在珍藏柜验证「刷新珍藏柜」手动刷新
+  const clearSelect = shelfPane.querySelector('select');
+  clearSelect.value = '';
+  clearSelect.fire('change');
+  const clearSearch = shelfPane.querySelector('input');
+  clearSearch.value = '';
+  clearSearch.fire('input');
+  assert.equal(shelfPane.querySelectorAll('.fun-keepsake').length, 2);
+
+  await tool('fun_go')({ place: '漫展' });
+  await tool('fun_wander')({ area: '同人展台', buy: '吧唧' });
+  await tool('fun_home')({});
+  const shelfRefresh = shelfPane.findByText('刷新珍藏柜');
+  assert.ok(shelfRefresh, '珍藏柜应提供「刷新珍藏柜」按钮');
+  shelfRefresh.fire();
+  await waitFor(() => shelfPane.querySelectorAll('.fun-keepsake').some((n) => n.textContent.includes('吧唧')), '手动刷新珍藏柜拉到吧唧');
 });
 
 registerOutingTests({ test, mountPanels, waitFor });

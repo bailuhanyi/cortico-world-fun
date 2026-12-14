@@ -9,8 +9,6 @@ import { VENUES, hoursState } from '../src/venues.js';
 import { areasNow } from '../src/phases.js';
 import { newState, enterVenue } from '../src/state.js';
 import { OutingService } from '../src/outing-service.js';
-import { HomeService } from '../src/home-service.js';
-import { ACTIVITIES } from '../src/home-room.js';
 import funDefinition from '../src/definition.js';
 import { cleanupAll, tempDir, trackWorld } from './tmp.mjs';
 
@@ -41,40 +39,6 @@ async function boot(overrides = {}) {
     tool: (name) => world.tools().find((t) => t.name === name).handler,
   };
 }
-
-test('房间拒绝包含十个活动、最新状态和版本，读取失败保留原因', async () => {
-  const b = await boot();
-  await b.tool('fun_home_room')({ activity: 'reading', note: '翻旧书' });
-  await b.tool('fun_go')({ place: '海洋馆' });
-  const roomFile = join(b.dir, 'fun', 'home', 'room.json');
-  const before = await readFile(roomFile, 'utf8');
-  for (const args of [{ activity: 'flying' }, { activity: 'gaming', note: '字'.repeat(1000) }, { activity: 'gaming', note: '中\u0000间' }]) {
-    const failed = await b.tool('fun_home_room')(args);
-    assert.equal(failed.failed, true);
-    assert.match(failed.text, /"activity":"reading".*翻旧书/);
-    assert.match(failed.text, /"revision":1/);
-    assert.match(failed.text, /海洋馆/);
-    assert.doesNotMatch(failed.text, /fun_home_state|expectedRevision|keepsakes|"art"/);
-    for (const activity of ACTIVITIES) assert.ok(failed.text.includes(activity));
-    if (args.activity === 'flying') assert.match(failed.text, /十个固定 id/);
-    else assert.match(failed.text, /备注.*(最多|控制字符)/);
-  }
-  const service = new HomeService({ getDataDir: () => b.dir, now: () => at('2026-11-15T14:00:00+08:00'),
-    getTimezone: () => TZ, outings: () => ({}), getState: () => ({}), allPlaces: () => [],
-    savedTrips: () => { throw new Error('不得读取纪念品'); }, getStateError: () => null });
-  for (const expectedRevision of [0, undefined, -1]) {
-    const failed = await service.homeActivityTool({ activity: 'gaming', expectedRevision });
-    assert.equal(failed.failed, true);
-    assert.match(failed.text, /"revision":1/);
-    assert.match(failed.text, /fun_home_room\(\{"activity":"reading"\}\)/);
-    assert.doesNotMatch(failed.text, /fun_home_room\([^\n]*expectedRevision/);
-  }
-  assert.equal(await readFile(roomFile, 'utf8'), before);
-  service.homeState = async () => { throw new Error('读取失败'); };
-  const failed = await service.homeActivityTool({ activity: 'flying', expectedRevision: 1 });
-  assert.match(failed.text, /十个固定 id/);
-  assert.doesNotMatch(failed.text, /读取失败|"revision"|当前房间/);
-});
 
 test('普通出游拒绝自包含真实状态、开放推荐和草稿恢复参数', async () => {
   const b = await boot();
@@ -315,8 +279,8 @@ test('outingGo 保存后唤醒主会话，进门和续逛事件携带进度且�
     const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
     assert.equal(event.meta.tripId, saved.session.id);
     events.push({ event, options });
-    const room = await b.world.webUi().invoke('home', 'state', []);
-    const changed = await b.world.webUi().invoke('home', 'setNote', [{ note: '已收到出游通知', revision: room.revision }]);
+    // 借用同一串行队列中的写操作，确认通知触发时锁已释放。
+    const changed = await b.world.webUi().invoke('outing', 'save', [{ name: '通知测试地点' + events.length, desc: '收到出游通知。' }]);
     assert.notEqual(changed.ok, false, changed.error);
     return { ok: true };
   } } });
@@ -405,25 +369,20 @@ test('fun_go autoHome 完成后回家归档；未开启时保留原行为', asyn
   assert.equal(JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session, null);
 });
 
-test('安全回家时完成匹配的小心愿，并在行程明信片与地点数据中保留熟客度', async () => {
+test('不消费旧房间心愿，保留旧明信片与地点熟客度', async () => {
   const b = await boot();
-  const home = await b.world.webUi().invoke('home', 'state', []);
-  const wish = await b.world.webUi().invoke('home', 'setWish', [{ wish: '海洋馆', revision: home.revision }]);
-  assert.equal(wish.ok, true, wish.error);
 
   const first = await b.tool('fun_go')({ place: '海洋馆', autoHome: true });
   assert.equal(first.autoHomed, true, first.text);
-  let homeState = await b.world.webUi().invoke('home', 'state', []);
-  assert.equal(homeState.wish, '', '安全回家后心愿已清空');
 
   let book = await b.world.webUi().invoke('book', 'list', []);
   let trip = book.trips.find((item) => item.id.startsWith(first.tripId));
-  assert.match(trip.postcard, /小心愿.*实现/);
-  assert.equal(trip.wishCompleted, true);
-
+  assert.match(trip.postcard, /海洋馆/);
+  assert.equal(trip.wishCompleted, false);
   const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
-  assert.ok(saved.trips[0].events.some((event) => event.startsWith('[postcard:wish] ')), '摘要用旧行程字段持久化');
+  saved.trips[0].events[0] = '[postcard:wish] 旧版小心愿已经实现。';
   await b.world.stop();
+  await writeFile(b.world.stateFile(), JSON.stringify(saved));
   await b.world.start({ log: { info() {}, warn() {} } });
   book = await b.world.webUi().invoke('book', 'list', []);
   trip = book.trips.find((item) => item.id.startsWith(first.tripId));
@@ -472,7 +431,7 @@ test('出游回执：长版仅增加纪念品收尾，精简版保留契约且�
           let expected = fixture.receipts[index];
           if (name === 'fun_home') {
             const souvenir = fixture.calls[1][1].buy;
-            expected = expected.replace('\n', `\n买回的纪念品（${souvenir}）已收进纪念册（可用 fun_journal view:"shelf" 查看，也可在「鱼的家」摆件槽位摆出来）。\n`);
+            expected = expected.replace('\n', `\n买回的纪念品（${souvenir}）已收进纪念册（可用 fun_journal view:"shelf" 查看）。\n`);
           }
           assert.equal(result.text, expected, `${fixture.place}/${name}`);
         }
@@ -581,33 +540,33 @@ test('故事公共查询工具已分离声明为只读', () => {
   }
 });
 
-test('默认 15 件（文字通道开、作者闸关）；两个开关各自生效', () => {
-  const noText = ['fun_go', 'fun_home', 'fun_home_room', 'fun_journal', 'fun_place_save', 'fun_places', 'fun_story_candidates', 'fun_story_detail', 'fun_wander'];
+test('默认 14 件（文字通道开、作者闸关）；两个开关各自生效', () => {
+  const noText = ['fun_go', 'fun_home', 'fun_journal', 'fun_place_save', 'fun_places', 'fun_story_candidates', 'fun_story_detail', 'fun_wander'];
 
   // 默认：文字通道开着（群友反馈聊天里要能玩），只藏作者工具。
   const def = funDefinition.create({ cfg: {}, dataDir: process.cwd(), timezone: TZ });
   const defNames = def.tools().map((t) => t.name);
-  assert.equal(defNames.length, 15);
+  assert.equal(defNames.length, 14);
   for (const name of ['fun_story_start', 'fun_story_act', 'fun_story_places', 'fun_story_current', 'fun_story_recap', 'fun_story_schedule']) {
     assert.ok(defNames.includes(name), `默认应该有 ${name}`);
   }
   assert.ok(!defNames.includes('fun_story'), '作者工具默认不挂');
 
-  // 关掉文字通道：保留 7 个非故事工具与 candidates / detail 两个故事查询。
+  // 关掉文字通道：保留 6 个非故事工具与 candidates / detail 两个故事查询。
   const off = funDefinition.create({ cfg: { funStoryTextOn: false }, dataDir: process.cwd(), timezone: TZ });
   assert.deepEqual(off.tools().map((t) => t.name).sort(), noText);
   assert.ok(!off.tools().some((t) => t.name === 'fun_story'), '作者工具仍不挂');
 
-  // 关文字通道 + 开作者闸：10 件，作者工具回来、文字通道那批仍不在。
+  // 关文字通道 + 开作者闸：9 件，作者工具回来、文字通道那批仍不在。
   const authorOnly = funDefinition.create({ cfg: { funStoryTextOn: false, funStoryAuthorInChat: true }, dataDir: process.cwd(), timezone: TZ });
   const authorNames = authorOnly.tools().map((t) => t.name);
-  assert.equal(authorNames.length, 10);
+  assert.equal(authorNames.length, 9);
   assert.ok(authorNames.includes('fun_story'));
   assert.ok(!authorNames.includes('fun_story_start'));
 
-  // 作者闸也开：16 条声明全部暴露。
+  // 作者闸也开：15 条声明全部暴露。
   const both = funDefinition.create({ cfg: { funStoryAuthorInChat: true }, dataDir: process.cwd(), timezone: TZ });
-  assert.equal(both.tools().length, 16);
+  assert.equal(both.tools().length, 15);
 });
 
 test('envPromptVars 不常驻完整地点清单，关闭时同样为空', async () => {
@@ -945,7 +904,7 @@ test('纪念品回家明确收尾且架子可查，精简版和未购买不增�
       assert.doesNotMatch(home.text, /买回的纪念品|fun_journal|摆件槽位/);
       assert.ok(home.text.length <= 150, home.text);
     } else {
-      assert.ok(home.text.includes('买回的纪念品（一本旧书、一盘磁带）已收进纪念册（可用 fun_journal view:"shelf" 查看，也可在「鱼的家」摆件槽位摆出来）。'), home.text);
+      assert.ok(home.text.includes('买回的纪念品（一本旧书、一盘磁带）已收进纪念册（可用 fun_journal view:"shelf" 查看）。'), home.text);
     }
     const shelf = await b.tool('fun_journal')({ view: 'shelf' });
     assert.match(shelf.text, /一本旧书/);
@@ -2035,4 +1994,317 @@ test('C 版迁移：旧地点库读不出来时不迁、不覆盖 venues，保�
   assert.equal(saved.ok, false);
   assert.match(saved.error, /迁移失败|暂不允许保存地点/);
   await b.world.stop();
+});
+
+test('部分损坏的 state.json 不静默覆盖，所有读写入口明确报损坏且保留原字节，exportRoom 独立可用', async () => {
+  const dir = await tempDir('fun-partial-damage-');
+  const statePath = join(dir, 'fun', 'state.json');
+  const roomDir = join(dir, 'fun', 'home');
+  await mkdir(roomDir, { recursive: true });
+  const now = at('2026-11-15T14:00:00+08:00');
+  const legacyRoom = {
+    version: 2,
+    revision: 1,
+    room: { activity: 'reading', since: now, source: 'panel', note: '旧备注', plan: '读书' },
+    art: { background: '', characters: {}, hotspots: [], foreground: '', painting: '' },
+    placements: {},
+    updatedAt: now,
+  };
+  await writeFile(join(roomDir, 'room.json'), JSON.stringify(legacyRoom), 'utf8');
+
+  // 复现报告场景：1 条有效行程 + 1 条缺 placeId 的行程 + collection 类型错误
+  const damaged = JSON.stringify({
+    day: '2026-11-15',
+    trips: [
+      { id: 't1', placeId: 'con', placeName: '漫展', souvenirs: ['吧唧'] },
+      { id: 't2', placeName: '海洋馆', souvenirs: ['鲸鱼挂件'] },
+    ],
+    collection: {},
+  }, null, 2);
+  await writeFile(statePath, damaged, 'utf8');
+  const beforeBytes = await readFile(statePath);
+
+  const warnings = [];
+  const b = await boot({ dir, now, host: { log: { info() {}, warn: (m) => warnings.push(m), error() {} } } });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /部分字段损坏.*trips\[1\].*placeId/);
+  assert.match(warnings[0], /存档.*未改动/);
+
+  const ui = b.world.webUi('zh');
+  assert.equal(ui.storage[0].stat(), warnings[0]);
+
+  // 所有依赖状态的聊天工具均报具体损坏原因，不假装空白或覆写
+  for (const [name, args] of [
+    ['fun_journal', { view: 'trips' }],
+    ['fun_journal', { view: 'shelf' }],
+    ['fun_journal', { view: 'keepsake' }],
+    ['fun_go', { place: '漫展' }],
+    ['fun_wander', {}],
+    ['fun_home', {}],
+    ['fun_story_current', {}],
+    ['fun_story_recap', {}],
+  ]) {
+    const res = await b.tool(name)(args);
+    assert.equal(res.ok, false, `${name} 应返回 ok:false`);
+    assert.equal(res.failed, true, `${name} 应返回 failed:true`);
+    assert.match(res.error, /部分字段损坏.*trips\[1\].*placeId/, name);
+    assert.match(res.text, /存档.*未改动/, name);
+  }
+
+  // 不碰 state.json 的工具保持可用
+  const placesRes = await b.tool('fun_places')({});
+  assert.equal(placesRes.failed, undefined);
+  assert.match(placesRes.text, /能去逛的/);
+  const savePlaceRes = await b.tool('fun_place_save')({ name: '独立小屋', desc: '不受损坏存档影响的小屋。' });
+  assert.equal(savePlaceRes.ok, true, savePlaceRes.text);
+
+  // 所有依赖状态的面板接口均报具体损坏原因
+  for (const [panel, method, args] of [
+    ['journal', 'list', []],
+    ['journal', 'list', [{ __panelSource: 'shelf' }]],
+    ['journal', 'trip', [{ id: 't1' }]],
+    ['journal', 'favorite', [{ id: 't1', keep: true }]],
+    ['journal', 'keep', [{ id: 't1', keep: true }]],
+    ['book', 'list', []],
+    ['book', 'favorite', [{ id: 't1', keep: true }]],
+    ['shelf', 'list', []],
+    ['shelf', 'trip', [{ id: 't1' }]],
+    ['places', 'history', [{ placeId: 'con' }]],
+    ['outing', 'history', [{ placeId: 'con' }]],
+    ['outing', 'outingGo', [{ place: 'amusement' }]],
+    ['outing', 'keepTrip', [{ id: 't1' }]],
+    ['story', 'status', []],
+  ]) {
+    const res = await ui.invoke(panel, method, args);
+    assert.equal(res.ok, false, `${panel}/${method} 应失败`);
+    assert.equal(res.error, warnings[0], `${panel}/${method} 应返回具体损坏原因`);
+  }
+  const plan = await ui.invoke('outing', 'outingPlan', []);
+  assert.equal(plan.available, false);
+  assert.equal(plan.reason, warnings[0]);
+
+  // journal/exportRoom 独立于出游存档，仍可正常导出旧房档
+  const exported = await ui.invoke('journal', 'exportRoom', []);
+  assert.equal(exported.ok, true, exported.error);
+  assert.deepEqual(exported.room, legacyRoom);
+
+  // 存储页清空同样被拒，绝不覆盖损坏存档
+  await assert.rejects(() => ui.storage[0].clear(), /部分字段损坏.*trips\[1\].*placeId/);
+
+  // stop() 同样跳过写盘，原字节一字未改
+  await b.world.stop();
+  assert.deepEqual(await readFile(statePath), beforeBytes);
+});
+
+test('仅 collection 字段类型损坏时也拒写保留原文件，而合法缺省的旧版存档正常读取与续用', async () => {
+  // 1) trips 全合法但 collection 为 {}：仍识别损坏并保留原字节
+  const badDir = await tempDir('fun-bad-collection-');
+  const badPath = join(badDir, 'fun', 'state.json');
+  await mkdir(join(badDir, 'fun'), { recursive: true });
+  const badJson = JSON.stringify({
+    day: '2026-11-15',
+    trips: [{ id: 't1', placeId: 'con', placeName: '漫展', souvenirs: ['吧唧'] }],
+    collection: {},
+  });
+  await writeFile(badPath, badJson, 'utf8');
+  const badBytes = await readFile(badPath);
+  const bad = await boot({ dir: badDir });
+  const shelfRes = await bad.world.webUi('zh').invoke('shelf', 'list', []);
+  assert.equal(shelfRes.ok, false);
+  assert.match(shelfRes.error, /collection 不是数组/);
+  await bad.world.stop();
+  assert.deepEqual(await readFile(badPath), badBytes);
+
+  // 2) 合法缺省旧档（缺 collection/keepsakeTrips/storyCanon/wishes/trash/party/draft/route 等，旧 exploration.places，旧普通 pendingChoice）正常加载
+  const okDir = await tempDir('fun-legacy-ok-');
+  const okPath = join(okDir, 'fun', 'state.json');
+  await mkdir(join(okDir, 'fun'), { recursive: true });
+  const now = at('2026-11-15T14:00:00+08:00');
+  await writeFile(okPath, JSON.stringify({
+    day: '2026-11-15',
+    session: {
+      placeId: 'aquarium',
+      placeName: '海洋馆',
+      enteredAt: now - 60000,
+      pendingChoice: { id: 'old-branch', event: '旧岔路', options: [{ id: 'wait', label: '等一会儿', result: '等了' }] },
+    },
+    trips: [{ placeId: 'con', placeName: '漫展', souvenirs: ['吧唧'] }],
+    exploration: { places: [{ placeId: 'con', visits: 1, areas: ['同人展台'] }] },
+  }), 'utf8');
+  const ok = await boot({ dir: okDir, now });
+  const ui = ok.world.webUi('zh');
+  assert.doesNotMatch(ui.storage[0].stat(), /损坏/);
+  const book = await ui.invoke('book', 'list', []);
+  assert.equal(book.ok, true);
+  assert.equal(book.trips.length, 1);
+  assert.equal(book.trips[0].placeId, 'con');
+  const wander = await ok.tool('fun_wander')({ area: '海底隧道' });
+  assert.equal(wander.failed, undefined);
+  assert.match(wander.text, /海洋馆 · 海底隧道/);
+  const home = await ok.tool('fun_home')({});
+  assert.equal(home.failed, undefined);
+  assert.match(home.text, /回家/);
+});
+
+test('子字段损坏（times / checkpoint.progress / free.facts / leftAt / storyReceipts）端到端拒写保原字节，exportRoom 独立成功', async (t) => {
+  const now = at('2026-11-15T14:00:00+08:00');
+  const legacyRoom = {
+    version: 2,
+    revision: 1,
+    room: { activity: 'reading', since: now, source: 'panel', note: '旧备注', plan: '读书' },
+    art: { background: '', characters: {}, hotspots: [], foreground: '', painting: '' },
+    placements: {},
+    updatedAt: now,
+  };
+  const cursor = { packId: 'story', revision: 'v1', nodeId: 'start', options: [], done: false };
+  const cases = [
+    ['检查点内的 triggered 为对象', /trips\[0\]\.storyRun\.checkpoints\[0\]\.progress\[0\]\.triggered/, {
+      trips: [{ placeId: 'park', storyRun: {
+        packId: 'story', revision: 'v1', title: '旅程',
+        checkpoints: [{ id: 'cp', nodeId: 'start', progress: [{ ...cursor, triggered: { saved: ['start'] } }] }],
+      } }],
+    }],
+    ['进行中的 triggered 含非法节点', /session\.storyProgress\[0\]\.triggered\[1\]/, {
+      trips: [], session: { placeId: 'park', storyProgress: [{ ...cursor, triggered: ['start', 5] }] },
+    }],
+    ['collection[0].times 为对象', /collection\[0\]\.times/, {
+      day: '2026-11-15',
+      trips: [{ id: 't1', placeId: 'con', placeName: '漫展', enteredAt: now - 3600000, leftAt: now - 60000, souvenirs: ['吧唧'] }],
+      collection: [{ placeId: 'con', placeName: '漫展', name: '吧唧', times: { old: 9 }, tripIds: ['t1'] }],
+    }],
+    ['trips[0].storyRun.checkpoints[0].progress 为对象', /trips\[0\]\.storyRun\.checkpoints\[0\]\.progress/, {
+      day: '2026-11-15',
+      trips: [{
+        id: 't1', placeId: 'con', placeName: '漫展', enteredAt: now - 3600000, leftAt: now - 60000,
+        storyRun: {
+          packId: 'story_1', revision: 'r1', title: '测试故事',
+          checkpoints: [{ id: 'cp1', nodeId: 'n1', progress: { old: 1 } }],
+        },
+      }],
+    }],
+    ['trips[0].storyRun.free.facts.item 为对象', /trips\[0\]\.storyRun\.free\.facts/, {
+      day: '2026-11-15',
+      trips: [{
+        id: 't1', placeId: 'con', placeName: '漫展', enteredAt: now - 3600000, leftAt: now - 60000,
+        storyRun: {
+          packId: 'free_1', revision: 'r1', title: '自由故事',
+          free: { turn: 1, facts: { item: { value: '卡片' } }, flags: {}, counters: {}, log: [{ narration: '桌上有张卡片。' }] },
+        },
+      }],
+    }],
+    ['trips[0].leftAt 为对象', /trips\[0\]\.leftAt/, {
+      day: '2026-11-15',
+      trips: [{ id: 't1', placeId: 'con', placeName: '漫展', enteredAt: now - 3600000, leftAt: { old: now - 60000 } }],
+    }],
+    ['storyReceipts[0] 结构损坏', /storyReceipts\[0\]/, {
+      day: '2026-11-15',
+      trips: [{ id: 't1', placeId: 'con', placeName: '漫展', enteredAt: now - 3600000, leftAt: now - 60000 }],
+      storyReceipts: [{ key: 'bad', at: { old: 1 } }],
+    }],
+  ];
+
+  for (const [label, fieldPattern, payload] of cases) {
+    await t.test(label, async () => {
+      const dir = await tempDir('fun-subfield-damage-');
+      const statePath = join(dir, 'fun', 'state.json');
+      const roomDir = join(dir, 'fun', 'home');
+      await mkdir(roomDir, { recursive: true });
+      await writeFile(join(roomDir, 'room.json'), JSON.stringify(legacyRoom), 'utf8');
+      await writeFile(statePath, JSON.stringify(payload, null, 2), 'utf8');
+      const beforeBytes = await readFile(statePath);
+
+      const warnings = [];
+      const b = await boot({ dir, now, host: { log: { info() {}, warn: (m) => warnings.push(m), error() {} } } });
+      try {
+        assert.equal(warnings.length, 1, `${label}: 启动应记录 1 条损坏告警`);
+        assert.match(warnings[0], fieldPattern);
+        assert.match(warnings[0], /存档.*未改动/);
+
+        const ui = b.world.webUi('zh');
+        assert.equal(ui.storage[0].stat(), warnings[0]);
+
+        for (const [name, args] of [['fun_journal', { view: 'trips' }], ['fun_go', { place: '漫展' }]]) {
+          const res = await b.tool(name)(args);
+          assert.equal(res.ok, false, `${label}/${name} 应返回 ok:false`);
+          assert.equal(res.failed, true, `${label}/${name} 应返回 failed:true`);
+          assert.match(res.error, fieldPattern, `${label}/${name}`);
+          assert.match(res.text, /存档.*未改动/, `${label}/${name}`);
+        }
+
+        await assert.rejects(() => ui.storage[0].clear(), fieldPattern);
+
+        const exported = await ui.invoke('journal', 'exportRoom', []);
+        assert.equal(exported.ok, true, exported.error);
+        assert.equal(exported.format, 1);
+        assert.deepEqual(exported.room, legacyRoom);
+      } finally {
+        await b.world.stop();
+      }
+
+      assert.deepEqual(await readFile(statePath), beforeBytes);
+    });
+  }
+});
+
+test('结构合法的过期 storyReceipts 与跨天超时 session 正常加载，自动裁剪过期回执并转为 draft', async () => {
+  const dir = await tempDir('fun-expired-valid-');
+  const statePath = join(dir, 'fun', 'state.json');
+  await mkdir(join(dir, 'fun'), { recursive: true });
+
+  const yesterday = at('2026-11-14T14:00:00+08:00');
+  const now = at('2026-11-15T14:00:00+08:00');
+  const sessionId = `con-${yesterday}`;
+  const validWithExpired = {
+    day: '2026-11-14',
+    session: {
+      id: sessionId,
+      placeId: 'con',
+      placeName: '漫展',
+      enteredAt: yesterday,
+      lastAt: yesterday + 10 * 60 * 1000,
+      visited: [{ area: '同人展台', note: '很热闹', at: yesterday + 5 * 60 * 1000 }],
+      souvenirs: ['吧唧'],
+      photos: [],
+      ate: [],
+      events: [],
+      choices: [],
+      phases: [],
+      branchSeen: [],
+      storyProgress: [],
+      timeline: [{ kind: 'enter', text: '进了漫展', at: yesterday }],
+    },
+    trips: [],
+    storyReceipts: [{
+      key: 'a'.repeat(43),
+      digest: 'b'.repeat(43),
+      at: now - 30 * 24 * 60 * 60 * 1000,
+      action: 'move',
+      actor: 'owner',
+      runId: 'run-expired-1',
+      stepId: 'step-1',
+      revision: 'rev1',
+      area: '旧木桥',
+    }],
+  };
+  await writeFile(statePath, JSON.stringify(validWithExpired, null, 2), 'utf8');
+
+  const warnings = [];
+  const b = await boot({ dir, now, host: { log: { info() {}, warn: (m) => warnings.push(m), error() {} } } });
+  const ui = b.world.webUi('zh');
+  assert.deepEqual(warnings, []);
+  assert.doesNotMatch(ui.storage[0].stat(), /损坏|未改动/);
+
+  const places = await ui.invoke('places', 'list', []);
+  assert.equal(places.session, null);
+  assert.equal(places.draft?.id, sessionId);
+  assert.equal(places.draft?.placeId, 'con');
+
+  const journal = await b.tool('fun_journal')({ view: 'trips' });
+  assert.equal(journal.failed, undefined);
+
+  await b.world.stop();
+  const saved = JSON.parse(await readFile(statePath, 'utf8'));
+  assert.equal(saved.session, null);
+  assert.equal(saved.draft?.id, sessionId);
+  assert.deepEqual(saved.storyReceipts, []);
 });

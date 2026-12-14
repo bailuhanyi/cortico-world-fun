@@ -11,7 +11,7 @@ import { FunWorld } from '../src/world.js';
 import { cleanup } from './tmp.mjs';
 
 const checker = new URL('../tools/check-linkage-contract.mjs', import.meta.url);
-const funNames = ['fun_home_room', 'fun_go', 'fun_home', 'fun_story_current'];
+const funNames = ['fun_go', 'fun_home', 'fun_story_current'];
 const feastNames = ['feast_menu', 'feast_eat', 'feast_life_play'];
 
 function registry(prefix, names, sourceRef = true) {
@@ -44,7 +44,7 @@ export const ${prefix}Definition = { describe: { tools: describeTools(${prefix.t
   await put('fun-world/src/config.js', 'feast_* 只表示工具族');
   if (feed) {
     await mkdir(join(sibling, 'src/life'));
-    await put('feed-world/src/life/storylink.js', 'fun_story_current fun_home_room');
+    await put('feed-world/src/life/storylink.js', 'fun_story_current');
     await put('feed-world/src/life/funlink.js', 'fun_go fun_home fun_* fun_story_* /fun_[a-z]+/');
   }
   return { root, put, run: () => {
@@ -170,8 +170,10 @@ test('联动提示：默认关闭不提示外部工具，明确可选同步与�
     cleanup(t, directory, world);
     await world.start({ log: { info() {}, warn() {} }, cognition: { request() { assert.fail('回家不得调用外部模型或插件'); } } });
     const call = (name, args = {}) => world.tools().find((tool) => tool.name === name).handler(args);
-    await call('fun_home_room', { activity: 'reading', note: '保留原来的房间姿势' });
+    assert.equal(world.tools().some(({ name }) => name === 'fun_home_room'), false);
     const roomFile = join(directory, 'fun/home/room.json');
+    await mkdir(join(directory, 'fun/home'), { recursive: true });
+    await writeFile(roomFile, '旧房档即使损坏也不可覆盖');
     const roomBefore = await readFile(roomFile);
     const go = await call('fun_go', { place: '奶茶店' });
     const wander = await call('fun_wander', { consume: '珍珠奶茶' });
@@ -191,6 +193,92 @@ test('联动提示：默认关闭不提示外部工具，明确可选同步与�
   assert.match(prompt, /只记品类，不等于「鱼的每一天」的吃饭记账/);
   assert.match(prompt, /开启联动且实际用 `feast_menu` → `feast_eat`/);
   assert.match(prompt, /id\/runId 作 `sourceRef` 防重/);
-  assert.match(prompt, /若会话同时有生活日程与房间画面，回家或换活动时也可同步姿势，或用 `feast_life_play` 记经历。/);
+  assert.doesNotMatch(prompt, /fun_home_room|同步姿势/);
   assert.match(prompt, /不自动互写/);
+});
+
+test('联动开关独立矩阵：funAutoOuting × funShareAfter × funTasteFromFeast 互不串扰', async (t) => {
+  const combinations = [];
+  for (const funAutoOuting of [false, true]) {
+    for (const funShareAfter of [false, true]) {
+      for (const funTasteFromFeast of [false, true]) {
+        combinations.push({ funAutoOuting, funShareAfter, funTasteFromFeast });
+      }
+    }
+  }
+  for (const combo of combinations) {
+    const { funAutoOuting, funShareAfter, funTasteFromFeast } = combo;
+    const label = `auto=${funAutoOuting} share=${funShareAfter} taste=${funTasteFromFeast}`;
+    await t.test(label, async (st) => {
+      const directory = await mkdtemp(join(tmpdir(), 'fun-linkage-matrix-'));
+      const cfg = {
+        ...DEFAULTS,
+        enabled: true,
+        funAutoOuting,
+        funHomeAutoGo: funAutoOuting,
+        funShareAfter,
+        funAskReport: funShareAfter,
+        funTasteFromFeast,
+      };
+      const world = new FunWorld({ dataDir: directory, cfg, now: () => Date.parse('2026-12-01T14:00:00+08:00') });
+      cleanup(st, directory, world);
+      await world.start({ log: { info() {}, warn() {} } });
+      const call = (name, args = {}) => world.tools().find((tool) => tool.name === name).handler(args);
+
+      // 1) envPromptVars().fun_places_block：自动出门段受 funAutoOuting 控制，末句 feast_life_play 仅随 funShareAfter 开关
+      const block = world.envPromptVars().fun_places_block;
+      if (funAutoOuting) {
+        assert.match(block, /主人允许你自己出门/);
+        assert.match(block, /feast_life_now/);
+        assert.match(block, /feast_life_adjust/);
+        assert.doesNotMatch(block, /feast_menu|feast_eat/);
+        if (funShareAfter) assert.match(block, /回来用 feast_life_play 记一笔。/);
+        else assert.doesNotMatch(block, /feast_life_play/);
+      } else {
+        assert.equal(block, '');
+      }
+
+      // 2) fun_go：日程/记账提示仅随 funShareAfter
+      const go = await call('fun_go', { place: '奶茶店' });
+      assert.doesNotMatch(go.text, /feast_life_now|feast_menu|feast_eat/);
+      if (funShareAfter) {
+        assert.match(go.text, /feast_life_adjust/);
+        assert.match(go.text, /feast_life_play/);
+      } else {
+        assert.doesNotMatch(go.text, /feast_life_adjust|feast_life_play/);
+      }
+
+      // 3) fun_wander（吃喝）：味道工具提示仅随 funTasteFromFeast
+      const wander = await call('fun_wander', { area: '点单的档口', consume: '珍珠奶茶' });
+      assert.doesNotMatch(wander.text, /feast_life_now|feast_life_adjust|feast_life_play/);
+      if (funTasteFromFeast) {
+        assert.match(wander.text, /feast_menu/);
+        assert.match(wander.text, /feast_eat/);
+      } else {
+        assert.doesNotMatch(wander.text, /feast_menu|feast_eat|九维|味道别自己编/);
+      }
+
+      // 4) fun_home：回家记账/汇报提示仅随 funShareAfter
+      const home = await call('fun_home', {});
+      assert.doesNotMatch(home.text, /feast_life_now|feast_life_adjust|feast_menu|feast_eat/);
+      if (funShareAfter) {
+        assert.match(home.text, /feast_life_play/);
+        assert.match(home.text, /跟主人说一句/);
+      } else {
+        assert.doesNotMatch(home.text, /feast_life_play|跟主人说一句/);
+      }
+    });
+  }
+
+  // 热切换 funShareAfter 时，funAutoOuting 的提示词段同步增删 feast_life_play
+  const directory = await mkdtemp(join(tmpdir(), 'fun-linkage-hot-'));
+  const cfg = { ...DEFAULTS, enabled: true, funAutoOuting: true, funHomeAutoGo: true, funShareAfter: false, funAskReport: false };
+  const world = new FunWorld({ dataDir: directory, cfg, now: () => Date.parse('2026-12-01T14:00:00+08:00') });
+  cleanup(t, directory, world);
+  await world.start({ log: { info() {}, warn() {} } });
+  assert.doesNotMatch(world.envPromptVars().fun_places_block, /feast_life_play/);
+  cfg.funShareAfter = true;
+  assert.match(world.envPromptVars().fun_places_block, /回来用 feast_life_play 记一笔。/);
+  cfg.funShareAfter = false;
+  assert.doesNotMatch(world.envPromptVars().fun_places_block, /feast_life_play/);
 });

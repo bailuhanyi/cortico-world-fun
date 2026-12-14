@@ -648,3 +648,65 @@ test('cover display and upload use bounded local raster data rather than externa
   }
   assert.equal(await pictureData({ name: 'cover.png', size: 1, contents: 'data:application/octet-stream;base64,AA==' }, 1024, FileReaderStub), 'data:image/png;base64,AA==');
 });
+
+test('被动刷新在新建/编辑/粘贴草稿期间跳过不丢稿，浏览态刷新保留搜索与胶囊筛选', async (t) => {
+  const h = await mountLibrary(t);
+  const chip = (label) => h.root.querySelectorAll('button').find((node) => node.className === 'fpl-chip-toggle' && node.textContent === label);
+  const searchBox = () => h.root.querySelectorAll('input').find((node) => node.getAttribute('type') === 'search');
+
+  // 浏览态：设置搜索词和胶囊筛选后，外部新增地点，被动刷新应拉到新地点并保留筛选
+  chip('我的地点').click();
+  searchBox().value = '小院';
+  searchBox().dispatchEvent(new Event('input'));
+  assert.match(h.root.textContent, /0 处地点/);
+  assert.equal((await h.rpc('create', { input: { name: '外部新增小院', desc: '安静的院子。', areas: ['院中'] }, revision: 0 })).ok, true);
+  await h.mounted.refresh({ passive: true });
+  await h.settled();
+  assert.equal(searchBox().value, '小院');
+  assert.equal(chip('我的地点').getAttribute('aria-pressed'), 'true');
+  assert.match(h.root.textContent, /外部新增小院/);
+
+  // 粘贴面板打开或存在未清空粘贴草稿时，被动刷新跳过并保留文本
+  const pasteInput = pasteDraft(h, '{"name":"未提交粘贴草稿"}');
+  pasteInput.dispatchEvent(new Event('input'));
+  const listCallsBeforePaste = h.calls.filter(({ method }) => method === 'list').length;
+  await h.mounted.refresh({ passive: true });
+  assert.equal(h.calls.filter(({ method }) => method === 'list').length, listCallsBeforePaste);
+  assert.equal(h.root.querySelector('textarea'), pasteInput);
+  assert.equal(pasteInput.value, '{"name":"未提交粘贴草稿"}');
+  // 折叠粘贴区但草稿未清空时，被动刷新仍跳过
+  h.click('粘贴导入');
+  await h.mounted.refresh({ passive: true });
+  assert.equal(h.calls.filter(({ method }) => method === 'list').length, listCallsBeforePaste);
+  // 显式取消粘贴后清空草稿并恢复被动刷新
+  h.click('粘贴导入');
+  assert.equal(h.root.querySelector('textarea').value, '{"name":"未提交粘贴草稿"}');
+  h.click('取消粘贴');
+
+  // 新建表单草稿期间，被动刷新跳过不重建表单
+  h.click('添加地点');
+  const createForm = h.root.querySelector('form');
+  const createName = labeledControl(createForm, '地点名称');
+  createName.value = '新建未保存草稿';
+  createName.dispatchEvent(new Event('input'));
+  const listCallsBeforeCreate = h.calls.filter(({ method }) => method === 'list').length;
+  await h.mounted.refresh({ passive: true });
+  assert.equal(h.calls.filter(({ method }) => method === 'list').length, listCallsBeforeCreate);
+  assert.equal(h.root.querySelector('form'), createForm);
+  assert.equal(createName.value, '新建未保存草稿');
+  h.click('取消编辑');
+
+  // 编辑表单草稿期间，被动刷新跳过不重建表单
+  h.click('外部新增小院');
+  await h.settled();
+  h.click('编辑地点');
+  const editForm = h.root.querySelector('form');
+  const editName = labeledControl(editForm, '名字');
+  editName.value = '编辑未保存草稿';
+  editName.dispatchEvent(new Event('input'));
+  const listCallsBeforeEdit = h.calls.filter(({ method }) => method === 'list').length;
+  await h.mounted.refresh({ passive: true });
+  assert.equal(h.calls.filter(({ method }) => method === 'list').length, listCallsBeforeEdit);
+  assert.equal(h.root.querySelector('form'), editForm);
+  assert.equal(editName.value, '编辑未保存草稿');
+});

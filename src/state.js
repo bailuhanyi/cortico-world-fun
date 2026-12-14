@@ -24,7 +24,7 @@
 
 import { VENUES, hoursState, pickSome } from './venues.js';
 import { normalizeWishes } from './wishes.js';
-import { normalizeStoryProgress } from './story-packs.js';
+import { inspectStoryProgress, normalizeStoryProgress } from './story-packs.js';
 import { normalizeExploration, recordExploration } from './exploration.js';
 import { normalizeTimeline, normalizeRoute, normalizeRoutes, addMoment, timelineFor } from './journeys.js';
 import { normalizeStoryCanon } from './story-canon.js';
@@ -235,6 +235,11 @@ function normalizeFreeRun(raw, party = []) {
     ended: typeof raw.ended === 'string' && FREE_NAME_RE.test(raw.ended) ? raw.ended : null };
 }
 
+function authorNoteFields(value) {
+  const authorNote = typeof value === 'string' && !/[\r\n]/.test(value) ? text(value, 120) : '';
+  return authorNote ? { authorNote } : {};
+}
+
 function normalizeStoryRun(raw) {
   const packId = text(raw?.packId, 24);
   const revision = text(raw?.revision, 60);
@@ -250,6 +255,7 @@ function normalizeStoryRun(raw) {
       resourceVersion: text(item?.resourceVersion, 80) || 'legacy-unknown',
       seq: Number.isSafeInteger(item?.seq) && item.seq >= 0 ? item.seq : 0,
       budget: storyBudget(item?.budget),
+      ...authorNoteFields(item.authorNote),
       progress: normalizeStoryProgress(item?.progress), events: textList(item?.events, 16, 120),
       visited: normalizeVisited(item?.visited), choices: normalizeChoices(item?.choices), timeline: normalizeTimeline(item?.timeline),
       ...(free ? { free } : {}),
@@ -257,8 +263,7 @@ function normalizeStoryRun(raw) {
   }).filter(Boolean);
   const free = normalizeFreeRun(raw.free, party);
   return { storyRun: { packId, revision, title, endingNodeId: text(raw.endingNodeId, 24) || null, seq, budget: storyBudget(raw.budget), dmBudget: dmBudget(raw.dmBudget),
-    ...(typeof raw.authorNote === 'string' && !/[\r\n]/.test(raw.authorNote) && text(raw.authorNote, 120)
-      ? { authorNote: text(raw.authorNote, 120) } : {}),
+    ...authorNoteFields(raw.authorNote),
     ...(free ? { free } : {}),
     autoplay: raw.autoplay === true,
     freeCalls: Number.isSafeInteger(raw.freeCalls) && raw.freeCalls >= 0 ? Math.min(raw.freeCalls, AUTO_SEGMENTS * (FREE_TURN_CAP * 4 + 8)) : 0,
@@ -387,6 +392,663 @@ function normalizeTrash(raw) {
   return out.slice(-MAX_TRASH_TRIPS);
 }
 
+const TIMELINE_KINDS = new Set(['enter', 'area', 'event', 'choice', 'buy', 'photo', 'consume', 'close']);
+const WISH_TYPES = new Set(['visit', 'area', 'phase', 'souvenir']);
+const WISH_STATUSES = new Set(['active', 'paused', 'completed', 'cancelled']);
+const ROUTE_STATUSES = new Set(['planned', 'active', 'between', 'completed', 'cancelled']);
+const CHOICE_ACTORS = new Set(['owner', 'fish', 'joint']);
+const JOINT_RESOLUTIONS = new Set(['require-agreement', 'owner-final', 'fish-final']);
+const RECEIPT_ACTIONS = new Set(['start', 'move', 'choose', 'resume', 'close', 'say', 'redo']);
+const DIGEST_RE = /^[\w-]{43}$/;
+const FORK_TOKEN_RE = /^[A-Za-z0-9_-]{16,80}$/;
+
+function isPlainObject(v) {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasText(v, max) {
+  return typeof v === 'string' && text(v, max).length > 0;
+}
+
+function isNonNegNumber(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
+}
+
+function isNonNegInt(v) {
+  return Number.isSafeInteger(v) && v >= 0;
+}
+
+function isPosInt(v) {
+  return Number.isSafeInteger(v) && v > 0;
+}
+
+function isOptionalDay(v) {
+  return typeof v === 'string' && (v === '' || DAY_RE.test(v));
+}
+
+function isValidWishTimestamp(v) {
+  return (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && !Number.isNaN(Date.parse(v)));
+}
+
+function inspectStringArray(v, path) {
+  if (!Array.isArray(v)) return `${path} 不是数组`;
+  for (let i = 0; i < v.length; i += 1) {
+    if (typeof v[i] !== 'string') return `${path}[${i}] 不是字符串`;
+  }
+  return null;
+}
+
+function inspectVisited(raw, path) {
+  if (!Array.isArray(raw)) return `${path} 不是数组`;
+  for (let i = 0; i < raw.length; i += 1) {
+    const it = raw[i];
+    if (!isPlainObject(it) || !hasText(it.area, 40)) return `${path}[${i}] 缺少有效的 area`;
+    if (it.note !== undefined && it.note !== null && typeof it.note !== 'string') {
+      return `${path}[${i}].note 不是字符串`;
+    }
+    if (it.at !== undefined && !isNonNegNumber(it.at)) return `${path}[${i}].at 不是有效数字`;
+  }
+  return null;
+}
+
+function inspectAte(raw, path) {
+  if (!Array.isArray(raw)) return `${path} 不是数组`;
+  for (let i = 0; i < raw.length; i += 1) {
+    const it = raw[i];
+    if (!isPlainObject(it) || !hasText(it.item, 30)) return `${path}[${i}] 缺少有效的 item`;
+    if (it.verb !== undefined && it.verb !== null && typeof it.verb !== 'string') {
+      return `${path}[${i}].verb 不是字符串`;
+    }
+    if (it.at !== undefined && !isNonNegNumber(it.at)) return `${path}[${i}].at 不是有效数字`;
+  }
+  return null;
+}
+
+function inspectChoices(raw, path) {
+  if (!Array.isArray(raw)) return `${path} 不是数组`;
+  for (let i = 0; i < raw.length; i += 1) {
+    const it = raw[i];
+    if (!isPlainObject(it) || !hasText(it.event, 120) || !hasText(it.option, 60)) {
+      return `${path}[${i}] 缺少有效的 event 或 option`;
+    }
+    for (const key of ['result', 'label', 'reason']) {
+      if (it[key] !== undefined && it[key] !== null && typeof it[key] !== 'string') {
+        return `${path}[${i}].${key} 不是字符串`;
+      }
+    }
+    if (it.at !== undefined && !isNonNegNumber(it.at)) return `${path}[${i}].at 不是有效数字`;
+    if (it.actor !== undefined && !CHOICE_ACTORS.has(it.actor)) return `${path}[${i}].actor 无效`;
+    if (it.substituted !== undefined && typeof it.substituted !== 'boolean') {
+      return `${path}[${i}].substituted 不是布尔值`;
+    }
+    if (it.votes !== undefined) {
+      if (!Array.isArray(it.votes)) return `${path}[${i}].votes 不是数组`;
+      for (let j = 0; j < it.votes.length; j += 1) {
+        const vote = it.votes[j];
+        if (!isPlainObject(vote) || (vote.actor !== 'owner' && vote.actor !== 'fish') || typeof vote.option !== 'string') {
+          return `${path}[${i}].votes[${j}] 无效`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function inspectTimeline(raw, path) {
+  if (!Array.isArray(raw)) return `${path} 不是数组`;
+  for (let i = 0; i < raw.length; i += 1) {
+    const it = raw[i];
+    if (!isPlainObject(it) || !TIMELINE_KINDS.has(it.kind) || !hasText(it.text, 240)) {
+      return `${path}[${i}] 的 kind 或 text 无效`;
+    }
+    if (it.at !== undefined && it.at !== null && !isNonNegNumber(it.at)) {
+      return `${path}[${i}].at 不是有效数字`;
+    }
+    for (const key of ['area', 'event']) {
+      if (it[key] !== undefined && it[key] !== null && typeof it[key] !== 'string') {
+        return `${path}[${i}].${key} 不是字符串`;
+      }
+    }
+  }
+  return null;
+}
+
+function inspectPendingChoice(raw, path) {
+  if (!isPlainObject(raw)) return `${path} 不是对象`;
+  if (!hasText(raw.id, 100)) return `${path} 缺少有效的 id`;
+  if (!hasText(raw.event, 120)) return `${path} 缺少有效的 event`;
+  for (const key of ['area', 'prompt']) {
+    if (raw[key] !== undefined && raw[key] !== null && typeof raw[key] !== 'string') {
+      return `${path}.${key} 不是字符串`;
+    }
+  }
+  if (raw.actor !== undefined && !CHOICE_ACTORS.has(raw.actor)) return `${path}.actor 无效`;
+  if (raw.jointResolution !== undefined && raw.jointResolution !== null && !JOINT_RESOLUTIONS.has(raw.jointResolution)) {
+    return `${path}.jointResolution 无效`;
+  }
+  if (!Array.isArray(raw.options) || !raw.options.length) return `${path}.options 必须是非空数组`;
+  for (let i = 0; i < raw.options.length; i += 1) {
+    const opt = raw.options[i];
+    if (!isPlainObject(opt) || !hasText(opt.id, 50) || !hasText(opt.label, 100)) {
+      return `${path}.options[${i}] 缺少有效的 id 或 label`;
+    }
+    if (opt.result !== undefined && opt.result !== null && typeof opt.result !== 'string') {
+      return `${path}.options[${i}].result 不是字符串`;
+    }
+  }
+  if (raw.votes !== undefined) {
+    if (!isPlainObject(raw.votes)) return `${path}.votes 不是对象`;
+    const optionIds = new Set(raw.options.map((opt) => text(opt.id, 50)));
+    for (const [k, v] of Object.entries(raw.votes)) {
+      if ((k !== 'owner' && k !== 'fish') || typeof v !== 'string' || !optionIds.has(v)) {
+        return `${path}.votes.${k} 无效`;
+      }
+    }
+  }
+  return null;
+}
+
+function inspectBudget(raw, path, intKeys) {
+  if (!isPlainObject(raw)) return `${path} 不是对象`;
+  for (const k of intKeys) {
+    if (raw[k] !== undefined && !isNonNegInt(raw[k])) return `${path}.${k} 不是非负安全整数`;
+  }
+  if (raw.attemptStep !== undefined && raw.attemptStep !== null && typeof raw.attemptStep !== 'string') {
+    return `${path}.attemptStep 不是字符串`;
+  }
+  return null;
+}
+
+function inspectStoryBudget(raw, path) {
+  return inspectBudget(raw, path, ['steps', 'calls', 'attempts', 'segment']);
+}
+
+function inspectDmBudget(raw, path) {
+  return inspectBudget(raw, path, ['calls', 'attempts', 'knownUsageCalls', 'unknownUsageCalls', 'inputTokens', 'outputTokens', 'totalTokens']);
+}
+
+function inspectFreeRun(raw, path) {
+  if (!isPlainObject(raw)) return `${path} 不是对象`;
+  for (const k of ['turn', 'turnBase', 'segment', 'redo']) {
+    if (raw[k] !== undefined && !isNonNegInt(raw[k])) return `${path}.${k} 不是非负安全整数`;
+  }
+  for (const [key, checkVal] of [
+    ['facts', (v) => typeof v === 'string'],
+    ['flags', (v) => typeof v === 'boolean'],
+    ['counters', (v) => Number.isSafeInteger(v) && v >= 0 && v <= 100],
+  ]) {
+    if (raw[key] !== undefined) {
+      if (!isPlainObject(raw[key])) return `${path}.${key} 不是对象`;
+      for (const [k, v] of Object.entries(raw[key])) {
+        if (!FREE_NAME_RE.test(k) || !checkVal(v)) return `${path}.${key}.${k} 无效`;
+      }
+    }
+  }
+  if (raw.summary !== undefined && raw.summary !== null && typeof raw.summary !== 'string') {
+    return `${path}.summary 不是字符串`;
+  }
+  if (raw.ended !== undefined && raw.ended !== null && (typeof raw.ended !== 'string' || !FREE_NAME_RE.test(raw.ended))) {
+    return `${path}.ended 无效`;
+  }
+  if (raw.log !== undefined) {
+    if (!Array.isArray(raw.log)) return `${path}.log 不是数组`;
+    for (let i = 0; i < raw.log.length; i += 1) {
+      const entry = raw.log[i];
+      const entryPath = `${path}.log[${i}]`;
+      if (!isPlainObject(entry)) return `${entryPath} 不是对象`;
+      if (entry.unstructured !== undefined && typeof entry.unstructured !== 'boolean') {
+        return `${entryPath}.unstructured 不是布尔值`;
+      }
+      const okNarration = typeof entry.narration === 'string'
+        && (entry.unstructured === true ? entry.narration.length > 0 : text(entry.narration, 900).length > 0);
+      if (!okNarration) return `${entryPath} 缺少有效的 narration`;
+      if (entry.turn !== undefined && !isNonNegInt(entry.turn)) return `${entryPath}.turn 不是非负安全整数`;
+      if (entry.at !== undefined && !isNonNegNumber(entry.at)) return `${entryPath}.at 不是有效时间戳`;
+      for (const k of ['from', 'who', 'say']) {
+        if (entry[k] !== undefined && entry[k] !== null && typeof entry[k] !== 'string') {
+          return `${entryPath}.${k} 不是字符串`;
+        }
+      }
+      if (entry.actions !== undefined) {
+        if (!Array.isArray(entry.actions) || entry.actions.length === 0 || entry.actions.length > 20) {
+          return `${entryPath}.actions 须为 1–20 项数组`;
+        }
+        for (let j = 0; j < entry.actions.length; j += 1) {
+          const act = entry.actions[j];
+          if (!isPlainObject(act) || !hasText(act.who, 40) || !hasText(act.say, 500)) {
+            return `${entryPath}.actions[${j}] 缺少有效的 who 或 say`;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function inspectPartyList(raw, path) {
+  if (!Array.isArray(raw)) return `${path} 不是数组`;
+  for (let i = 0; i < raw.length; i += 1) {
+    const entry = raw[i];
+    if (!isPlainObject(entry) || !hasText(entry.who, 40)) return `${path}[${i}] 缺少有效的 who`;
+    if (entry.tag !== undefined && entry.tag !== null && typeof entry.tag !== 'string') {
+      return `${path}[${i}].tag 不是字符串`;
+    }
+  }
+  return null;
+}
+
+function inspectStoryRun(raw, path) {
+  if (!isPlainObject(raw)) return `${path} 不是对象`;
+  if (!hasText(raw.packId, 24) || !hasText(raw.revision, 60) || !hasText(raw.title, 80)) {
+    return `${path} 缺少有效的 packId、revision 或 title`;
+  }
+  if (raw.participation !== undefined && raw.participation !== 'solo' && raw.participation !== 'duo') {
+    return `${path}.participation 无效`;
+  }
+  if (raw.canonical !== undefined && typeof raw.canonical !== 'boolean') {
+    return `${path}.canonical 不是布尔值`;
+  }
+  for (const k of ['seq', 'freeCalls']) {
+    if (raw[k] !== undefined && !isNonNegInt(raw[k])) return `${path}.${k} 不是非负安全整数`;
+  }
+  if (raw.autoplay !== undefined && typeof raw.autoplay !== 'boolean') {
+    return `${path}.autoplay 不是布尔值`;
+  }
+  if (raw.budget !== undefined && raw.budget !== null) {
+    const budgetErr = inspectStoryBudget(raw.budget, `${path}.budget`);
+    if (budgetErr) return budgetErr;
+  }
+  if (raw.dmBudget !== undefined && raw.dmBudget !== null) {
+    const dmBudgetErr = inspectDmBudget(raw.dmBudget, `${path}.dmBudget`);
+    if (dmBudgetErr) return dmBudgetErr;
+  }
+  if (raw.authorNote !== undefined && raw.authorNote !== null && (typeof raw.authorNote !== 'string' || /[\r\n]/.test(raw.authorNote))) {
+    return `${path}.authorNote 无效`;
+  }
+  if (raw.forkToken !== undefined && raw.forkToken !== null && (typeof raw.forkToken !== 'string' || !FORK_TOKEN_RE.test(raw.forkToken))) {
+    return `${path}.forkToken 无效`;
+  }
+  for (const k of ['endingNodeId', 'runId', 'sourceRunId', 'sourceMemoryId', 'sourceCheckpointId', 'resourceVersion']) {
+    if (raw[k] !== undefined && raw[k] !== null && typeof raw[k] !== 'string') {
+      return `${path}.${k} 不是字符串`;
+    }
+  }
+  if (raw.checkpoints !== undefined) {
+    if (!Array.isArray(raw.checkpoints)) return `${path}.checkpoints 不是数组`;
+    for (let i = 0; i < raw.checkpoints.length; i += 1) {
+      const cp = raw.checkpoints[i];
+      const cpPath = `${path}.checkpoints[${i}]`;
+      if (!isPlainObject(cp) || !hasText(cp.id, 80) || !hasText(cp.nodeId, 24)) {
+        return `${cpPath} 缺少有效的 id 或 nodeId`;
+      }
+      for (const k of ['packId', 'runId', 'revision', 'resourceVersion']) {
+        if (cp[k] !== undefined && cp[k] !== null && typeof cp[k] !== 'string') {
+          return `${cpPath}.${k} 不是字符串`;
+        }
+      }
+      if (cp.authorNote !== undefined && cp.authorNote !== null && (typeof cp.authorNote !== 'string' || /[\r\n]/.test(cp.authorNote))) {
+        return `${cpPath}.authorNote 无效`;
+      }
+      if (cp.seq !== undefined && !isNonNegInt(cp.seq)) return `${cpPath}.seq 不是非负安全整数`;
+      if (cp.at !== undefined && !isNonNegNumber(cp.at)) return `${cpPath}.at 不是有效时间戳`;
+      if (cp.budget !== undefined && cp.budget !== null) {
+        const budgetErr = inspectStoryBudget(cp.budget, `${cpPath}.budget`);
+        if (budgetErr) return budgetErr;
+      }
+      if (cp.progress !== undefined) {
+        const err = inspectStoryProgress(cp.progress, `${cpPath}.progress`);
+        if (err) return err;
+      }
+      for (const [k, fn] of [
+        ['events', inspectStringArray],
+        ['visited', inspectVisited],
+        ['choices', inspectChoices],
+        ['timeline', inspectTimeline],
+      ]) {
+        if (cp[k] !== undefined) {
+          const err = fn(cp[k], `${cpPath}.${k}`);
+          if (err) return err;
+        }
+      }
+      if (cp.pendingChoice !== undefined && cp.pendingChoice !== null) {
+        const pendingErr = inspectPendingChoice(cp.pendingChoice, `${cpPath}.pendingChoice`);
+        if (pendingErr) return pendingErr;
+      }
+      if (cp.free !== undefined && cp.free !== null) {
+        const freeErr = inspectFreeRun(cp.free, `${cpPath}.free`);
+        if (freeErr) return freeErr;
+      }
+    }
+  }
+  if (raw.free !== undefined && raw.free !== null) {
+    const freeErr = inspectFreeRun(raw.free, `${path}.free`);
+    if (freeErr) return freeErr;
+  }
+  if (raw.party !== undefined) {
+    const partyErr = inspectPartyList(raw.party, `${path}.party`);
+    if (partyErr) return partyErr;
+  }
+  return null;
+}
+
+function inspectTrip(raw, path, { checkPendingChoice = false } = {}) {
+  if (!isPlainObject(raw)) return `${path} 不是对象`;
+  if (!hasText(raw.placeId, 80)) return `${path} 缺少有效的 placeId`;
+  for (const key of ['id', 'placeName', 'scene', 'outfit', 'company', 'routeId', 'note', 'familiarity', 'postcard']) {
+    if (raw[key] !== undefined && raw[key] !== null && typeof raw[key] !== 'string') {
+      return `${path}.${key} 不是字符串`;
+    }
+  }
+  for (const key of ['enteredAt', 'leftAt', 'lastAt', 'pausedMs']) {
+    if (raw[key] !== undefined && !isNonNegNumber(raw[key])) {
+      return `${path}.${key} 不是有效数字`;
+    }
+  }
+  if (raw.sequence !== undefined && !isNonNegInt(raw.sequence)) {
+    return `${path}.sequence 不是非负安全整数`;
+  }
+  if (raw.visitCount !== undefined && !isPosInt(raw.visitCount)) {
+    return `${path}.visitCount 不是正安全整数`;
+  }
+  if (raw.routeOrder !== undefined && ![0, 1, 2].includes(raw.routeOrder)) {
+    return `${path}.routeOrder 无效`;
+  }
+  for (const key of ['favorite', 'auto', 'timelineTruncated']) {
+    if (raw[key] !== undefined && typeof raw[key] !== 'boolean') {
+      return `${path}.${key} 不是布尔值`;
+    }
+  }
+  if (raw.leftDay !== undefined && !isOptionalDay(raw.leftDay)) {
+    return `${path}.leftDay 格式无效`;
+  }
+  if (raw.visited !== undefined) {
+    const err = inspectVisited(raw.visited, `${path}.visited`);
+    if (err) return err;
+  }
+  for (const key of ['souvenirs', 'photos', 'events', 'phases', 'branchSeen']) {
+    if (raw[key] !== undefined) {
+      const err = inspectStringArray(raw[key], `${path}.${key}`);
+      if (err) return err;
+    }
+  }
+  if (raw.ate !== undefined) {
+    const err = inspectAte(raw.ate, `${path}.ate`);
+    if (err) return err;
+  }
+  if (raw.choices !== undefined) {
+    const err = inspectChoices(raw.choices, `${path}.choices`);
+    if (err) return err;
+  }
+  if (raw.timeline !== undefined) {
+    const err = inspectTimeline(raw.timeline, `${path}.timeline`);
+    if (err) return err;
+  }
+  if (raw.storyProgress !== undefined) {
+    const err = inspectStoryProgress(raw.storyProgress, `${path}.storyProgress`);
+    if (err) return err;
+  }
+  if (raw.storyRun !== undefined && raw.storyRun !== null) {
+    const runErr = inspectStoryRun(raw.storyRun, `${path}.storyRun`);
+    if (runErr) return runErr;
+  }
+  if (checkPendingChoice && raw.pendingChoice !== undefined && raw.pendingChoice !== null) {
+    const choiceErr = inspectPendingChoice(raw.pendingChoice, `${path}.pendingChoice`);
+    if (choiceErr) return choiceErr;
+  }
+  return null;
+}
+
+function inspectRoute(raw, path) {
+  if (!isPlainObject(raw) || normalizeRoute(raw) === null) return `${path} 格式无效`;
+  if (raw.status !== undefined && !ROUTE_STATUSES.has(raw.status)) return `${path}.status 无效`;
+  if (raw.nextIndex !== undefined && (!Number.isSafeInteger(raw.nextIndex) || raw.nextIndex < 0 || raw.nextIndex > 2)) {
+    return `${path}.nextIndex 无效`;
+  }
+  if (raw.startedAt !== undefined && raw.startedAt !== null && !isNonNegNumber(raw.startedAt)) {
+    return `${path}.startedAt 不是有效时间戳`;
+  }
+  if (raw.company !== undefined && raw.company !== null && typeof raw.company !== 'string') {
+    return `${path}.company 不是字符串`;
+  }
+  if (raw.tripIds !== undefined) {
+    const err = inspectStringArray(raw.tripIds, `${path}.tripIds`);
+    if (err) return err;
+  }
+  return null;
+}
+
+function inspectStoryReceipt(r, path) {
+  if (!isPlainObject(r)) return `${path} 不是对象`;
+  if (typeof r.key !== 'string' || !DIGEST_RE.test(r.key)) return `${path}.key 无效`;
+  if (typeof r.digest !== 'string' || !DIGEST_RE.test(r.digest)) return `${path}.digest 无效`;
+  if (!isPosInt(r.at)) return `${path}.at 不是正安全整数`;
+  if (!RECEIPT_ACTIONS.has(r.action)) return `${path}.action 无效`;
+  if (!CHOICE_ACTORS.has(r.actor)) return `${path}.actor 无效`;
+  if (typeof r.runId !== 'string' || r.runId.length > 100) return `${path}.runId 无效`;
+  for (const k of ['stepId', 'revision', 'report', 'reply', 'area', 'optionId', 'memoryId']) {
+    if (r[k] !== undefined && r[k] !== null && typeof r[k] !== 'string') {
+      return `${path}.${k} 不是字符串`;
+    }
+  }
+  if (r.stamp !== undefined && r.stamp !== null && (typeof r.stamp !== 'string' || !DIGEST_RE.test(r.stamp))) {
+    return `${path}.stamp 无效`;
+  }
+  for (const k of ['turn', 'recorded']) {
+    if (r[k] !== undefined && !isNonNegInt(r[k])) {
+      return `${path}.${k} 不是非负安全整数`;
+    }
+  }
+  for (const k of ['rewound', 'unstructured', 'substituted']) {
+    if (r[k] !== undefined && typeof r[k] !== 'boolean') {
+      return `${path}.${k} 不是布尔值`;
+    }
+  }
+  if (r.votes !== undefined) {
+    if (!Array.isArray(r.votes)) return `${path}.votes 不是数组`;
+    for (let j = 0; j < r.votes.length; j += 1) {
+      const vote = r.votes[j];
+      if (!isPlainObject(vote) || (vote.actor !== 'owner' && vote.actor !== 'fish') || typeof vote.option !== 'string') {
+        return `${path}.votes[${j}] 无效`;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * 落盘存档完整性检查（纯函数）。
+ * 区分合法缺省的旧版存档与存在无效类型/损坏条目的部分损坏存档；
+ * 合法返回 null，损坏返回简短中文原因，防止归一化静默丢数据后写盘覆盖。
+ */
+export function inspectStateFile(raw) {
+  if (!isPlainObject(raw)) return '根节点不是对象';
+  if (!Array.isArray(raw.trips)) return 'trips 不是数组';
+  if (raw.day !== undefined && raw.day !== null && typeof raw.day !== 'string') return 'day 不是字符串';
+  if (raw.tripSeq !== undefined && raw.tripSeq !== null && (!Number.isSafeInteger(raw.tripSeq) || raw.tripSeq < 0)) {
+    return 'tripSeq 不是非负安全整数';
+  }
+  if (raw.routeSeq !== undefined && raw.routeSeq !== null && (!Number.isSafeInteger(raw.routeSeq) || raw.routeSeq < 0)) {
+    return 'routeSeq 不是非负安全整数';
+  }
+  if (raw.notices !== undefined && raw.notices !== null) {
+    if (!isPlainObject(raw.notices)) return 'notices 不是对象';
+    if (raw.notices.freeDefaultOn !== undefined && typeof raw.notices.freeDefaultOn !== 'boolean') {
+      return 'notices.freeDefaultOn 不是布尔值';
+    }
+    if (raw.notices.choiceDropped !== undefined && raw.notices.choiceDropped !== null && typeof raw.notices.choiceDropped !== 'string') {
+      return 'notices.choiceDropped 不是字符串';
+    }
+  }
+  if (raw.storyReceipts !== undefined && raw.storyReceipts !== null) {
+    if (!Array.isArray(raw.storyReceipts)) return 'storyReceipts 不是数组';
+    for (let i = 0; i < raw.storyReceipts.length; i += 1) {
+      const err = inspectStoryReceipt(raw.storyReceipts[i], `storyReceipts[${i}]`);
+      if (err) return err;
+    }
+  }
+  if (raw.session !== undefined && raw.session !== null) {
+    const err = inspectTrip(raw.session, 'session', { checkPendingChoice: true });
+    if (err) return err;
+  }
+  if (raw.draft !== undefined && raw.draft !== null) {
+    const err = inspectTrip(raw.draft, 'draft', { checkPendingChoice: true });
+    if (err) return err;
+  }
+  for (let i = 0; i < raw.trips.length; i += 1) {
+    const err = inspectTrip(raw.trips[i], `trips[${i}]`);
+    if (err) return err;
+  }
+  if (raw.keepsakeTrips !== undefined) {
+    if (!Array.isArray(raw.keepsakeTrips)) return 'keepsakeTrips 不是数组';
+    for (let i = 0; i < raw.keepsakeTrips.length; i += 1) {
+      const err = inspectTrip(raw.keepsakeTrips[i], `keepsakeTrips[${i}]`);
+      if (err) return err;
+    }
+  }
+  if (raw.collection !== undefined) {
+    if (!Array.isArray(raw.collection)) return 'collection 不是数组';
+    for (let i = 0; i < raw.collection.length; i += 1) {
+      const item = raw.collection[i];
+      if (!isPlainObject(item) || !hasText(item.placeId, 80) || !hasText(item.name, 40)) {
+        return `collection[${i}] 缺少有效的 placeId 或 name`;
+      }
+      if (item.tripIds !== undefined) {
+        const err = inspectStringArray(item.tripIds, `collection[${i}].tripIds`);
+        if (err) return err;
+      }
+      if (item.times !== undefined && !isPosInt(item.times)) {
+        return `collection[${i}].times 不是正安全整数`;
+      }
+      for (const k of ['at', 'firstAt', 'lastAt']) {
+        if (item[k] !== undefined && !isNonNegNumber(item[k])) {
+          return `collection[${i}].${k} 不是有效时间戳`;
+        }
+      }
+      for (const k of ['day', 'firstDay', 'lastDay']) {
+        if (item[k] !== undefined && !isOptionalDay(item[k])) {
+          return `collection[${i}].${k} 格式无效`;
+        }
+      }
+      for (const k of ['key', 'placeName', 'tripId']) {
+        if (item[k] !== undefined && item[k] !== null && typeof item[k] !== 'string') {
+          return `collection[${i}].${k} 不是字符串`;
+        }
+      }
+    }
+  }
+  if (raw.exploration !== undefined) {
+    let rows = null;
+    if (Array.isArray(raw.exploration)) rows = raw.exploration;
+    else if (isPlainObject(raw.exploration) && Array.isArray(raw.exploration.places)) rows = raw.exploration.places;
+    else return 'exploration 格式无效';
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      if (!isPlainObject(row) || !hasText(row.placeId, 80)) return `exploration[${i}] 缺少有效的 placeId`;
+      for (const key of ['areas', 'photos', 'events', 'phases', 'tripIds']) {
+        if (row[key] !== undefined) {
+          const err = inspectStringArray(row[key], `exploration[${i}].${key}`);
+          if (err) return err;
+        }
+      }
+      for (const k of ['visits', 'lastSequence']) {
+        if (row[k] !== undefined && !isNonNegInt(row[k])) {
+          return `exploration[${i}].${k} 不是非负安全整数`;
+        }
+      }
+      for (const k of ['firstDay', 'lastDay']) {
+        if (row[k] !== undefined && !isOptionalDay(row[k])) {
+          return `exploration[${i}].${k} 格式无效`;
+        }
+      }
+      if (row.placeName !== undefined && row.placeName !== null && typeof row.placeName !== 'string') {
+        return `exploration[${i}].placeName 不是字符串`;
+      }
+      if (row.areaCounts !== undefined) {
+        if (!isPlainObject(row.areaCounts)) return `exploration[${i}].areaCounts 不是对象`;
+        for (const [area, count] of Object.entries(row.areaCounts)) {
+          if (!hasText(area, 40) || !isNonNegInt(count)) {
+            return `exploration[${i}].areaCounts.${area} 无效`;
+          }
+        }
+      }
+    }
+  }
+  if (raw.storyCanon !== undefined) {
+    if (!Array.isArray(raw.storyCanon)) return 'storyCanon 不是数组';
+    for (let i = 0; i < raw.storyCanon.length; i += 1) {
+      const row = raw.storyCanon[i];
+      const ending = row?.endingNodeId ?? row?.free?.ended;
+      if (!isPlainObject(row)
+        || typeof row.packId !== 'string' || !FREE_NAME_RE.test(row.packId)
+        || typeof row.runId !== 'string' || !row.runId || row.runId.length > 100
+        || typeof ending !== 'string' || !ending || ending.length > 24
+        || typeof row.revision !== 'string' || row.revision.length > 60) {
+        return `storyCanon[${i}] 字段无效`;
+      }
+    }
+  }
+  if (raw.route !== undefined && raw.route !== null) {
+    const err = inspectRoute(raw.route, 'route');
+    if (err) return err;
+  }
+  if (raw.routes !== undefined) {
+    if (!Array.isArray(raw.routes)) return 'routes 不是数组';
+    for (let i = 0; i < raw.routes.length; i += 1) {
+      const err = inspectRoute(raw.routes[i], `routes[${i}]`);
+      if (err) return err;
+    }
+  }
+  if (raw.wishes !== undefined) {
+    if (!Array.isArray(raw.wishes)) return 'wishes 不是数组';
+    for (let i = 0; i < raw.wishes.length; i += 1) {
+      const wish = raw.wishes[i];
+      const type = isPlainObject(wish) ? text(wish.type, 20) : '';
+      if (!isPlainObject(wish) || !hasText(wish.placeId, 80) || !hasText(wish.placeName, 80)
+        || !WISH_TYPES.has(type) || (type !== 'visit' && !hasText(wish.target, 120))) {
+        return `wishes[${i}] 字段无效`;
+      }
+      if (wish.status !== undefined && !WISH_STATUSES.has(wish.status)) {
+        return `wishes[${i}].status 无效`;
+      }
+      for (const k of ['id', 'reason', 'target']) {
+        if (wish[k] !== undefined && wish[k] !== null && typeof wish[k] !== 'string') {
+          return `wishes[${i}].${k} 不是字符串`;
+        }
+      }
+      for (const k of ['createdAt', 'updatedAt', 'completedAt']) {
+        if (wish[k] !== undefined && wish[k] !== null && wish[k] !== '' && !isValidWishTimestamp(wish[k])) {
+          return `wishes[${i}].${k} 不是有效时间`;
+        }
+      }
+    }
+  }
+  if (raw.trash !== undefined) {
+    if (!Array.isArray(raw.trash)) return 'trash 不是数组';
+    for (let i = 0; i < raw.trash.length; i += 1) {
+      const entry = raw.trash[i];
+      if (!isPlainObject(entry)) return `trash[${i}] 不是对象`;
+      const err = inspectTrip(entry.trip, `trash[${i}].trip`);
+      if (err) return err;
+      if (entry.from !== undefined && entry.from !== 'trips' && entry.from !== 'keepsakeTrips') {
+        return `trash[${i}].from 无效`;
+      }
+      if (entry.deletedAt !== undefined && !isNonNegNumber(entry.deletedAt)) {
+        return `trash[${i}].deletedAt 不是有效时间戳`;
+      }
+      if (entry.id !== undefined && entry.id !== null && typeof entry.id !== 'string') {
+        return `trash[${i}].id 不是字符串`;
+      }
+    }
+  }
+  if (raw.party !== undefined) {
+    const err = inspectPartyList(raw.party, 'party');
+    if (err) return err;
+  }
+  return null;
+}
+
 export function normalizeState(raw, day, nowMs = 0, ttlMin = DEFAULT_TTL_MIN, timezone = 'Asia/Shanghai') {
   if (!raw || typeof raw !== 'object') return newState(day);
   const choiceDropped = [raw.session, raw.draft].some((outing) => outing?.pendingChoice && !isStoryPendingChoice(outing));
@@ -408,7 +1070,9 @@ export function normalizeState(raw, day, nowMs = 0, ttlMin = DEFAULT_TTL_MIN, ti
   const route = raw.route === undefined
     ? [...routes].reverse().find((r) => ['planned', 'active', 'between'].includes(r.status)) ?? null
     : candidate && ['planned', 'active', 'between'].includes(candidate.status) ? candidate : null;
-  const exploration = normalizeExploration(raw.exploration, [...trips, ...mergeKeptTrips(raw.keepsakeTrips, trips)], timezone);
+  const keepsakeTrips = mergeKeptTrips(raw.keepsakeTrips, trips);
+  const saved = [...trips, ...keepsakeTrips];
+  const exploration = normalizeExploration(raw.exploration, saved, timezone);
   const priorTripSeq = Number.isInteger(raw.tripSeq) && raw.tripSeq >= 0
     ? raw.tripSeq
     : trips.length + (Array.isArray(raw.keepsakeTrips) ? raw.keepsakeTrips.length : 0);
@@ -418,14 +1082,16 @@ export function normalizeState(raw, day, nowMs = 0, ttlMin = DEFAULT_TTL_MIN, ti
     session,
     draft,
     trips,
-    collection: Array.isArray(raw.collection) ? mergeCollection(raw.collection, []) : seedCollection(trips, timezone),
-    keepsakeTrips: mergeKeptTrips(raw.keepsakeTrips, trips),
+    // 无账本的旧档可能只剩已珍藏行程。同一趟在近期与珍藏中只计一次。
+    collection: Array.isArray(raw.collection) ? mergeCollection(raw.collection, [])
+      : seedCollection([...new Map(saved.map((trip) => [trip.id, trip])).values()], timezone),
+    keepsakeTrips,
     tripSeq: nextTripSeq,
     routeSeq: Math.max(0, Math.floor(Number(raw.routeSeq) || 0)),
     route,
     routes,
     exploration,
-    storyCanon: normalizeStoryCanon(raw.storyCanon, [...trips, ...mergeKeptTrips(raw.keepsakeTrips, trips)]),
+    storyCanon: normalizeStoryCanon(raw.storyCanon, saved),
     wishes: normalizeWishes(raw.wishes),
     party: normalizeStoryParty(raw.party),
     ...((raw.notices?.freeDefaultOn === true || choiceDropped || raw.notices?.choiceDropped)

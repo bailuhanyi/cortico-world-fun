@@ -109,11 +109,16 @@ try {
   await world.start({ log: { info() {}, warn() {}, error() {} } });
   const tools = world.tools();
   const tool = (n) => tools.find((t) => t.name === n).handler;
-  const MUST_HAVE = ['fun_places', 'fun_go', 'fun_wander', 'fun_home', 'fun_home_room', 'fun_story_places',
+  const MUST_HAVE = ['fun_places', 'fun_go', 'fun_wander', 'fun_home', 'fun_story_places',
     'fun_story_candidates', 'fun_story_detail', 'fun_story_current', 'fun_story_recap', 'fun_story_schedule',
     'fun_journal', 'fun_story_start', 'fun_story_act'];
   const missing = MUST_HAVE.filter((n) => !tools.some((t) => t.name === n));
   ok(!missing.length, `当前默认工具都在${missing.length ? `（缺 ${missing.join(',')}）` : ''}`);
+  ok(!tools.some(({ name }) => name === 'fun_home_room'), '旧房间工具已撤下');
+  const adventureUi = world.webUi('zh');
+  ok(adventureUi.panels.map(({ id }) => id).join(',') === 'outing,story,journal', '面板只保留出游、故事和回忆');
+  const backup = await adventureUi.invoke('journal', 'exportRoom', []);
+  ok(backup.code === 'NO_ROOM', '包内可按需加载旧房间导出模块，空目录不创建房档');
   const toolCount = tools.length;
   ok(toolCount === 14, `默认可见工具数为 14（${toolCount}）`);
 
