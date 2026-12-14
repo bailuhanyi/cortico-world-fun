@@ -205,12 +205,16 @@ test('自由状态与连续回合读取按 party 归属，未知动作不自建�
 
 test('无登记槽位的包走宽松旁白，不应用 delta 或结束请求', () => {
   const setting = { canon: [], facts: [], flags: [], counters: [], ends: [] };
-  const output = { ok: true, mode: 'json', narration: narration(), delta: { invent: true }, endRequest: 'missing', summary: '' };
+  const output = { ok: true, mode: 'json', narration: narration(), delta: { invent: true }, endRequest: 'end', summary: '' };
   const turn = freeTurn(setting, newFreeState(setting), output, { maxTurns: 3 });
   assert.equal(turn.ok, true);
   assert.deepEqual(turn.free.flags, {});
-  assert.equal(turn.free.ended, null);
-  assert.equal(freeTurn(freePack().setting, newFreeState(freePack().setting), output, { maxTurns: 3 }).ok, false);
+  assert.equal(turn.free.ended, 'end');
+  const registered = freeTurn(freePack().setting, newFreeState(freePack().setting),
+    { ...output, delta: undefined, endRequest: 'missing' }, { maxTurns: 3 });
+  assert.equal(registered.ok, true);
+  assert.equal(registered.free.ended, null);
+  assert.match(registered.endRejected, /没有登记/);
 });
 
 test('状态增量白名单：未登记、类型错、越界、未知分区都整份拒绝', () => {
@@ -959,4 +963,43 @@ test('主持还在路上时，status 不会被排到锁后面', async (t) => {
   waiting.shift()({ text: JSON.stringify({ narration: narration() }) });
   const done = await saying;
   assert.equal(done.ok, true, done.error);
+});
+
+test('内置无预设结局的咖啡店故事可请求收尾并归档为完成', async (t) => {
+  const b = await boot(t, { replies: [
+    { say: '我们为这杯饮料取名叫雨后配方。' },
+    { narration: narration('菜单上终于留下了名字，大家笑着道别。'), endRequest: 'end' },
+  ] });
+  const candidate = (await b.json('fun_story_candidates')).candidates.find(({ id }) => id === 'free-cafe-recipe');
+  assert.ok(candidate, 'built-in cafe story should be available');
+  const current = await b.json('fun_story_current');
+  const started = await b.json('fun_story_start', {
+    packId: candidate.id, revision: candidate.revision, startStamp: current.startStamp, confirm: true,
+  });
+  assert.equal(started.ok, true, started.error);
+  const turn = await b.json('fun_story_act', {
+    tripId: started.tripId, stamp: started.stamp, intent: 'say', say: '给这杯特调取个名字。',
+  });
+  assert.equal(turn.ok, true, turn.error);
+  assert.equal(turn.free.ended, 'end');
+  const closed = await b.json('fun_story_act', {
+    tripId: started.tripId, stamp: turn.stamp, intent: 'close', confirm: true,
+  });
+  assert.equal(closed.ok, true, closed.error);
+  const memories = await b.panel('story', 'status');
+  const memory = memories.memories.find(({ id }) => id === closed.memoryId);
+  assert.equal(memory.complete, true);
+  assert.equal(memory.endingNodeId, 'end');
+});
+
+test('无预设 ends 的宿主持人提示允许主动填写 endRequest', async () => {
+  let brief = '';
+  const cognition = { request: async (payload) => {
+    brief = payload.brief;
+    return { text: JSON.stringify({ narration: narration() }) };
+  } };
+  const result = await requestFreeTurn(cognition, { premise: '咖啡店', ends: [] }, '', 5_000, true);
+  assert.equal(result.ok, true, result.error);
+  assert.match(brief, /没有预设 ends.*主动填写 endRequest/);
+  assert.ok(brief.length <= FREE_NARRATE_BRIEF_MAX);
 });
