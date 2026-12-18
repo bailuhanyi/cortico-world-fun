@@ -2,8 +2,9 @@ import { mountStories } from './stories.js';
 import { mountFishStory } from './story-mount.js';
 import { roomBackupControl } from './room-backup.js';
 import { mountPlaces as mountLocations } from './places/webui.js';
-import { el, elIn, errorCard, feedback, heading } from './dom.js';
-import { SHARED_CSS, injectSharedStyles } from './shared/styles.js';
+import { el, errorCard, feedback, heading } from './dom.js';
+import { JOURNAL_CSS, SHARED_CSS, injectSharedStyles } from './shared/styles.js';
+import { journalLogo, postcardArt } from './shared/postcards.js';
 import { createCard, createBadge, createEmptyState, createBanner } from './shared/components.js';
 export { createCard, createBadge, createEmptyState, createActionBar, createBanner } from './shared/components.js';
 /**
@@ -27,13 +28,19 @@ export { createCard, createBadge, createEmptyState, createActionBar, createBanne
 import { venueArtwork, souvenirArtwork, souvenirCategory } from './artwork.js';
 
 const CSS = `
-.fun{--f-line:var(--border,#e3e4e3);--f-ink:var(--foreground,#1b1a1e);--f-dim:var(--muted-foreground,#5c5c60);--f-card:var(--surface,#fbfbfb);--f-soft:color-mix(in srgb,var(--surface,#fbfbfb) 92%,var(--foreground,#1b1a1e));--f-accent:var(--accent,#00a870);--f-warm:#e0862f;--f-mint:#00a870;--f-link:color-mix(in srgb,var(--f-accent) 58%,var(--f-ink));--f-status-open:color-mix(in srgb,var(--f-accent) 68%,var(--f-ink));--f-status-out:color-mix(in srgb,#a45d1b 68%,var(--f-ink));font:13px/1.6 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);color:var(--f-ink);padding:4px 2px 24px}
+.fun{
+  --f-line:var(--fun-ui-border);--f-ink:var(--fun-ui-foreground);--f-dim:var(--fun-ui-muted);
+  --f-card:var(--fun-ui-surface);--f-soft:var(--fun-ui-soft);--f-accent:var(--fun-ui-accent);
+  --f-warm:#e0862f;--f-mint:#00a870;--f-link:color-mix(in srgb,var(--f-accent) 58%,var(--f-ink));
+  --f-status-open:var(--fun-ui-open);--f-status-out:var(--fun-ui-warm);
+  font:13px/1.6 var(--fun-ui-font);color:var(--f-ink);padding:4px 2px 24px
+}
 .fun *{box-sizing:border-box}
-.fun-panel-tabs{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border,#e3e4e3);margin:0 0 22px;padding:8px 2px;overflow-x:auto;scrollbar-width:thin}
- .fun-panel-tabs button{flex:0 0 auto;min-height:38px;padding:6px 13px;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;color:var(--muted-foreground,#5c5c60);font:600 13px/1.4 var(--sans,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif);cursor:pointer;white-space:nowrap}
- .fun-panel-tabs button:hover{color:var(--foreground,#1b1a1e);background:color-mix(in srgb,var(--accent,#00a870) 8%,transparent)}
- .fun-panel-tabs button[aria-selected="true"]{color:var(--foreground,#1b1a1e);border-bottom-color:var(--accent,#00a870);background:color-mix(in srgb,var(--accent,#00a870) 10%,transparent);font-weight:700}
- .fun-panel-tabs button:focus-visible{outline:2px solid var(--accent,#00a870);outline-offset:-2px}
+.fun-panel-tabs{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--fun-ui-border);margin:0 0 22px;padding:8px 2px;overflow-x:auto;scrollbar-width:thin}
+ .fun-panel-tabs button{flex:0 0 auto;min-height:38px;padding:6px 13px;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;color:var(--fun-ui-muted);font:600 14px/1.4 var(--fun-ui-font);cursor:pointer;white-space:nowrap}
+ .fun-panel-tabs button:hover{color:var(--fun-ui-foreground);background:color-mix(in srgb,var(--fun-ui-accent) 8%,transparent)}
+ .fun-panel-tabs button[aria-selected="true"]{color:var(--fun-ui-foreground);border-bottom-color:var(--fun-ui-accent);background:color-mix(in srgb,var(--fun-ui-accent) 10%,transparent);font-weight:700}
+ .fun-panel-tabs button:focus-visible{outline:2px solid var(--fun-ui-accent);outline-offset:-2px}
 .fun-onboarding{margin:6px 0 22px;border:1px solid var(--fun-ui-border);border-radius:12px;background:var(--fun-ui-surface)}
 .fun-onboarding>summary{padding:12px 16px;cursor:pointer;font-weight:650}
 .fun-onboarding>summary:focus-visible{outline:2px solid var(--fun-ui-accent);outline-offset:2px}
@@ -48,15 +55,14 @@ const CSS = `
 .fun-step{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);padding-top:12px;margin-top:12px;border-top:1px solid var(--f-line)}
 .fun-step-options{display:flex;gap:7px;flex-wrap:wrap}
 .fun .fun-collect{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
-.fun .fun-collect button{color:var(--f-link);font-weight:600}
+.fun .fun-collect-open{color:var(--f-link);font-weight:600}
 .fun-step button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .fun-step-options button[aria-pressed=true]{color:var(--f-link);border-color:var(--f-accent);background:color-mix(in srgb,var(--f-accent) 12%,var(--f-card));font-weight:650}
 .fun-step-fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr))}
 .fun-step label{display:grid;gap:4px;min-width:0}
 .fun-step select,.fun-step input{min-width:0}
 .fun-step .fun-primary{background:var(--f-link);color:var(--f-card);border-color:transparent}
-.fun-step button:disabled{opacity:.6;cursor:default}
-.fun .fun-notify{position:relative;display:flex;align-items:center;gap:8px;min-height:34px;font-size:12px;cursor:pointer}
+.fun .fun-notify{position:relative;display:flex;align-items:center;gap:8px;min-height:34px;font-size:14px;cursor:pointer}
 .fun .fun-notify input{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;padding:0;opacity:0;cursor:inherit}
 .fun-notify-mark{display:grid;place-items:center;flex:none;width:18px;height:18px;border:1.5px solid var(--f-dim);border-radius:50%;pointer-events:none}
 .fun-notify-state{color:var(--f-dim)}
@@ -64,7 +70,7 @@ const CSS = `
 .fun-notify input:checked + .fun-notify-mark::after{content:"";width:5px;height:9px;border:solid var(--f-card);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
 .fun-notify input:checked ~ .fun-notify-state{color:var(--f-status-open);font-weight:600}
 .fun-notify input:focus-visible + .fun-notify-mark{outline:2px solid var(--f-accent);outline-offset:3px}
-.fun-notify:has(input:disabled){opacity:.6;cursor:default}
+.fun-notify:has(input:disabled){color:var(--f-dim);cursor:default}
 .fun-live-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .fun-live-summary h3{font-size:22px;line-height:1.4}
 .fun-live .fun-progress{height:10px;margin:16px 0}
@@ -73,10 +79,10 @@ const CSS = `
 .fun .fun-card-closed{opacity:1}
 .fun .fun-card-state{padding:2px 8px;border-radius:999px;border:1px solid currentColor}
  .fun-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
-.fun input,.fun select,.fun button{font:inherit;color:inherit;background:var(--f-card);border:1px solid var(--f-line);border-radius:var(--radius-sm,6px);padding:5px 9px;outline:none}
+.fun input,.fun select,.fun button{font:inherit;color:var(--f-ink);background:var(--f-card);border:1px solid var(--f-line);border-radius:var(--radius-sm,6px);padding:5px 9px;outline:none}
 .fun input:focus,.fun select:focus{border-color:var(--f-accent)}
 .fun-search{flex:1;min-width:140px}
-.fun button{cursor:pointer;transition:background .12s,border-color .12s}
+.fun button{cursor:pointer;transition:border-color .12s}
 .fun button:hover{border-color:var(--f-accent)}
 .fun-btn-primary{background:var(--f-accent);border-color:var(--f-accent);color:#fff;font-weight:600}
 .fun-btn-primary:hover{filter:brightness(1.06)}
@@ -93,7 +99,7 @@ const CSS = `
 .fun-live{border:1px solid var(--f-line);border-left:3px solid var(--f-accent);border-radius:var(--radius-sm,6px);padding:9px 12px;margin-bottom:12px;background:var(--f-card)}
 .fun-live-idle{border-left-color:var(--f-line)}
 .fun-live h3{margin:0 0 3px;font-size:14px;font-weight:600}
-.fun-live .fun-meta{font-size:12px;color:var(--f-dim);margin-bottom:6px}
+.fun-live .fun-meta{font-size:14px;color:color-mix(in srgb,var(--f-dim) 75%,var(--f-ink));margin-bottom:6px}
 .fun-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .fun-chip{font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--f-line);background:var(--f-soft);color:var(--f-dim)}
 .fun-chip-on{color:var(--f-ink);border-color:var(--f-accent);background:color-mix(in srgb,var(--f-accent) 14%,transparent)}
@@ -182,14 +188,14 @@ const CSS = `
 .fun button,.fun input,.fun select{min-height:34px}
 .fun button:focus-visible,.fun input:focus-visible,.fun select:focus-visible,.fun textarea:focus-visible,.fun summary:focus-visible{outline:2px solid var(--f-accent);outline-offset:3px}
 .fun button:disabled{cursor:default;opacity:.6}
-.fun .fun-btn-primary{background:var(--f-accent);border-color:var(--f-accent);color:var(--accent-foreground,#fff)}
+.fun .fun-btn-primary,.fun .fun-ui-button-primary{background:var(--f-accent);border-color:var(--f-accent);color:var(--fun-ui-accent-foreground);font-weight:600}
 .fun-heading{margin-bottom:16px;padding:4px 0 12px;border-bottom:1px solid var(--f-line)}
 .fun-heading h2{font-size:20px;line-height:1.4;margin:0 0 4px;letter-spacing:.03em}
 .fun-heading p{margin:0;color:var(--f-dim);font-size:12.5px}
 .fun-kicker{margin:0 0 6px!important;font-size:11px!important;letter-spacing:.14em;color:var(--f-dim)}
 .fun-heading-lead{font-size:12.5px!important;line-height:1.8}
 .fun-live,.fun-trip,.fun-stats,.fun-form{border-radius:var(--f-round);padding:14px 16px}
-.fun-live{background:linear-gradient(120deg,color-mix(in srgb,var(--f-accent) 8%,var(--f-card)),var(--f-card));margin-bottom:16px}
+.fun-live{margin-bottom:16px}
 .fun-live h3{font-size:16px}
 .fun-grid{grid-template-columns:repeat(auto-fill,minmax(min(232px,100%),1fr));gap:12px}
 .fun-card{padding:14px;border-radius:var(--f-round);min-height:136px;background:linear-gradient(180deg,color-mix(in srgb,var(--f-accent) 4%,var(--f-card)),var(--f-card) 65%)}
@@ -228,7 +234,7 @@ const CSS = `
    在既有类名之上统一配色、圆角、间距与层级；不改 DOM 契约。
    ───────────────────────────────────────────────────────────── */
 .fun,.fpl,.sw{
-  --f-paper:var(--surface,#fffef9);--f-paper-soft:color-mix(in srgb,var(--f-accent,#3d7462) 5%,var(--surface,#fffef9));
+  --f-paper:var(--fun-ui-surface,var(--surface,#fffef9));--f-paper-soft:color-mix(in srgb,var(--f-accent,#3d7462) 5%,var(--f-paper));
   --f-warm:#a17b4b;--f-round:14px;--f-round-sm:10px;
 }
 .fun-heading{border-bottom:1px solid var(--f-line);padding-bottom:14px;margin-bottom:20px}
@@ -251,8 +257,11 @@ const CSS = `
 .fun-detail{border-radius:0 0 var(--f-round) var(--f-round);padding:18px;border-top:0}
 .fun-detail h4{font-size:15.5px;letter-spacing:.02em}
 .fun-detail .fun-sec{margin-top:12px;font-size:11px;letter-spacing:.12em;text-transform:uppercase}
-.fun-live{border-left:3px solid var(--f-accent);border-radius:var(--f-round);padding:16px 18px}
-.fun-live-idle{border-left-color:var(--f-line)}
+.fun .fun-live{border-left:3px solid var(--f-accent);border-radius:var(--f-round);padding:16px 18px;font-size:15px;background:var(--f-card);color:var(--f-ink)}
+.fun-live .fun-ui-badge{font-size:13px}
+.fun-live :is(button,select,input:not([type=checkbox])){min-height:38px;border-color:color-mix(in srgb,var(--f-ink) 30%,var(--f-line))}
+.fun .fun-live :is(button,select,input:not([type=checkbox])):disabled{opacity:1;color:var(--f-dim);-webkit-text-fill-color:currentColor;background:var(--f-soft);border-color:var(--f-line);cursor:default}
+.fun .fun-live-idle{border-left-color:var(--f-line)}
 /* 纪念品架：展示柜网格（跨地点一格一件）与进度卡片 */
 .fun-shelf-cabinet{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(198px,100%),1fr));gap:14px;margin-top:12px}
 .fun-shelf-cabinet .fun-keepsake{border-radius:var(--f-round);padding:0;background:var(--f-paper);overflow:hidden;transition:border-color .15s,background .15s}
@@ -281,40 +290,13 @@ const CSS = `
 .fun-chip{border-radius:6px;letter-spacing:.02em}
 .fun-recommend-card{box-shadow:0 1px 0 color-mix(in srgb,var(--f-ink) 4%,transparent)}
 .fun-art-detail svg{height:180px}
-/* 去哪儿：推荐主卡（有推荐时放宽成一张大卡） */
-.fun-hero{border:1px solid var(--f-line);border-radius:var(--f-round);overflow:hidden;margin:0 0 18px;background:var(--f-paper)}
-.fun-hero-body{padding:22px 24px}
-.fun-hero h3{font-size:19px;letter-spacing:.03em;margin:8px 0 6px}
-.fun-hero p{font-size:13px;line-height:1.85;color:var(--f-dim);margin-bottom:14px;max-width:52ch}
-.fun-hero .fun-art{margin:0;border-radius:0}
-.fun-hero .fun-art svg{height:150px}
-@media(min-width:720px){
-  .fun-hero{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);align-items:stretch}
-  .fun-hero .fun-art{order:2;display:flex;align-items:center;margin:0;border-left:1px solid var(--f-line)}
-  .fun-hero .fun-art svg{height:100%;min-height:150px}
-  .fun-hero-body{order:1}
-}
-/* 纪念册：票笺日期列 */
-.fun-ticket{display:grid;gap:0}
-@media(min-width:641px){
-  .fun-book-results .fun-ticket{grid-template-columns:86px minmax(0,1fr);align-items:start}
-  .fun-book-results .fun-ticket>.fun-ticket-date{border-right:1px dashed var(--f-line);padding-right:16px;margin-right:16px;text-align:center}
-  .fun-ticket-date b{display:block;font:34px/1.1 Georgia,serif;letter-spacing:.01em}
-  .fun-ticket-date small{display:block;font-size:10.5px;color:var(--f-dim);margin-top:4px}
-  .fun-book-results .fun-ticket>.fun-ticket-main{min-width:0}
-}
-@media(max-width:640px){
-  .fun-ticket-date{display:flex;gap:8px;align-items:baseline;margin-bottom:6px}
-  .fun-ticket-date b{font:22px/1.2 Georgia,serif}
-}
+.fun-ticket-main{min-width:0;overflow-wrap:anywhere}
 .fun-book-main{min-width:0}
 @media(max-width:640px){
   .fun-album-filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .fun-album-filters .fun-book-search{grid-column:1/-1}
   /* 统计改三列：五条数在一块里排整齐，不用挤成 4+1。 */
   .fun-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 14px}
-  /* 票笺窄屏已经横排，进门时间在内容列里还会再出现一次。 */
-  .fun-book-results .fun-ticket>.fun-ticket-date small:last-child{display:none}
 }
 .fun-quickstats{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 16px}
 .fun-quickstat{flex:1 1 120px;border:1px solid var(--f-line);border-radius:var(--f-round-sm);padding:12px 14px;background:var(--f-paper-soft);min-width:0}
@@ -328,8 +310,6 @@ const CSS = `
 .sw-story-info p{font-size:12.5px;line-height:1.8;color:var(--sw-muted);margin-top:6px}
 @media(max-width:420px){
   .fun-heading h2{font-size:20px}
-  .fun-hero-body{padding:18px}
-  .fun-hero h3{font-size:17px}
   .fun-stat b{font:22px/1.3 Georgia,serif}
   .fun-shelf-cabinet{grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),1fr));gap:10px}
   .fun-shelf-cabinet .fun-keepsake>summary{padding:14px 10px 11px}
@@ -339,7 +319,7 @@ const CSS = `
 @media(prefers-reduced-motion:reduce){
   .fun *,.fpl *,.sw *{transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }
-.fun-memories{--fun-ui-surface:var(--f-paper);--fun-ui-foreground:var(--f-ink);--fun-ui-muted:var(--f-muted,var(--muted-foreground,#5c5c60));--fun-ui-border:var(--f-line);--fun-ui-accent:var(--f-accent);--fun-ui-radius:12px}
+.fun-memories{--fun-ui-radius:12px}
 .fun-memories .fun-memory-overview{margin:16px 0;background:var(--f-soft)}
 .fun-memories .fun-memory-overview .fun-stats{margin:0;border:0;padding:0;background:transparent}
 .fun-memories .fun-album-filters{padding:14px;border:1px solid var(--f-line);border-radius:12px;background:var(--f-paper);align-items:center}
@@ -366,6 +346,63 @@ const CSS = `
 .fun-memories .fun-progress-card{margin:0}
 .fun-memories .fun-progress-card .fun-ui-card-body{margin-top:0}
 @media(max-width:520px){.fun-memories .fun-album-filters{grid-template-columns:minmax(0,1fr)}.fun-memories .fun-ticket{padding:12px}.fun-memories .fun-trip-actions>button{min-height:36px}}
+.fun:not(.fun-room-backup){container-type:inline-size;max-width:960px;margin-inline:auto;font-size:15px}
+.fun-panel-tabs{max-width:960px;margin:0 auto 10px;padding:2px 0;gap:4px;flex-wrap:wrap}
+.fun-panel-tabs button{font-size:15px;padding:7px 10px}
+.fun .fun-heading{margin:0 0 12px;padding:0;border:0}
+.fun .fun-heading-row{gap:7px;margin:0}
+.fun .fun-heading-row h2{margin-right:auto;font-size:18px}
+.fun .fun-heading-row button{min-height:36px;border:0;background:none;color:var(--f-link);font-size:14px}
+.fun .fun-live{border:1px solid var(--f-line);padding:14px;border-radius:16px}
+.fun .fun-live:has(.fj-cover){border:0;padding:0 12px 12px;background:var(--f-card)}
+.fun .fun-live>.fj-cover{margin-inline:-12px}
+.fun .fun-live-summary.fj-cover{display:grid}
+.fun .fun-encounter{justify-content:space-between;padding:12px 16px;background:color-mix(in srgb,#efb658 15%,var(--f-card));border-radius:14px}
+.fun .fun-encounter h3{font-size:18px;margin:2px 0}
+.fun .fun-encounter .fun-meta{margin:0;color:var(--f-ink)}
+.fun .fun-encounter .fun-ui-button{min-height:40px;font-size:15px}
+.fun .fun-encounter small{font-size:13px}
+.fun .fun-step-options[role=group]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px}
+.fun .fun-step-options[role=group] button{min-height:44px;font-size:15px;border-radius:10px}
+.fun .fun-outing-controls{gap:8px 16px;justify-content:space-between}
+.fun .fun-outing-controls>.fj-fold,.fun .fun-outing-controls .fun-draft-actions{margin:0}
+.fun .fun-live-idle .fun-outing-controls{padding:0;border:0;margin-top:10px}
+.fun .fun-outing-controls .fun-bar{min-width:0}
+.fun .fun-outing-controls .fun-bar select{min-width:0;max-width:100%;font-size:14px;flex:1 1 105px}
+.fun .fun-outing-controls .fun-bar button{font-size:14px;white-space:normal}
+.fun .fun-hero.fj-cover{padding:0;margin:0 0 12px}
+.fun .fun-hero .fj-copy{gap:5px}
+.fun .fun-hero .fun-recommend-reason{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.fun .fun-hero .fun-card-head{flex-wrap:wrap;gap:5px}
+.fun .fun-hero .fun-card-state{font-size:13px}
+.fun .fun-recommend-grid .fun-art svg{height:82px}
+.fun .fun-recommend-grid .fun-recommend-reason{font-size:14px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.fun .fun-live-idle .fun-primary{color:var(--fun-ui-accent-foreground);background:var(--fun-ui-accent);font-weight:600;border-color:transparent}
+.fun-memories .fun-ticket{border:0;border-bottom:1px solid var(--f-line);border-radius:0;margin:0;padding:14px 0;background:none}
+.fun-memories .fun-ticket-featured{padding-top:0;border-bottom:0}
+.fun-memories .fun-ticket-line{display:grid;grid-template-columns:92px minmax(0,1fr);align-items:start;gap:14px}
+.fun-memories .fun-ticket-line .fj-art{height:74px;border-radius:12px;overflow:hidden}
+.fun-memories .fun-trip-head{justify-content:flex-start;gap:4px 10px}
+.fun-memories .fun-trip-name{font-size:17px}
+.fun-memories .fj-copy .fun-trip-name{font-size:22px}
+.fun-memories .fun-trip-when,.fun-memories .fun-trip-extras{font-size:13px;color:var(--f-dim)}
+.fun-memories .fun-ticket-featured .fun-trip-when{color:var(--f-ink)}
+.fun-memories .fun-ticket :is(.fun-trip-sum,.fun-postcard){margin:4px 0;font:15px/1.65 var(--fun-ui-font);color:var(--f-ink);padding:0;background:none;border:0}
+.fun-memories .fun-ticket:has(.fun-detail-toggle[aria-expanded=false]) :is(.fun-trip-sum,.fun-postcard){display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.fun-memories .fun-trip-actions{gap:6px;margin-top:6px}
+.fun-memories .fun-trip-actions button{font-size:14px;min-height:36px;padding:5px 9px}
+.fun-memories .fun-ticket .fun-detail-toggle{color:var(--f-link);font-weight:600}
+@container(max-width:520px){
+  .fun .fun-album-filters,.fun .fun-detail-cols,.fun .fun-form-grid{grid-template-columns:minmax(0,1fr)}
+  .fun .fun-outing-controls>.fj-fold,.fun .fun-live-idle .fun-bar button{flex-basis:100%}
+  .fun .fun-outing-controls{gap:6px 8px}
+  .fun .fun-live-idle{padding:12px}
+  .fun .fun-encounter{padding:12px}
+  .fun-memories .fun-ticket-line{grid-template-columns:58px minmax(0,1fr);gap:10px}
+  .fun-memories .fun-ticket-line .fj-art{height:50px}
+  .fun-memories .fun-shelf-cabinet{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .fun-memories .fun-shelf-cabinet .fun-keepsake>summary{padding:12px 8px;overflow-wrap:anywhere}
+}
 @media(prefers-contrast:more){
   .fun,.fpl,.sw{--f-line:currentColor}
 }
@@ -374,13 +411,13 @@ const CSS = `
 /** 只注入一次样式（同一 root 反复 mount 时别叠 <style>）。 */
 function ensureStyle(root) {
   if (root.querySelector('style.fun-style')) return;
-  root.appendChild(el('style', { class: 'fun-style', text: SHARED_CSS + CSS }));
+  root.appendChild(el('style', { class: 'fun-style', text: SHARED_CSS + JOURNAL_CSS + CSS }));
 }
 
 /** 顶层容器。 */
 function shell(root) {
   ensureStyle(root);
-  const box = el('div', { class: 'fun' });
+  const box = el('div', { class: 'fun fun-ui' });
   root.appendChild(box);
   return box;
 }
@@ -388,9 +425,22 @@ function shell(root) {
 /** 带右侧操作按钮的抬头（保留 .fun-heading > ... h2 结构）。 */
 function actionHeading(title, subtitle, action) {
   return el('header', { class: 'fun-heading' },
-    el('p', { class: 'fun-kicker', text: `从0开始的肥鱼大冒险 · ${title}` }),
-    el('div', { class: 'fun-heading-row' }, el('h2', { text: title }), action),
+    el('div', { class: 'fun-heading-row' }, journalLogo(), el('h2', { text: title }), action),
     subtitle ? el('p', { class: 'fun-heading-lead', text: subtitle }) : null);
+}
+
+function panelFolds() {
+  const opened = new Set();
+  return (key, label, ...children) => {
+    const section = el('details', { class: 'fj-fold', 'data-fold': key },
+      el('summary', { text: label, 'data-focus-key': `fold-${key}` }), ...children);
+    section.open = opened.has(key);
+    section.addEventListener('toggle', () => {
+      if (section.isConnected === false) return;
+      if (section.open) opened.add(key); else opened.delete(key);
+    });
+    return section;
+  };
 }
 
 function sceneArt(place, detail = false) {
@@ -434,7 +484,7 @@ function tripImagePrompt(trip) {
   ].join('\n');
 }
 
-function tripDetails(trip) {
+function tripDetails(trip, storyTrip) {
   const detail = el('section', { class: 'fun-trip-detail', 'aria-label': `${trip.placeName}行程详情` });
   if (trip.postcard) detail.appendChild(el('div', { class: 'fun-postcard', 'aria-label': '明信片', text: trip.postcard }));
   if (trip.company) detail.appendChild(el('p', { text: `同行 · ${trip.company}` }));
@@ -467,6 +517,7 @@ function tripDetails(trip) {
       const row = el('div', { class: 'fun-timeline-row', 'data-kind': entry.kind, 'data-at': known ? String(entry.at) : 'unknown' },
         el('span', { class: 'fun-timeline-time', text: clock }),
         el('span', null, entry.kind === 'buy' ? itemIcon(entry.text) : null, `${labels[entry.kind] ?? '记录'} · ${entry.text || (entry.kind === 'area' ? entry.area : '') || '未记内容'}`));
+      if (entry.storyTripId && storyTrip) row.appendChild(storyTrip(entry.storyTripId));
       if (entry.kind === 'enter' || entry.kind === 'close') {
         current = block(entry.kind === 'enter' ? '出发与进门' : '回家');
         current.node.appendChild(row); current = null; continue;
@@ -578,6 +629,7 @@ function mountPlaces(ctx) {
   const root = ctx.root;
   root.replaceChildren();
   const box = shell(root);
+  const fold = panelFolds();
   const body = el('div');
   box.appendChild(body);
 
@@ -623,14 +675,16 @@ function mountPlaces(ctx) {
     if (collectOnly) {
       picker.appendChild(el('strong', { text: '只记收获 · 不移动' }));
     } else if (step?.areas.length) {
-      picker.appendChild(el('strong', { text: `选一处 · 现在有 ${step.areas.length} 处可去` }));
+      picker.appendChild(el('div', { class: 'fun-live-summary' }, el('strong', { text: '接下来去哪儿？' }),
+        el('span', { class: 'fun-meta', text: `${step.areas.length} 处可去` })));
       picker.appendChild(el('div', { class: 'fun-step-options', role: 'group', 'aria-label': '下一处区域' },
         step.areas.map((area) => {
           const selected = !stale && choice?.area === area;
           return el('button', { type: 'button', 'data-focus-key': `area-${area}`, disabled,
             'aria-pressed': String(selected), onclick: () => {
               if (disabled || currentData !== data) return;
-              choice = { ...(stale ? { note: choice.note } : choice), area, tripId: session.id, place: session.placeId,
+              const retained = stale ? (choice?.area === area && choice.note ? { note: choice.note } : {}) : choice;
+              choice = { ...retained, area, tripId: session.id, place: session.placeId,
                 stamp: session.stamp, revision: step.revision };
               render(data);
             } }, selected ? `✓ ${area}` : area);
@@ -645,7 +699,9 @@ function mountPlaces(ctx) {
       } }, '取消选择');
     if (stale) {
       const previous = [choice.area, choice.buy, choice.photo, choice.consume, choice.note].filter(Boolean).join(' · ');
-      const message = collectOnly && !hasGains(step) ? '当前没有可记录的收获。' : `请重新选择${collectOnly ? '收获' : '区域和收获'}。`;
+      const visited = !collectOnly && session.visited.some(({ area }) => area === choice.area);
+      const message = visited ? `本趟已去过「${choice.area}」。请核对上方的行程和收获，无需重复提交。`
+        : collectOnly && !hasGains(step) ? '当前没有可记录的收获。' : `请重新选择${collectOnly ? '收获' : '区域和收获'}。`;
       picker.appendChild(el('div', { role: 'status', text: `上次选择已失效。${message}${previous ? `原选择为 ${previous}` : ''}` }));
       if (collectOnly && hasGains(step)) {
         picker.appendChild(el('button', { type: 'button', disabled, onclick: () => {
@@ -704,8 +760,9 @@ function mountPlaces(ctx) {
     if (choice && (choice.tripId !== data.session?.id || story)) choice = null;
     if (trip) savedTrip = null;
     if (closing && (closing.id !== trip?.id || closing.stamp !== trip?.stamp || closing.draft !== Boolean(data.draft) || story)) closing = null;
-    body.replaceChildren(heading(trip ? (story ? '故事还在继续' : '这一趟还在路上') : '今天，想去哪儿？',
-      trip ? (story ? data.outing.reason : '按上次的进度继续，或把已经走过的地方收进手账。') : '有些地方适合热闹，有些地方适合慢慢待着。'));
+    body.replaceChildren(actionHeading(story ? '故事还在继续' : trip ? '自己去逛' : '今天，想去哪儿？',
+      story ? data.outing.reason : '', el('button', { type: 'button', class: 'fun-refresh',
+        disabled: outingAction ? 'disabled' : null, onclick: () => { closing = null; notice = null; void load(); } }, '刷新行程')));
     if (savedTrip) body.appendChild(settlement(savedTrip));
     if (data.current?.kind === 'route') body.appendChild(createBanner(data.current.hint));
 
@@ -756,12 +813,14 @@ function mountPlaces(ctx) {
       const leftText = venue?.state === 'closed' ? '这处已经打烊'
         : leftAreas.length ? '' : '这会儿没有新的区域可选。';
       exhausted = !leftAreas.length;
-      actionHub.appendChild(el('div', null,
-        el('div', { class: 'fun-live-summary' },
-          el('h3', { text: `正在${venue?.name ?? s.placeName}逛` }), createBadge(`本趟已逛 ${s.visited.length} 处`, 'open')),
-        el('div', { class: 'fun-meta' },
-          `${s.enteredHm} 进门 · 待了 ${s.stayedMin} 分钟${venue?.phase ? ` · ${venue.phase}` : ''}`,
-          s.stale ? el('span', { class: 'fun-stale', text: ' · 这一趟挂得有点久了' }) : null),
+      const lastArea = s.visited.at(-1)?.area;
+      actionHub.appendChild(el('div', { class: 'fun-live-summary fj-cover' }, postcardArt(s),
+        el('div', { class: 'fj-copy' }, el('small', { text: `正在${venue?.name ?? s.placeName}逛` }),
+          el('h3', { text: lastArea || '刚刚进门' }),
+          el('p', { text: `${s.enteredHm} 进门 · ${s.stayedMin} 分钟${venue?.phase ? ` · ${venue.phase}` : ''}` }))));
+      if (s.stale) actionHub.appendChild(el('span', { class: 'fun-stale', text: '这一趟挂得有点久了' }));
+      const gains = s.souvenirs.length + s.photos.length + (s.ate?.length || 0);
+      actionHub.appendChild(fold(`gains-${s.id}`, `本趟已逛 ${s.visited.length} 处 · 查看收获（${gains}）`,
         el('div', { class: 'fun-meta', text: `逛过：${s.visited.length ? s.visited.map((v) => v.area).join('、') : '还没逛到哪儿'}` }),
         el('div', { class: 'fun-chips' }, createBadge(`已买 ${s.souvenirs.length} 件`, 'accent'),
           createBadge(`拍照点 ${s.photos.length} 个`)),
@@ -771,9 +830,32 @@ function mountPlaces(ctx) {
           ? el('div', { class: 'fun-chips' }, s.ate.map((x) => el('span', { class: 'fun-chip fun-chip-ate', text: `${x.verb}了 ${x.item}` })))
           : null,
         s.events.length && !notice?.stamp ? el('ul', { class: 'fun-list' }, s.events.slice(-3).map((e) => el('li', { text: e }))) : null,
-        !venue || leftText ? el('div', { class: 'fun-meta', text: venue ? leftText : '地点已不在清单中，仍可收好这一趟。' }) : null,
       ));
+      if (!venue || leftText) actionHub.appendChild(el('div', { class: 'fun-meta', text: venue ? leftText : '地点已不在清单中，仍可收好这一趟。' }));
       if (notice) actionHub.appendChild(outingResult());
+      if (data.encounter) {
+        const { packId, revision, startStamp, title, area } = data.encounter;
+        const join = el('button', { type: 'button', class: 'fun-ui-button fun-ui-button-primary', text: '进入故事',
+          disabled: outingAction || choice || closing ? 'disabled' : null });
+        join.addEventListener('click', async () => {
+          if (outingAction || closing || choice || currentData !== data) return;
+          outingAction = 'joinEncounter';
+          join.disabled = true;
+          try {
+            const result = await ctx.invoke('joinEncounter', [{ packId, revision, startStamp }]);
+            notice = result?.ok ? { text: `已进入《${title}》。打开「故事手账 → 当前故事」继续。` }
+              : { error: true, text: result?.error || '请刷新查看偶遇。' };
+          } catch {
+            notice = { error: true, text: '没有收到回执，请核对当前行程。' };
+          } finally {
+            outingAction = '';
+            await load();
+          }
+        });
+        actionHub.appendChild(el('section', { class: 'fun-collect fun-encounter', 'aria-label': '日常偶遇' },
+          el('div', {}, el('small', { text: `${area} · 偶遇故事` }), el('h3', { text: title }),
+            el('p', { class: 'fun-meta', text: '结束后回到这里，收获照常保留。' })), join));
+      }
       if (leftAreas.length || choice) actionHub.appendChild(stepPicker(data, venue));
       if (!choice && hasGains(data.step)) {
         actionHub.appendChild(el('div', { class: 'fun-collect' },
@@ -783,11 +865,7 @@ function mountPlaces(ctx) {
           el('span', { class: 'fun-meta', text: '留在原处，不触发小事件' })));
       }
     } else if (!draft && !story) {
-      actionHub.appendChild(createEmptyState({ icon: '☀', title: '这会儿没在逛',
-        description: `现在 ${data.nowHm} · ${data.total} 处地方里 ${data.openCount} 处开着。选一个喜欢的地方，从第一次出门开始。`,
-        actionLabel: '挑一个地方', onAction: () => {
-          input.focus(); input.scrollIntoView?.({ block: 'nearest' });
-        } }));
+      actionHub.appendChild(el('div', { class: 'fun-meta', text: `这会儿没在逛 · ${data.nowHm} · ${data.openCount} 处开着` }));
     }
 
     const availablePlaces = data.places.filter((place) => place.state !== 'closed');
@@ -809,27 +887,28 @@ function mountPlaces(ctx) {
     const notifyState = el('span', { class: 'fun-notify-state', 'aria-hidden': 'true' });
     const showNotifyState = () => { notifyState.textContent = outingNotify ? '已开启' : '已关闭'; };
     showNotifyState();
-    actionHub.appendChild(el('div', null,
-      el('div', { class: 'fun-outing-controls' }, el('div', { class: 'fun-bar' }, placeSelect, stepSelect,
+    const departure = el('div', { class: 'fun-bar' }, placeSelect, stepSelect,
         el('button', { type: 'button', 'aria-label': goLabel, 'data-focus-key': 'outing-go',
           disabled: blocked || !availablePlaces.some((place) => place.id === outingPlace) ? 'disabled' : null,
-          onclick: () => { void goOuting(); } }, outingAction === 'outingGo' ? '正在逛…' : goLabel)),
+          class: data.session ? '' : 'fun-primary', onclick: () => { void goOuting(); } }, outingAction === 'outingGo' ? '正在逛…' : goLabel));
+    const progressHint = plan?.reason || (exhausted ? '可以按已有记录回家。' : choice ? '想随便逛或批量续逛，请先取消选择。' : '');
+    actionHub.appendChild(el('div', { class: 'fun-outing-controls' },
+      data.session ? fold('batch', '随便逛 1–8 处', departure,
+        el('div', { class: 'fun-meta', text: '不会代买、拍照或记录吃喝。' })) : departure,
       el('label', { class: 'fun-notify' },
         el('input', { type: 'checkbox', 'aria-label': '通知她聊一聊', checked: outingNotify ? 'checked' : null,
           'data-focus-key': 'outing-notify', disabled: outingAction ? 'disabled' : null,
           onchange: (event) => { outingNotify = event.currentTarget.checked; showNotifyState(); } }),
-        el('span', { class: 'fun-notify-mark', 'aria-hidden': 'true' }), '通知她聊一聊', notifyState)),
-      data.session ? el('div', { class: 'fun-draft-actions' }, closeButton(data.session, '回家收好')) : null,
-      el('div', { class: 'fun-meta', text: plan?.reason || (exhausted ? '可以按已有记录回家。' : choice ? '想随便逛或批量续逛，请先取消选择。' : data.session
-        ? '随便逛 1–8 处，不会代买、拍照或记录吃喝。'
-        : '确认地点和步数后点击出发：1 步只进门，2–8 步在同一地点批量逛。不会代选、购买或拍照。') })));
-
-    body.appendChild(el('button', { type: 'button',
-      disabled: outingAction ? 'disabled' : null, onclick: () => { closing = null; notice = null; void load(); } }, '刷新行程'));
+        el('span', { class: 'fun-notify-mark', 'aria-hidden': 'true' }), '通知她聊一聊', notifyState),
+      data.session ? el('div', { class: 'fun-draft-actions' }, closeButton(data.session, '回家收好')) : null));
+    if (progressHint || (!data.session && outingSteps > 1)) actionHub.appendChild(el('div', { class: 'fun-meta',
+      text: progressHint || '在同一地点随便逛，不会代选、购买或拍照。' }));
     if (notice && (!data.session || story)) body.appendChild(outingResult());
     const recommendBox = el('section', { class: 'fun-recommendations', 'aria-label': '此刻推荐' });
-    body.appendChild(recommendBox);
-    body.appendChild(el('div', { class: 'fun-sec', text: '全部地方 · 找一处看看' }));
+    const directory = trip || story ? fold('destinations', '浏览其他地点') : body;
+    if (directory !== body) body.appendChild(directory);
+    directory.appendChild(recommendBox);
+    directory.appendChild(el('div', { class: 'fun-sec', text: '全部地方' }));
     const management = el('details', { class: 'fun-management' }, el('summary', { text: '地点管理与说明' }));
 
     // ---- 搜索条 ----
@@ -845,7 +924,7 @@ function mountPlaces(ctx) {
       // 只重画列表，不重画搜索框——否则每敲一个字就丢焦点（feast 踩过这条）。
       renderList();
     });
-    body.appendChild(el('div', { class: 'fun-bar' }, input));
+    directory.appendChild(el('div', { class: 'fun-bar' }, input));
 
     // C 版：去哪儿只看/出发，编辑与添加入口都收进「地点册」。
     management.appendChild(el('div', { class: 'fun-hint' },
@@ -858,7 +937,7 @@ function mountPlaces(ctx) {
 
     const filterBar = el('div', { class: 'fun-filters', role: 'group', 'aria-label': '地点快捷筛选' });
     const filterButtons = [];
-    for (const label of ['全部', '现在开着', '常去', '室内', '户外', '夜游', '我的地点']) {
+    for (const label of ['全部', '现在开着', '常去', '室内', '户外', '夜游', '能吃喝', '有纪念品', '我的地点']) {
       const button = el('button', { type: 'button', 'aria-pressed': String(quickFilter === label), onclick: () => {
         quickFilter = label;
         for (const item of filterButtons) item.button.setAttribute('aria-pressed', String(item.label === label));
@@ -867,10 +946,10 @@ function mountPlaces(ctx) {
       filterButtons.push({ label, button });
       filterBar.appendChild(button);
     }
-    body.appendChild(filterBar);
+    directory.appendChild(fold('place-filters', '按条件筛选', filterBar));
     const listBox = el('div');
-    body.appendChild(listBox);
-    body.appendChild(management);
+    directory.appendChild(listBox);
+    directory.appendChild(management);
 
     /**
      * 重画列表。
@@ -884,12 +963,10 @@ function mountPlaces(ctx) {
       recommendBox.replaceChildren();
       const recommendations = [...new Set(data.recommendationIds ?? [])].map((id) => data.places.find((p) => p.id === id && p.state !== 'closed')).filter(Boolean).slice(0, 3);
       if (!kw && quickFilter === '全部' && recommendations.length) {
-        // 第一处推荐做成主卡：一句话理由 + 线稿；它仍是可开合的推荐卡，
-        // 只是换了外观（类名沿用 fun-recommend-*，行为和键盘支持不变）。
         const [hero, ...rest] = recommendations;
         const heroOpen = expanded === hero.id && expandedOrigin === 'recommend';
         const heroCard = el('div', {
-          class: `fun-recommend-card fun-hero${heroOpen ? ' fun-card-active' : ''}`,
+          class: `fun-recommend-card fun-hero fj-cover${heroOpen ? ' fun-card-active' : ''}`,
           role: 'button',
           tabindex: '0',
           'aria-expanded': heroOpen ? 'true' : 'false',
@@ -902,22 +979,16 @@ function mountPlaces(ctx) {
             }
           },
         },
-        el('div', { class: 'fun-hero-body' },
-          el('div', { class: 'fun-chips' }, el('span', { class: 'fun-chip fun-chip-on', text: '此刻推荐' }),
-            hero.crowdLabel ? el('span', { class: 'fun-chip', text: hero.crowdLabel }) : null,
-            hero.visitCount > 0 && hero.familiarity ? el('span', { class: 'fun-chip fun-familiarity', text: hero.familiarity }) : null,
-            hero.phase ? el('span', { class: 'fun-chip', text: hero.phase }) : null),
+        postcardArt({ placeId: hero.id, placeName: hero.name }),
+        el('div', { class: 'fj-copy' },
+          el('small', { text: ['此刻推荐', hero.phase].filter(Boolean).join(' · ') }),
           el('div', { class: 'fun-card-head' }, el('h3', { class: 'fun-recommend-name', text: hero.name }),
             el('span', { class: 'fun-card-state', text: hero.stateLabel })),
           el('p', { class: 'fun-recommend-reason', text: hero.revisitReason || hero.desc }),
-          el('div', { class: 'fun-chips' },
-            el('span', { class: 'fun-chip', text: `${hero.hours.open}–${hero.hours.close}` }),
-            hero.tags?.length ? el('span', { class: 'fun-chip', text: hero.tags[0] }) : null)),
-        sceneArt(hero));
+          el('small', { text: `${hero.hours.open}–${hero.hours.close} · ${heroOpen ? '收起详情' : '查看详情'}` })));
         recommendBox.appendChild(heroCard);
         if (heroOpen) recommendBox.appendChild(detail(hero));
         if (rest.length) {
-          recommendBox.appendChild(el('p', { class: 'fun-note', text: '点卡片看详情，或直接从卡片里带她出发。' }));
           recommendBox.appendChild(el('div', { class: 'fun-recommend-grid' }, rest.map((p) => {
             const selected = expanded === p.id && expandedOrigin === 'recommend';
             const cell = el('div', { class: selected ? 'fun-cell fun-cell-open' : 'fun-cell' }, card(p, true));
@@ -929,6 +1000,8 @@ function mountPlaces(ctx) {
       const filtered = data.places.filter((p) => {
         const tags = p.tags ?? [];
         if (quickFilter === '现在开着') return p.state !== 'closed';
+        if (quickFilter === '能吃喝') return p.food?.items?.length > 0;
+        if (quickFilter === '有纪念品') return p.souvenirs?.length > 0;
         if (quickFilter === '我的地点') return p.userVenue;
         if (quickFilter === '常去') return p.visitCount >= 2;
         if (quickFilter === '室内') return tags.some((tag) => tag.includes('室内'));
@@ -1257,6 +1330,8 @@ function memoryEmpty(ctx, title, description) {
 }
 
 function mountBook(ctx) {
+  const storyTrip = tripLookup(ctx, 'trip', 'id', '回看途中冒险');
+  const fold = panelFolds();
   const root = ctx.root;
   root.replaceChildren();
   const box = shell(root);
@@ -1272,6 +1347,7 @@ function mountBook(ctx) {
   body.appendChild(el('div', { class: 'fun-loading', role: 'status', text: '正在翻开纪念册…' }));
   const pending = new Set();
   const errors = new Map();
+  let bookNotice = '';
   let currentData = null;
   let loadSequence = 0;
   let loading = false;
@@ -1285,7 +1361,8 @@ function mountBook(ctx) {
       disabled: loading || pending.size ? 'disabled' : null,
       onclick: () => { void load(); },
     }, '刷新手账');
-    body.replaceChildren(actionHeading('那些一起出门的日子。', '每一趟都留在这里，想起时再翻一翻。', refreshButton));
+    body.replaceChildren(actionHeading('回忆手账', '', refreshButton));
+    if (bookNotice) body.appendChild(el('div', { class: 'fun-note fun-book-notice', role: 'status', text: bookNotice }));
     if (data.current?.kind === 'route') body.appendChild(createBanner(data.current.hint));
     if (data.session) body.appendChild(createCard({ className: 'fun-live', title: '正在逛 · ' + data.session.placeName,
       badge: createBadge('进行中', 'open'), body: [data.session.summary, data.current?.hint].filter(Boolean).join(' ') }));
@@ -1304,13 +1381,13 @@ function mountBook(ctx) {
       restoreFocus();
       return;
     }
-    body.appendChild(createCard({ className: 'fun-memory-overview', body: el('div', { class: 'fun-stats' },
+    const overview = fold('book-totals', '行程统计与常去的地方', createCard({ className: 'fun-memory-overview', body: el('div', { class: 'fun-stats' },
       stat(data.totalRecent ?? data.total, '近期行程'), stat(data.keepsakeCount ?? 0, '珍藏'),
       stat(data.visitedAreaCount, '处逛过'), stat(data.souvenirCount, '件纪念品'), stat(data.photoCount, '张照片')) }));
-    if (data.mostVisited?.length) body.appendChild(el('details', { class: 'fun-visited-history' },
-      el('summary', { text: '常去的' }), el('div', { class: 'fun-chips' }, data.mostVisited.slice(0, 8).map((m) => el('span', { class: 'fun-chip', text: `${m.name} ×${m.times}` })))));
+    if (data.mostVisited?.length) overview.appendChild(el('div', { class: 'fun-chips fun-visited-history' },
+      data.mostVisited.slice(0, 8).map((m) => el('span', { class: 'fun-chip', text: `${m.name} ×${m.times}` }))));
     const main = el('div', { class: 'fun-book-main' });
-    body.appendChild(main);
+    body.append(main, overview);
     main.appendChild(tabs);
     const search = el('input', { class: 'fun-book-search', type: 'search', placeholder: '搜地点、同行人、日期、备注或沿途回忆', value: bookKeyword, 'aria-label': '搜索纪念册', 'data-focus-key': 'book-search' });
     const placeOptions = new Map((data.trips ?? []).map((trip) => [trip.placeId, trip.placeName]));
@@ -1326,10 +1403,10 @@ function mountBook(ctx) {
     const reset = el('button', { type: 'button', class: 'fun-ui-button fun-ui-button-ghost', text: '清除筛选', onclick: () => {
       bookKeyword = bookPlace = bookDate = ''; search.value = place.value = date.value = ''; renderResults(); search.focus();
     } });
-    main.appendChild(el('div', { class: 'fun-album-filters' },
+    main.appendChild(fold('book-search', '搜索与筛选', el('div', { class: 'fun-album-filters' },
       el('label', { class: 'fun-memory-filter-field' }, '搜索回忆', search),
       el('label', { class: 'fun-memory-filter-field' }, '地点', place),
-      el('label', { class: 'fun-memory-filter-field' }, '日期', date), reset));
+      el('label', { class: 'fun-memory-filter-field' }, '日期', date), reset)));
     const results = el('div', { class: 'fun-book-results' }); main.appendChild(results);
     const allTrips = data.trips ?? [];
     const textFor = (trip) => [trip.placeName, trip.company, trip.day, trip.note, trip.summary,
@@ -1357,17 +1434,22 @@ function mountBook(ctx) {
           try {
             const result = await ctx.invoke('favorite', [{ id: trip.id, keep: !trip.kept }]);
             if (!result?.ok) throw new Error(result?.error ?? '珍藏状态保存失败');
+            bookNotice = result.notice || (result.kept
+              ? `已珍藏「${trip.placeName}」这一趟，之后仍可在纪念册查看。`
+              : result.movedToTrash
+                ? `已取消珍藏「${trip.placeName}」这一趟；因近期纪念册已满 40 趟，唯一副本已暂移至「故事手账 → 故事足迹 → 回收站」以免丢失，随时可恢复。`
+                : result.movedToRecent
+                  ? `已取消珍藏「${trip.placeName}」这一趟；已移回近期行程手账保留。`
+                  : `已取消珍藏「${trip.placeName}」这一趟；近期行程手账中的记录不受影响。`);
             await load(true);
-          } catch (error) { errors.set(trip.id, error?.message ?? String(error)); }
+          } catch (error) { bookNotice = ''; errors.set(trip.id, error?.message ?? String(error)); }
           finally { pending.delete(trip.id); render(currentData ?? data); }
         };
-        const card = createCard({ className: 'fun-trip fun-ticket' });
-        card.append(
-          el('div', { class: 'fun-ticket-date' },
-            el('b', { text: String(Number(String(trip.day ?? '').slice(-2)) || '—') }),
-            el('small', { text: (trip.day || '').slice(0, 7) || '日期不详' }),
-            el('small', { text: (trip.enteredHm || '时间不详') })),
-          el('div', { class: 'fun-ticket-main' },
+        const featured = trip === trips[0] && !keyword && !bookPlace && !bookDate;
+        const card = createCard({ className: `fun-trip fun-ticket${featured ? ' fun-ticket-featured' : ''}` });
+        const preview = trip.postcard && !open
+          ? (trip.souvenirs?.length ? `带回了${trip.souvenirs.join('、')}` : '') : trip.summary;
+        const text = el('div', { class: featured ? 'fj-copy' : 'fun-ticket-copy' },
             el('div', { class: 'fun-trip-head' }, el('span', { class: 'fun-trip-name', text: trip.placeName }),
               trip.auto ? createBadge('自己出门', 'open') : null,
               trip.kept ? createBadge('已珍藏', 'warm') : null,
@@ -1377,9 +1459,9 @@ function mountBook(ctx) {
                 const when = enteredHm === leftHm ? enteredHm : `${enteredHm}–${leftHm}`;
                 return when + (trip.stayedMin ? ` · ${trip.stayedMin} 分钟` : '');
               })() })),
-            trip.postcard ? el('div', { class: 'fun-postcard', 'aria-label': '明信片', text: trip.postcard }) : null,
-            el('div', { class: 'fun-trip-sum', text: trip.summary }),
-            trip.company ? el('div', { class: 'fun-trip-extras', text: `同行 · ${trip.company}` }) : null,
+            trip.postcard && !open ? el('div', { class: 'fun-postcard', 'aria-label': '明信片', text: trip.postcard }) : null,
+            preview ? el('div', { class: 'fun-trip-sum', text: preview }) : null,
+            trip.company && !open ? el('div', { class: 'fun-trip-extras', text: `同行 · ${trip.company}` }) : null,
             el('div', { class: 'fun-trip-actions' },
               el('button', { type: 'button', class: 'fun-detail-toggle', 'data-trip-id': trip.id, 'aria-expanded': String(open), onclick: () => {
                 if (open) expandedTrips.delete(trip.id); else expandedTrips.add(trip.id);
@@ -1387,9 +1469,11 @@ function mountBook(ctx) {
                 [...results.querySelectorAll('.fun-detail-toggle')].find((button) => button.getAttribute('data-trip-id') === trip.id)?.focus?.();
               } }, open ? '收起详情' : '查看详情'),
               el('button', { type: 'button', disabled: pending.has(trip.id) ? 'disabled' : null, onclick: toggleKeep }, pending.has(trip.id) ? '保存中…' : trip.kept ? '取消珍藏' : '珍藏'),
-              errors.has(trip.id) ? el('span', { class: 'fun-trip-error', role: 'alert', text: errors.get(trip.id) }) : null)));
+              errors.has(trip.id) ? el('span', { class: 'fun-trip-error', role: 'alert', text: errors.get(trip.id) }) : null));
+        card.appendChild(el('div', { class: 'fun-ticket-main' },
+          el('div', { class: featured ? 'fj-cover' : 'fun-ticket-line' }, postcardArt(trip), text)));
         card.setAttribute('data-trip-id', trip.id);
-        if (open) card.querySelector('.fun-ticket-main').appendChild(tripDetails(trip));
+        if (open) card.querySelector('.fun-ticket-main').appendChild(tripDetails(trip, storyTrip));
         parent.appendChild(card);
       };
       let previousDay = null;
@@ -1460,6 +1544,7 @@ function mountBook(ctx) {
  * 这里只负责画。**不自己聚合、不自己算日期**——两边各算一遍必然会不一致。
  */
 function mountShelf(ctx) {
+  const fold = panelFolds();
   const root = ctx.root;
   root.replaceChildren();
   const box = shell(root);
@@ -1502,6 +1587,7 @@ function mountShelf(ctx) {
         ...(it.memories ?? []).map((m) => el('div', { class: 'fun-trip-sum' },
           el('div', { text: `${m.day || '日期不详'} · ${m.summary}` }),
           m.purchased ? el('div', { class: 'fun-note', text: `购于 ${m.purchased}` }) : null,
+          m.discovery ? el('div', { text: `${m.discoveryArea || '途中'} · ${m.discovery}` }) : null,
           m.storyTitle ? el('div', { text: `同行故事《${m.storyTitle}》` }) : null,
           m.note ? el('div', { text: `你记的：${m.note}` }) : null,
           m.id ? memoryTrip(m.id) : null))] }));
@@ -1522,13 +1608,14 @@ function mountShelf(ctx) {
       disabled: loading ? 'disabled' : null,
       onclick: () => { void load(); },
     }, '刷新珍藏柜');
-    body.replaceChildren(actionHeading('带回来的小东西。', '一件纪念品，连着一处地方，也连着那一天。', refreshButton));
+    body.replaceChildren(actionHeading('珍藏柜', '', refreshButton));
+    const totals = fold('shelf-totals', '收藏统计与探索进度');
     const progressRows = Array.isArray(data.progress) ? data.progress : [];
     if (progressRows.length) {
       const visitedPlaces = Number.isFinite(data.visitedPlaces) ? data.visitedPlaces : progressRows.filter((place) => place.visits > 0).length;
       const placeCount = progressRows.length;
       const pieces = Number.isFinite(data.pieces) ? data.pieces : 0;
-      body.appendChild(el('section', { class: 'fun-global-progress', 'aria-label': '全图鉴探索进度' },
+      totals.appendChild(el('section', { class: 'fun-global-progress', 'aria-label': '全图鉴探索进度' },
         el('div', { text: `已踏足 ${visitedPlaces} / ${placeCount} 处地点 · 收集 ${pieces} 件纪念品` }),
         el('progress', { class: 'fun-progress', max: placeCount, value: Math.min(visitedPlaces, placeCount),
           'aria-label': `已踏足 ${visitedPlaces} / ${placeCount} 处地点` })));
@@ -1537,19 +1624,18 @@ function mountShelf(ctx) {
       body.appendChild(memoryEmpty(ctx, '架子上还什么都没有', '去「自己去逛」带回一件纪念品，这里会记录它来自哪里、连着哪一天。'));
     }
 
-    body.appendChild(createCard({ className: 'fun-memory-overview', body: el('div', { class: 'fun-stats' },
+    totals.appendChild(createCard({ className: 'fun-memory-overview', body: el('div', { class: 'fun-stats' },
       stat(data.total, '样东西'),
       stat(data.pieces, '件'),
       stat(data.places, '处地方'),
       stat(data.completePlaces, '处逛遍')) }));
 
-    body.appendChild(el('div', { class: 'fun-note', text: '收藏账本长期保留；详细行程可查看最近 40 趟与珍藏行程。进度按当前场所清单统计，移除或改名不删除旧回忆。' }));
+    totals.appendChild(el('div', { class: 'fun-note', text: '收藏账本长期保留。详细行程可查看最近 40 趟与珍藏行程。进度按当前场所清单统计，移除或改名不删除旧回忆。' }));
 
     // 展示柜：所有东西按带回的日期排开，归在哪一处写在格子里，不再分块占版面。
     const keepsakes = shelfKeepsakes(data);
     const shelves = (data.byPlace ?? []).filter((group) => (group.items ?? []).length);
     if (keepsakes.length) {
-      body.appendChild(el('div', { class: 'fun-sec', text: '展示柜' }));
       const places = [...new Set(keepsakes.map((item) => item.placeName || '未记地点'))];
       if (!places.includes(shelfPlace)) shelfPlace = '';
       const place = el('select', { 'aria-label': '按地点筛选纪念品', 'data-focus-key': 'shelf-place' },
@@ -1574,17 +1660,18 @@ function mountShelf(ctx) {
       search.addEventListener('input', () => { shelfQuery = search.value; paintCabinet(); });
       body.appendChild(el('div', { class: 'fun-shelf-filters' }, search, el('label', {}, '纪念品地点 ', place), count));
       body.appendChild(cabinet); paintCabinet();
-      if (shelves.length) body.appendChild(el('div', { class: 'fun-chips fun-shelf-places' },
+      if (shelves.length) totals.appendChild(el('div', { class: 'fun-chips fun-shelf-places' },
         shelves.map((group) => el('span', { class: 'fun-chip', text: `${group.placeName} ${group.items.length} 样` }))));
     }
+    body.appendChild(totals);
 
     // 进度：只列去过的。服务端已按「快逛遍的」排好，这里照顺序画。
     const visited = (data.progress ?? []).filter((p) => p.visits > 0);
     if (visited.length) {
-      body.appendChild(el('div', { class: 'fun-sec-row' },
+      totals.appendChild(el('div', { class: 'fun-sec-row' },
         el('div', { class: 'fun-sec', text: '快要逛遍的地方' }),
         el('span', { class: 'fun-note', text: `逛过的 ${visited.length} 处 · 按当前地点内容统计` })));
-      body.appendChild(el('div', { class: 'fun-progress-grid' }, visited.map((p) => {
+      totals.appendChild(el('div', { class: 'fun-progress-grid' }, visited.map((p) => {
         const left = p.areas.left.length;
         return createCard({ className: 'fun-trip fun-progress-card', body: [
           el('div', { class: 'fun-trip-head' },
@@ -1638,7 +1725,7 @@ function mergedPanel(ctx, sections, initial = 0) {
   const nav = doc.createElement('div');
   const key = `fun-panel-${++panelSequence}`;
   let active = Math.min(Math.max(initial, 0), sections.length - 1);
-  nav.className = 'fun-panel-tabs';
+  nav.className = 'fun-ui fun-panel-tabs';
   nav.setAttribute('role', 'tablist');
   nav.setAttribute('aria-orientation', 'horizontal');
   const panes = [];
@@ -1707,6 +1794,7 @@ function mountJournal(ctx) {
 function mountStoryJournal(ctx) {
   const doc = ctx.root.ownerDocument;
   const main = doc.createElement('section');
+  main.className = 'fun-story-host';
   const library = doc.createElement('section');
   library.className = 'fun-story-pane';
   // 作品库（已收录故事包）与编写表单拆到两个页签：这一块只在需要时挂一次，
@@ -1718,18 +1806,28 @@ function mountStoryJournal(ctx) {
     if (!authoring) {
       authoring = mountStories({ ...ctx, root: library, openEditor: () => {
         if (library.getAttribute('data-mode') !== 'author') panel?.goAuthor?.();
-      } });
+      }, lazyList: true, preview: ctx.preview === true,
+      notebookCreate: (story) => panel.notebookCreate(story),
+      onNotebookSaveStart: () => panel?.notebookSaveStart?.(),
+      onNotebookSaved: (result, started, active) => panel?.notebookSaved?.(result, started, active) });
     }
     return library;
   };
-  const show = (mode) => { pane(); library.setAttribute('data-mode', mode); return library; };
+  const show = (mode) => {
+    pane();
+    library.setAttribute('data-mode', mode);
+    if (mode === 'packs') void authoring.ensureLoaded?.();
+    return library;
+  };
   panel = mountFishStory({
     ...ctx, root: main,
     authorNode: () => show('author'),
     packNode: () => show('packs'),
     openAuthor: () => { show('author'); authoring.expand(); },
+    disposeAuthor: () => authoring?.dispose?.(),
   });
   injectSharedStyles(ctx.root);
+  return panel;
 }
 
 export const testMounts = { places: mountPlaces, locations: mountLocations, story: mountFishStory, stories: mountStories, book: mountBook, shelf: mountShelf };

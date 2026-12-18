@@ -162,7 +162,9 @@ export function createMigrationView({ document, places, snapshot, run, call, tel
       receipt = result;
       redraw();
       try { await refreshSnapshot(); } catch { if (live()) tell('已收到迁入回执。刷新可重新读取地点和恢复点。', true); return; }
-      if (live()) redraw();
+      if (!live()) return;
+      redraw();
+      if (result?.warning) tell(result.warning);
     }, { write: true, onError: () => { review = undefined; redraw(); } });
   }
   function describeChange(field, value) {
@@ -214,13 +216,15 @@ export function createMigrationView({ document, places, snapshot, run, call, tel
     if (!recoveryId) return receipt?.recoveryId ? note('该迁入恢复点已不可用，后续地点编辑不会被覆盖。') : null;
     async function restore() {
       await run(async () => {
-        await call('restoreImport', { recoveryId, revision: recoveryRevision });
+        const result = await call('restoreImport', { recoveryId, revision: recoveryRevision });
         if (!live()) return;
         receipt = undefined;
         showRecovery = false;
         resetPreview();
         await refreshSnapshot();
-        if (live()) { redraw(); tell('已恢复到迁入前的地点状态。'); }
+        if (!live()) return;
+        redraw();
+        tell(`已恢复到迁入前的地点状态。${result?.warning ? ` ${result.warning}` : ''}`);
       }, { write: true, onError: () => { showRecovery = false; redraw(); } });
     }
     return node('section', { class: 'fpl-card fpl-stack' }, node('h4', {}, '迁入恢复点'),

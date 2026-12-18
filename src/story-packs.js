@@ -3,7 +3,8 @@ import { areasNow, phaseAt } from './phases.js';
 import { hoursState } from './venues.js';
 import { DEFAULT_STORY_NODE_LIMIT, isValidStoryNodeLimit } from './story-node-limit.js';
 
-const MAX_RAW_BYTES = 32 * 1024;
+export const MAX_STORY_PACK_BYTES = 32 * 1024;
+const MAX_RAW_BYTES = MAX_STORY_PACK_BYTES;
 const ID_RE = /^[a-z0-9_-]{1,24}$/;
 const PLACE_ID_RE = /^[a-z0-9_-]{1,80}$/;
 const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -44,6 +45,22 @@ function validId(value, path, errors) {
 
 function canonicalRevision(content) {
   return createHash('sha256').update(JSON.stringify(content), 'utf8').digest('hex').slice(0, 32);
+}
+
+/** 单篇剧情包导出序列化：优先格式化；若格式化超 32 KB 但紧凑表示 <= 32 KB，改用紧凑 JSON 以保证可无损重导。 */
+export function formatStoryPackExport(content) {
+  const formatted = JSON.stringify(content, null, 2);
+  if (Buffer.byteLength(formatted, 'utf8') <= MAX_RAW_BYTES) return formatted;
+  const compact = JSON.stringify(content);
+  if (Buffer.byteLength(compact, 'utf8') <= MAX_RAW_BYTES) return compact;
+  return null;
+}
+
+function finalizePack(content, options) {
+  if (options?.enforceExportLimit !== false && Buffer.byteLength(JSON.stringify(content), 'utf8') > MAX_RAW_BYTES) {
+    return { ok: false, pack: null, errors: ['root: JSON exceeds 32 KB when serialized for export'] };
+  }
+  return { ok: true, pack: { ...content, revision: canonicalRevision(content) }, errors: [] };
 }
 
 function parseRaw(raw, errors) {
@@ -189,15 +206,16 @@ export function validateStoryPack(raw, options = {}) {
     return { ok: false, pack: null, errors };
   }
   // 自由模式（场景包）与选项图是两套内容形态，走各自的校验，互不影响。
-  if (value.version === 3) return validateFreePack(value, errors);
+  if (value.version === 3) return validateFreePack(value, errors, options);
   if (![1, 2].includes(value.version)) errors.push('version: must equal 1 or 2');
   const version = value.version;
-  const rootKeys = new Set(['version', 'id', 'title', 'description', 'placeId', 'start', 'nodes', 'lorebook', ...(version === 2 ? ['metadata', 'references'] : [])]);
+  const rootKeys = new Set(['version', 'id', 'title', 'description', 'placeId', 'encounterChance', 'start', 'nodes', 'lorebook', ...(version === 2 ? ['metadata', 'references'] : [])]);
   addUnknownKeys(value, rootKeys, '$', errors);
+  const encounter = encounterSettings(value, errors);
   const lorebook = normalizeLorebook(value.lorebook, errors);
   const id = validId(value.id, 'id', errors);
   let placeId;
-  if (typeof value.placeId !== 'string' || !PLACE_ID_RE.test(value.placeId)) {
+  if (value.placeId !== undefined && (typeof value.placeId !== 'string' || !PLACE_ID_RE.test(value.placeId))) {
     errors.push('placeId: must match [a-z0-9_-]{1,80}');
   } else placeId = value.placeId;
   const start = validId(value.start, 'start', errors);
@@ -379,15 +397,14 @@ export function validateStoryPack(raw, options = {}) {
     ...(description !== undefined ? { description } : {}),
     ...(version === 2 ? { metadata } : {}),
     ...(references.length ? { references } : {}),
-    placeId,
+    ...(placeId ? { placeId } : {}),
+    ...encounter,
     start,
     nodes,
   };
-  const pack = { ...content, revision: canonicalRevision(content) };
-  return { ok: true, pack, errors: [] };
+  return finalizePack(content, options);
 }
 
-const FREE_STATE_ID = /^[a-z0-9_-]{1,24}$/;
 const FREE_WHEN_KEYS = new Set(['all', 'any', 'flag', 'counter', 'fact', 'gte', 'lte', 'equals']);
 
 function textList(raw, path, maxItems, maxChars, errors) {
@@ -467,7 +484,11 @@ function normalizeFreeSetting(raw, errors) {
     role: textValue(item.role, `${path}.role`, 120, errors, { required: false }) ?? '',
     secret: textValue(item.secret, `${path}.secret`, 120, errors, { required: false }) ?? '',
   }), errors);
-  const locations = freeIds(raw.locations, 'setting.locations', 8, (item, path) => ({
+  const locationsInput = raw.locations === undefined ? [] : raw.locations;
+  const locations = freeIds(Array.isArray(locationsInput) ? locationsInput.map((location, index) => {
+    const item = typeof location === 'string' ? { name: location } : location;
+    return isRecord(item) && item.id === undefined ? { ...item, id: `scene-${index + 1}` } : item;
+  }) : locationsInput, 'setting.locations', 8, (item, path) => ({
     id: validId(item.id, `${path}.id`, errors),
     name: textValue(item.name, `${path}.name`, 40, errors),
     desc: textValue(item.desc, `${path}.desc`, 160, errors, { required: false }) ?? '',
@@ -538,21 +559,22 @@ function normalizeFreeMetadata(raw, errors) {
 }
 
 /** version 3：只写设定与判定条件，不写节点、不写选项。 */
-function validateFreePack(value, errors) {
-  addUnknownKeys(value, new Set(['version', 'id', 'title', 'description', 'placeId', 'metadata', 'setting', 'lorebook']), '$', errors);
+function validateFreePack(value, errors, options) {
+  addUnknownKeys(value, new Set(['version', 'id', 'title', 'description', 'placeId', 'encounterChance', 'metadata', 'setting', 'lorebook']), '$', errors);
+  const encounter = encounterSettings(value, errors);
   const lorebook = normalizeLorebook(value.lorebook, errors);
   const id = validId(value.id, 'id', errors);
   const title = textValue(value.title, 'title', 80, errors);
   const description = textValue(value.description, 'description', 240, errors, { required: false });
   let placeId;
-  if (typeof value.placeId !== 'string' || !PLACE_ID_RE.test(value.placeId)) errors.push('placeId: must match [a-z0-9_-]{1,40}');
+  if (value.placeId !== undefined && (typeof value.placeId !== 'string' || !PLACE_ID_RE.test(value.placeId))) errors.push('placeId: must match [a-z0-9_-]{1,80}');
   else placeId = value.placeId;
   const metadata = normalizeFreeMetadata(value.metadata, errors);
   const setting = normalizeFreeSetting(value.setting, errors);
   if (errors.length) return { ok: false, pack: null, errors };
-  const content = { version: 3, id, title, ...(description !== undefined ? { description } : {}), metadata, placeId, setting,
+  const content = { version: 3, id, title, ...(description !== undefined ? { description } : {}), metadata, ...(placeId ? { placeId } : {}), ...encounter, setting,
     ...(lorebook !== undefined ? { lorebook } : {}) };
-  return { ok: true, pack: { ...content, revision: canonicalRevision(content) }, errors: [] };
+  return finalizePack(content, options);
 }
 
 /**
@@ -584,6 +606,49 @@ export function storyAvailability(pack, venues, completedStoryIds = []) {
   const missingStoryIds = (pack?.metadata?.requiresCompleted ?? []).filter((id) => !completed.has(id));
   if (missingStoryIds.length) warnings.push(`要先完成这些故事：${missingStoryIds.join('、')}。`);
   return { available: warnings.length === 0, placeMissing: false, placeId, placeName, warnings, ...(missingAreas.length ? { missingAreas } : {}), ...(missingStoryIds.length ? { missingStoryIds } : {}) };
+}
+
+export function storyVenue(pack) {
+  const locations = pack.setting?.locations ?? [];
+  const start = pack.nodes?.find((node) => node.id === pack.start);
+  const name = start?.area || locations[0]?.name || pack.title;
+  const areas = pack.nodes?.map((node) => node.area) ?? locations.map((location) => location.name);
+  return { id: `story:${pack.id}`, name: name.slice(0, 40), desc: locations[0]?.desc ?? '',
+    areas: [...new Set(areas.length ? areas : [name])], souvenirs: [], photoSpots: [], events: [] };
+}
+
+export function resolveTripVenue(trip, catalog, places) {
+  const run = trip?.storyRun;
+  if (run && trip.placeId === `story:${run.packId}`) {
+    const row = catalog.find(({ pack }) => pack.id === run.packId && pack.revision === run.revision);
+    if (!row) return undefined;
+    return { ...storyVenue(row.pack), entry: places.find((place) => place.id === row.pack.placeId) };
+  }
+  return places.find(({ id }) => id === trip?.placeId);
+}
+
+function encounterSettings({ encounterChance }, errors) {
+  if (encounterChance === undefined) return {};
+  if (!Number.isFinite(encounterChance) || encounterChance <= 0 || encounterChance > 1) errors.push('encounterChance: must be greater than 0 and at most 1');
+  return { encounterChance };
+}
+
+export function encounterArea(pack, venue) {
+  const start = pack.nodes?.find((node) => node.id === pack.start);
+  return venue?.areas?.includes(start?.area) ? start.area : '';
+}
+
+export function encounterEligible(pack, venue, area, nowMin, visits, completed) {
+  if (!venue || pack.placeId !== venue.id || !area || pack.metadata?.requiresCompleted?.some((id) => !completed.has(id))) return false;
+  const start = pack.nodes?.find((node) => node.id === pack.start);
+  return nodeMatches({ area: encounterArea(pack, venue) || area, when: start?.when }, venue, area, nowMin, visits);
+}
+
+export function storyEntry(pack, venues) {
+  const venue = venues.find((item) => item.id === pack.placeId);
+  const placeMissing = Boolean(pack.placeId && !venue);
+  return { available: true, placeId: pack.placeId, placeName: venue?.name ?? storyVenue(pack).name, placeMissing,
+    warnings: placeMissing ? ['本机没有对应的日常入口，仍可从作品库使用故事内的场景。'] : [] };
 }
 
 function progressId(value) {
@@ -670,7 +735,7 @@ function nodeMatches(node, venue, area, nowMin, visits) {
 export function storyStepBlock(pack, node, venue, nowMin, visits = 0) {
   if (!node || !venue) return '';
   const hhmm = (value) => `${String(Math.floor(Number(value) / 60)).padStart(2, '0')}:${String(Number(value) % 60).padStart(2, '0')}`;
-  const currentPhase = phaseAt(venue, nowMin)?.phase;
+  const currentPhase = phaseAt(venue.entry ?? venue, nowMin)?.phase;
   const phaseName = currentPhase?.label ?? '';
   const when = node.when;
   if (when?.from !== undefined && !inWindow(when.from, when.to, nowMin)) {
@@ -703,7 +768,7 @@ export function storyStepBlock(pack, node, venue, nowMin, visits = 0) {
 function validatedPack(raw, maxNodes = 0) {
   if (!isRecord(raw)) return null;
   const { revision, ...content } = raw;
-  const result = validateStoryPack(content, { maxNodes });
+  const result = validateStoryPack(content, { maxNodes, enforceExportLimit: false });
   if (!result.ok || (revision !== undefined && revision !== result.pack.revision)) return null;
   return result.pack;
 }
@@ -717,7 +782,7 @@ export function pickStory(catalog, venue, area, nowMin, session, visits, complet
     if (!row || row.enabled !== true || !row.pack) continue;
     const pack = validatedPack(row.pack);
     if (!pack || pack.version === 3) continue; // 自由模式没有区域节点，不会被游逛自动触发
-    if (pack.placeId !== venue.id || !storyAvailability(pack, [venue], completedStoryIds).available) continue;
+    if (venue.id !== `story:${pack.id}` && (pack.placeId !== venue.id || !storyAvailability(pack, [venue], completedStoryIds).available)) continue;
     const existingIndex = current.findIndex((entry) => entry.packId === pack.id);
     const existing = existingIndex >= 0 ? current[existingIndex] : null;
     // A cursor from another revision is deliberately paused, never silently restarted.
@@ -736,7 +801,14 @@ export function pickStory(catalog, venue, area, nowMin, session, visits, complet
     const { pack, existingIndex, existing } = candidate;
     const cursor = existing?.nodeId ?? pack.start;
     const node = pack.nodes.find((candidate) => candidate.id === cursor);
-    if (!node || !nodeMatches(node, venue, area, nowMin, visits)) continue;
+    if (!node || node.area !== area) continue;
+    if (venue.id === `story:${pack.id}`) {
+      if (existing && node.when) {
+        if (!inWindow(node.when.from, node.when.to, nowMin)) continue;
+        if (node.when.minVisits !== undefined && !(visits >= node.when.minVisits)) continue;
+        if (node.when.phases?.length && !node.when.phases.includes(phaseAt(venue.entry ?? venue, nowMin).phase?.key)) continue;
+      }
+    } else if (!nodeMatches(node, venue, area, nowMin, visits)) continue;
 
     const progress = current.map((entry) => ({ ...entry, options: entry.options.map((option) => ({ ...option })) }));
     let entry;

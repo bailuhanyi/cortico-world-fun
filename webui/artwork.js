@@ -37,7 +37,7 @@ const scenes = {
 };
 
 export function venueArtwork(id) {
-  const drawing = scenes[id] ?? (line('M83 107V51L160 20L237 51V107Z',mint) + rect(108,64,32,43,3,paper) + rect(169,62,42,27,3,blue));
+  const drawing = Object.hasOwn(scenes, id) ? scenes[id] : (line('M83 107V51L160 20L237 51V107Z',mint) + rect(108,64,32,43,3,paper) + rect(169,62,42,27,3,blue));
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 128" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M28 112H292" opacity=".2"/><g>${drawing}</g></svg>`;
 }
 

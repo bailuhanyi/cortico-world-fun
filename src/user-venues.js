@@ -21,6 +21,8 @@
  * 这一层是纯函数：不读盘、不写盘。World 负责 IO，这里只管合与校验。
  */
 
+import { VENUES } from './venues.js';
+
 const TEXT = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
 /** 用户自建地点的 id 前缀。撞不上预设的 id。 */
@@ -204,27 +206,37 @@ export function overrideEntries(overrides) {
  */
 export function mergeVenues(presets, users, overrides) {
   const base = Array.isArray(presets) ? presets : [];
-  const extra = [
-    ...(Array.isArray(users) ? users : []),
-    ...overrideEntries(overrides),
-  ].filter((u) => u && typeof u === 'object' && u.id);
-  if (!extra.length) return [...base];
+  const validUsers = (Array.isArray(users) ? users : []).filter((u) => u && typeof u === 'object' && u.id);
+  const ovEntries = overrideEntries(overrides);
+  if (!validUsers.length && !ovEntries.length) return [...base];
 
-  const byId = new Map(extra.map((u) => [u.id, u]));
+  const userById = new Map(validUsers.map((u) => [u.id, u]));
+  const overrideById = new Map(ovEntries.map((o) => [o.id, o]));
   const out = [];
   for (const p of base) {
-    const u = byId.get(p.id);
-    if (!u) { out.push(p); continue; }
-    byId.delete(p.id);
+    const legacy = userById.get(p.id);
+    const ov = overrideById.get(p.id);
+    if (legacy) userById.delete(p.id);
+    if (ov) overrideById.delete(p.id);
+    if (!legacy && !ov) { out.push(p); continue; }
+    // 三层逐字段叠加：内置预设 → 旧副本有效自定义字段 → 稀疏覆盖层明确字段（含 food:null / aliases:[] 显式清空）。
     const merged = { ...p };
-    for (const key of OVERRIDABLE) {
-      if (u[key] === undefined) continue;
-      merged[key] = u[key];
+    if (legacy) {
+      for (const key of OVERRIDABLE) {
+        if (!Object.hasOwn(legacy, key) || legacy[key] === undefined) continue;
+        merged[key] = legacy[key];
+      }
+    }
+    if (ov) {
+      for (const key of OVERRIDABLE) {
+        if (!Object.hasOwn(ov, key) || ov[key] === undefined) continue;
+        merged[key] = ov[key];
+      }
     }
     out.push(merged);
   }
   // 剩下的是预设里没有的：用户自建的新地方，按名字排序追加在后面。
-  const rest = [...byId.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const rest = [...userById.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
   return [...out, ...rest];
 }
 
@@ -301,9 +313,11 @@ export function cleanOverride(raw, preset) {
 
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const fields = {};
+  const explicitEmptyDesc = Object.hasOwn(raw ?? {}, 'desc')
+    && typeof raw.desc === 'string' && TEXT(raw.desc, 400) === '';
   for (const key of OVERRIDABLE) {
     // food 在预设里可能是 undefined；统一按 null 比较，避免形状差异被当成改动。
-    const now = key === 'food' ? (venue.food ?? null) : venue[key];
+    const now = key === 'food' ? (venue.food ?? null) : key === 'desc' && explicitEmptyDesc ? '' : venue[key];
     const was = key === 'food' ? (preset.food ?? null) : preset[key];
     if (!same(now, was)) fields[key] = now;
   }
@@ -316,19 +330,36 @@ export function cleanOverride(raw, preset) {
  * 兼容 A 阶段写下的旧格式：顶层数组，或只有 `{ venues: [...] }` 没有 overrides。
  * 坏文件、坏字段一律当空，绝不抛错（降级是第一公民）。
  */
-export function parseVenueFile(raw) {
+export function parseVenueFile(raw, presets = VENUES) {
   const src = Array.isArray(raw) ? { venues: raw } : (raw && typeof raw === 'object' ? raw : {});
   const venues = [];
   if (Array.isArray(src.venues)) {
     for (const item of src.venues) {
       const { venue } = cleanUserVenue(item, { requireId: false });
-      if (venue && isUserPlaceId(venue.id)) venues.push(venue);
+      if (!venue || !isUserPlaceId(venue.id)) continue;
+      if (!isPresetId(presets, venue.id)) {
+        venues.push(venue);
+        continue;
+      }
+      const kept = { id: venue.id };
+      for (const key of ['kind', 'playable', 'scene', ...OVERRIDABLE]) {
+        if (!Object.hasOwn(item, key) || item[key] === undefined) continue;
+        if (key === 'food') {
+          if (item.food === null) kept.food = null;
+          else if (venue.food) kept.food = venue.food;
+        } else if (key === 'desc') {
+          kept.desc = TEXT(item.desc, 400);
+        } else {
+          kept[key] = venue[key];
+        }
+      }
+      venues.push(kept);
     }
   }
   const overrides = {};
   if (src.overrides && typeof src.overrides === 'object' && !Array.isArray(src.overrides)) {
     for (const [id, fields] of Object.entries(src.overrides)) {
-      if (!id || isUserPlaceId(id)) continue;
+      if (!id || !isPresetId(presets, id)) continue;
       if (!fields || typeof fields !== 'object' || Array.isArray(fields)) continue;
       const clean = {};
       for (const key of OVERRIDABLE) {
@@ -338,6 +369,96 @@ export function parseVenueFile(raw) {
     }
   }
   return { venues, overrides };
+}
+
+/**
+ * 检查 venues.json 是否可以安全归一化；合法返回 null，损坏返回中文原因。
+ * 这是读取保护门禁，故意不复用 parseVenueFile 的「坏数据跳过」降级语义。
+ */
+export function inspectVenueFile(raw, presets = VENUES) {
+  const isPlainObject = (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+  };
+  const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string');
+  const isValidTime = (value) => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+  const isValidHours = (value) => isPlainObject(value) && isValidTime(value.open) && isValidTime(value.close);
+  const isValidFood = (value) => value == null || (
+    isPlainObject(value)
+    && (value.verb === '吃' || value.verb === '喝')
+    && isStringArray(value.items)
+    && value.items.length > 0
+    && value.items.every((item) => item.trim().length > 0)
+    && (value.label === undefined || typeof value.label === 'string')
+  );
+  const isString = (value) => typeof value === 'string';
+  const venueFieldValidators = {
+    name: (value) => isString(value) && value.trim().length > 0,
+    kind: isString,
+    playable: (value) => typeof value === 'boolean',
+    desc: isString,
+    scene: isString,
+    recommendedOutfit: isString,
+    crowd: (value) => isString(value) && CROWD_OK.has(value),
+    hours: (value) => isPlainObject(value) && isString(value.open) && Boolean(cleanHm(value.open))
+      && isString(value.close) && Boolean(cleanHm(value.close)),
+    aliases: isStringArray,
+    tags: isStringArray,
+    areas: isStringArray,
+    souvenirs: isStringArray,
+    photoSpots: isStringArray,
+    randomEvents: isStringArray,
+    food: isValidFood,
+  };
+
+  const source = Array.isArray(raw) ? { venues: raw } : raw;
+  if (!isPlainObject(source)) return 'venues.json 根节点不是对象或数组';
+  if (!Object.hasOwn(source, 'venues') && !Object.hasOwn(source, 'overrides')) {
+    return 'venues.json 缺少 venues 或 overrides 字段';
+  }
+  if (source.venues !== undefined && !Array.isArray(source.venues)) return 'venues 不是数组';
+  if (source.overrides !== undefined && !isPlainObject(source.overrides)) return 'overrides 不是对象';
+
+  const venues = source.venues ?? [];
+  const seenVenueIds = new Map();
+  for (let index = 0; index < venues.length; index += 1) {
+    const item = venues[index];
+    if (!isPlainObject(item)) return `venues[${index}] 不是对象`;
+    const cleanedId = cleanId(item.id);
+    if (!isUserPlaceId(item.id) || !cleanedId) return `venues[${index}] id 无效`;
+    if (seenVenueIds.has(cleanedId)) {
+      return `venues[${index}] 与 venues[${seenVenueIds.get(cleanedId)}] 存在重复 id（${cleanedId}），无法自动合并`;
+    }
+    seenVenueIds.set(cleanedId, index);
+    for (const [field, valid] of Object.entries(venueFieldValidators)) {
+      if (Object.hasOwn(item, field) && item[field] !== undefined && !valid(item[field])) {
+        return `venues[${index}].${field} 无效`;
+      }
+    }
+    try {
+      const { problems } = cleanUserVenue(item, { requireId: true });
+      if (problems.length) return `venues[${index}] ${problems.join('，')}`;
+    } catch {
+      return `venues[${index}] 内容无效`;
+    }
+  }
+  const validators = {
+    name: isString, desc: isString, recommendedOutfit: isString,
+    aliases: isStringArray, tags: isStringArray, areas: isStringArray,
+    souvenirs: isStringArray, photoSpots: isStringArray, randomEvents: isStringArray,
+    hours: isValidHours, crowd: (value) => CROWD_OK.has(value), food: isValidFood,
+  };
+  for (const [id, fields] of Object.entries(source.overrides ?? {})) {
+    if (!id.trim() || !isPresetId(presets, id)) return 'overrides 含有无效的预设 id';
+    if (!isPlainObject(fields)) return `overrides.${id} 不是对象`;
+    for (const field of OVERRIDABLE) {
+      if (Object.hasOwn(fields, field) && !validators[field](fields[field])) {
+        return `overrides.${id}.${field} 无效`;
+      }
+    }
+  }
+  return null;
 }
 
 /** venues.json 的落盘形状。保持简单可读，便于手改排查。 */

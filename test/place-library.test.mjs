@@ -537,3 +537,52 @@ test('takeLegacyPlaces + adoptExtras：旧地点库搬进 venues，保留原 id�
   assert.equal(bookshop.isHome, true);
   assert.deepEqual(snapshot.places.find((row) => row.id === otherId).relations, [{ placeId: legacyId, note: '常去' }]);
 });
+
+test('06：create 与 updatePlace 遇 library.json 保存失败时整组回滚 venues、补充字段与 revision', async (t) => {
+  const { lib, dir, store } = await setup(t);
+  const created = await lib.create({ name: '老茶馆', desc: '木桌清茶', areas: ['二楼'] });
+  const beforeSnap = await lib.snapshot();
+  const beforeVenues = structuredClone(store.read());
+  const beforeManifest = await readFile(lib.file, 'utf8');
+
+  // 1) updatePlace 后段关联含方向词校验失败：名称、画风、关联、revision 与 store 全部不动
+  await assert.rejects(
+    () => lib.updatePlace(created.id, {
+      venue: { name: '新茶馆' },
+      supplement: { style: '胶片', relations: [{ placeId: 'park', note: '向北走' }] },
+    }),
+    /unsupported|direction|方向/i,
+  );
+  assert.deepEqual(store.read(), beforeVenues);
+  assert.equal((await lib.snapshot()).revision, beforeSnap.revision);
+  assert.equal(await readFile(lib.file, 'utf8'), beforeManifest);
+
+  // 2) 模拟 library.json rename 失败：updatePlace 与 create 全部回滚 venues 与 revision
+  const origRename = fsPromises.rename;
+  const fault = Object.assign(new Error('injected library rename failure'), { code: 'EACCES', syscall: 'rename' });
+  const mock = t.mock.method(fsPromises, 'rename', async (from, to) => {
+    if (to === lib.file) throw fault;
+    return origRename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      () => lib.updatePlace(created.id, { venue: { name: '半截茶馆' }, supplement: { style: '水彩' } }),
+      (err) => err === fault,
+    );
+    assert.deepEqual(store.read(), beforeVenues, 'updatePlace 写盘失败必须回滚 venue');
+    assert.equal((await lib.snapshot()).revision, beforeSnap.revision);
+    assert.equal(await readFile(lib.file, 'utf8'), beforeManifest);
+
+    await assert.rejects(
+      () => lib.create({ name: '孤儿新馆', desc: '不应残留', areas: ['门厅'], style: '油画' }),
+      (err) => err === fault,
+    );
+    assert.deepEqual(store.read(), beforeVenues, 'create 写盘失败必须回滚新建 venue');
+    assert.equal((await lib.snapshot()).revision, beforeSnap.revision);
+    assert.equal(await readFile(lib.file, 'utf8'), beforeManifest);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});

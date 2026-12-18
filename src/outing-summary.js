@@ -14,7 +14,7 @@ export function outingSummary({ session, draft, route }) {
   const title = trip.storyRun?.title || '';
   const label = paused ? '未完' : '进行中';
   const hint = story
-    ? `${duo ? '双人' : ''}故事${title ? `《${title}》` : ''}${label}，请去故事手账 → 出游${paused ? '恢复' : '继续'}。${duo && paused ? '提前结束须由你在故事面板确认。' : ''}`
+    ? `${duo ? '双人' : ''}故事${title ? `《${title}》` : ''}${label}，请去故事手账 → 当前故事${paused ? '恢复' : '继续'}。${duo && paused ? '提前结束须由你在故事面板确认。' : ''}`
     : `「${trip.placeName}」有一趟${paused ? '未完的' : '进行中的'}普通出游，请在「自己去逛 → 此刻去逛」${paused ? '恢复' : '继续'}或回家收好。`;
   return { id: trip.id, kind: story ? 'story' : 'outing', paused, duo, title, placeName: trip.placeName, hint };
 }

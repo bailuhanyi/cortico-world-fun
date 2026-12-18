@@ -4,7 +4,8 @@ const KINDS = new Set(['enter', 'area', 'event', 'choice', 'buy', 'photo', 'cons
 
 export function normalizeTimeline(raw) {
   const points = (Array.isArray(raw) ? raw : []).filter((x) => KINDS.has(x?.kind) && clean(x.text))
-    .map((x) => ({ kind: x.kind, text: clean(x.text, 240), at: stamp(x.at), area: clean(x.area, 60), event: clean(x.event, 160) }));
+    .map((x) => ({ kind: x.kind, text: clean(x.text, 240), at: stamp(x.at), area: clean(x.area, 60), event: clean(x.event, 160),
+      ...(x.kind === 'event' && clean(x.storyTripId, 100) ? { storyTripId: clean(x.storyTripId, 100) } : {}) }));
   if (points.length <= 240) return points;
   const enter = points.find((p) => p.kind === 'enter');
   return enter ? [enter, ...points.filter((p) => p !== enter).slice(-239)] : points.slice(-240);
@@ -13,7 +14,9 @@ export function normalizeTimeline(raw) {
 export function addMoment(outing, kind, text, at, area = '', event = '') {
   if (!outing || !KINDS.has(kind) || !clean(text)) return;
   if (!Array.isArray(outing.timeline)) outing.timeline = [];
-  outing.timeline.push({ kind, text: clean(text, 240), at: stamp(at), area: clean(area, 60), event: clean(event, 160) });
+  const moment = { kind, text: clean(text, 240), at: stamp(at), area: clean(area, 60), event: clean(event, 160) };
+  outing.timeline.push(moment);
+  return moment;
 }
 
 /** Legacy entries retain their known times; missing associations stay unknown. */

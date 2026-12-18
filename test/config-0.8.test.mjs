@@ -32,7 +32,7 @@ async function boot(t, options = {}) {
   return { dir, world, call: (method, payload = {}) => world.webUi().invoke('story', method, [payload]) };
 }
 
-test('0.8 defaults and host config expose three ordinary settings plus fifteen advanced settings', () => {
+test('宿主保留三项日常设置和十七项高级设置，偶遇与直接解锁默认开启', () => {
   assert.equal(DEFAULTS.funStoryFree, true);
   assert.equal(DEFAULTS.funStoryFreeTurns, 200);
   assert.equal(DEFAULTS.funAutoOuting, false);
@@ -49,7 +49,11 @@ test('0.8 defaults and host config expose three ordinary settings plus fifteen a
   assert.equal(DEFAULTS.funTerseReceipts, false);
   assert.equal(DEFAULTS.funPanelNotifyOnGo, true);
   assert.equal(DEFAULTS.funStoryAutoImageCadence, 'segment');
-  assert.equal(Object.keys(schema).length, 18);
+  assert.equal(Object.keys(schema).length, 20);
+  for (const key of ['funStoryEncounters', 'funStoryDirect']) {
+    assert.equal(DEFAULTS[key], true);
+    assert.equal(schema[`worlds.fun.${key}`].type, 'boolean');
+  }
   for (const language of ['zh', 'en']) {
     const terse = configGroup(language).schema.properties['worlds.fun.funTerseReceipts'];
     assert.equal(terse.type, 'boolean');

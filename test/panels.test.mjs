@@ -13,9 +13,10 @@
  */
 import { test, report } from './harness.mjs';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadStandaloneWebUi } from '../tools/load-webui.mjs';
+import { bytesToBase64, createCoverPng, encodePngTextChunk } from '../webui/shared/png-card.js';
 import { tempDir, trackWorld } from './tmp.mjs';
 import { registerOutingTests } from '../webui/webui.test.mjs';
 
@@ -295,7 +296,7 @@ test('bundle 单文件加载：面板 id 与服务端声明一一对上，mount 
   assert.ok(!Array.isArray(b.default.panels));
 });
 
-test('故事手账：自由故事可收起成一段，作品区另挂页签里', async () => {
+test('故事手账直接进作品库，按需加载故事包管理，切换编写页保留草稿', async () => {
   const { mount, root } = await mountPanels();
   await mount('merged-story');
   // 面板首屏是异步取数的：等目录那一段折叠出现，别用固定次数的 tick 赌时序。
@@ -309,16 +310,173 @@ test('故事手账：自由故事可收起成一段，作品区另挂页签里',
   assert.ok(!root.textContent.includes('更多故事'), '「更多故事」这个名字不再出现');
   // 作品库 + 编写表单拆到两个页签，都不再常驻在故事工坊下面。
   assert.equal(root.childNodes.filter((node) => node.tagName !== 'STYLE').length, 1, '故事工坊独占一页，作品区不常驻在下面');
+  const findFocus = (key) => [...root.walk()].find((node) => node.getAttribute('data-focus') === key);
+  const management = () => [...root.walk()].find((node) => node.getAttribute('data-details') === 'pack-management');
+  assert.equal(management().open, false);
+  assert.equal(root.querySelector('.fun-story-pane'), null);
+  management().open = true;
+  management().fire('toggle');
   const pane = await waitFor(() => root.querySelector('.fun-story-pane'), '作品区容器');
   assert.equal(pane.getAttribute('data-mode'), 'packs', '作品库页签接的是已收录故事包');
-  assert.match(pane.textContent, /已收录故事包/, '作品库页签里有作品包列表');
+  await waitFor(() => pane.textContent.includes('已收录故事包'), '已收录故事包列表');
+  assert.equal(management().contains(pane), true);
   const nav = await waitFor(() => root.querySelector('.sw-tabs'), '故事手账的页签条');
-  assert.equal([...nav.walk()].find((node) => node.getAttribute('data-focus') === 'nav-home').textContent, '故事首页');
+  assert.equal(findFocus('nav-home'), undefined);
+  assert.equal(nav.querySelector('button'), findFocus('nav-stories'));
+  assert.equal(findFocus('nav-stories').getAttribute('aria-current'), 'page');
   assert.equal([...nav.walk()].find((node) => node.getAttribute('data-focus') === 'nav-memories').textContent, '故事足迹');
-  const authorTab = await waitFor(() => [...nav.walk()].find((n) => n.tagName === 'BUTTON' && n.textContent.trim() === '编写故事'), '编写故事页签');
+  const authorTab = await waitFor(() => [...nav.walk()].find((n) => n.tagName === 'BUTTON' && n.textContent.trim() === '创作与导入'), '创作与导入页签');
   authorTab.fire();
-  assert.equal(pane.getAttribute('data-mode'), 'author', '编写故事页签只露编写表单');
+  assert.equal(pane.getAttribute('data-mode'), 'author', '创作与导入页签只露编写表单');
   assert.ok(pane.querySelector('.fun-story-authoring'), '编写表单仍挂在同一块里');
+  const draft = pane.querySelector('.fun-story-json');
+  draft.value = '尚未保存的故事';
+  draft.fire('input');
+  findFocus('nav-stories').fire();
+  assert.equal(management().open, true);
+  assert.equal(management().contains(pane), true);
+  assert.equal(pane.getAttribute('data-mode'), 'packs');
+  findFocus('nav-author').fire();
+  assert.equal(pane.querySelector('.fun-story-json'), draft);
+  assert.equal(draft.value, '尚未保存的故事');
+});
+
+test('merged-story 自由故事必填校验、只读预览与待提交防重', async () => {
+  const { mount, root, invocations } = await mountPanels();
+  await mount('merged-story');
+  const find = (key) => [...root.walk()].find((node) => node.getAttribute('data-focus') === key);
+  await waitFor(() => find('nav-author'), '创作与导入入口');
+  find('nav-author').fire();
+  const field = (name) => find(`nb-${name}`);
+  const more = field('more');
+  assert.ok(field('title') && field('premise') && field('opening'));
+  assert.equal(more.open, false);
+  find('nb-preview').fire();
+  assert.equal(document.activeElement, field('title'));
+  assert.equal(invocations.filter((call) => call.method === 'notebookCreate').length, 0);
+  field('title').value = '云端邮局'; field('title').fire('input');
+  field('premise').value = '在云层边缘开一间邮局'; field('premise').fire('input');
+  field('opening').value = '鱼递来一封信'; field('opening').fire('input');
+  field('world').value = '云上的一天等于地面一分钟'; field('world').fire('input');
+  find('nb-preview').fire();
+  assert.equal(find('nb-preview').getAttribute('aria-pressed'), 'true');
+  assert.match([...root.walk()].find((node) => node.classList.contains('nb-proof')).textContent, /云端邮局.*云上的一天等于地面一分钟.*鱼递来一封信/s);
+  assert.equal(invocations.filter((call) => call.method === 'notebookCreate').length, 0);
+  find('nb-preview').fire();
+  assert.equal(field('premise').value, '在云层边缘开一间邮局');
+  assert.equal(field('world').value, '云上的一天等于地面一分钟');
+  const create = find('nb-create');
+  create.fire(); create.fire();
+  await waitFor(() => invocations.filter((call) => call.method === 'notebookCreate').length === 1, '只提交一次独立故事');
+  assert.equal(invocations.filter((call) => call.method === 'outingPlan').length, 0);
+});
+
+test('merged-story 真实 FunWorld：自由故事创建→游玩→暂停→恢复→完结→重开，兼容旧存档与旧故事包且不污染日常行程', async () => {
+  const { mount, root, decl, dataDir, invocations } = await mountPanels();
+  const notebookDir = join(dataDir, 'fun', 'notebooks');
+
+  // 预置一篇已有独立故事，验证旧独立故事完全兼容且可并存。
+  const legacyStory = await decl.invoke('story', 'notebookCreate', [{
+    title: '旧笔记本里的潮汐',
+    premise: '早已写好的一篇独立故事。',
+    opening: '雨点敲在船窗上，鱼翻开旧地图。',
+    rules: '保持安静节奏。',
+  }]);
+  assert.equal(legacyStory.ok, true, legacyStory.error);
+  const existingFiles = (await readdir(notebookDir)).filter((name) => name.endsWith('.json'));
+  assert.equal(existingFiles.length, 1);
+
+  await mount('merged-story');
+  const find = (key) => [...root.walk()].find((node) => node.getAttribute('data-focus') === key);
+  await waitFor(() => find('nav-author'), '创作与导入入口');
+  find('nav-author').fire();
+
+  // 填 3 项必填 + 展开「更多设定」填 5 项选填（含结局方向）。
+  const setField = (name, value) => {
+    const input = find(`nb-${name}`);
+    assert.ok(input, `缺少输入框 nb-${name}`);
+    input.value = value;
+    input.fire('input');
+  };
+  setField('title', '折纸灯塔');
+  setField('premise', '海雾封住港口，灯塔里只剩最后一张会发光的折纸。');
+  setField('opening', '风把铜铃吹响，鱼抬手接住一张折成小船的纸片。');
+  find('nb-more').open = true;
+  setField('characters', '鱼、守塔老人');
+  setField('locations', '雾港灯塔顶层');
+  setField('world', '只有折纸能记住失踪船只的航线');
+  setField('rules', '不代替玩家做决定');
+  setField('ending', '在潮水退去前把小船送回海面');
+
+  // 先预览开场：只读预览，不写入磁盘存档。
+  find('nb-preview').fire();
+  const proof = await waitFor(() => [...root.walk()].find((node) => node.classList.contains('nb-proof')), '只读预览区');
+  assert.match(proof.textContent, /折纸灯塔/);
+  assert.match(proof.textContent, /鱼、守塔老人/);
+  assert.match(proof.textContent, /在潮水退去前把小船送回海面/);
+  assert.equal((await readdir(notebookDir)).filter((name) => name.endsWith('.json')).length, 1, '预览不得写入新存档');
+
+  // 保存并开场：直接进入故事正文，且复用 version: 1 存档结构。
+  find('nb-create').fire();
+  await waitFor(() => root.querySelector('.nb-reading')?.textContent.includes('风把铜铃吹响'), '保存后直接进入独立故事');
+  const createCall = invocations.find((call) => call.method === 'notebookCreate');
+  const createdId = createCall?.result?.story?.id;
+  assert.ok(createdId, '应返回新故事 ID');
+  const savedDisk = JSON.parse(await readFile(join(notebookDir, `${createdId}.json`), 'utf8'));
+  assert.equal(savedDisk.story.version, 1);
+  assert.deepEqual(Object.keys(savedDisk.story).sort(), ['id', 'opening', 'premise', 'rules', 'sample', 'title', 'turns', 'updated', 'version']);
+  assert.match(savedDisk.story.premise, /出场角色：鱼、守塔老人/);
+  assert.match(savedDisk.story.rules, /结局方向：在潮水退去前把小船送回海面/);
+
+  // 游玩一回合（自己接写，不调模型）。
+  const sayInput = find('nb-say');
+  const narrationInput = find('nb-narration');
+  sayInput.value = '把折纸小船放进窗边的水碗里';
+  sayInput.fire('input');
+  narrationInput.value = '纸船在水面微微发亮，鱼指着雾气散开的方向轻轻点头。';
+  narrationInput.fire('input');
+  find('nb-send').fire();
+  await waitFor(() => root.textContent.includes('已保存 1 /') && root.querySelector('.nb-reading')?.textContent.includes('纸船在水面微微发亮'), '保存首回合');
+
+  // 暂停并返回列表，确认新旧两篇存档都可见，且能恢复游玩。
+  find('nb-pause').fire();
+  await waitFor(() => find(`nb-open-${createdId}`) && find(`nb-open-${legacyStory.story.id}`), '列表同时展示新建与已有独立故事');
+  assert.match(root.textContent, /折纸灯塔.*第 1 回合/s);
+  find(`nb-open-${createdId}`).fire();
+  await waitFor(() => root.querySelector('.nb-reading')?.textContent.includes('纸船在水面微微发亮'), '恢复故事后保留历史回合');
+
+  // 标为完结 → 返回列表显示「回看」 → 回看 → 恢复接写。
+  find('nb-finish').fire();
+  await waitFor(() => root.textContent.includes('故事已完结') && find('nb-reopen'), '故事标为完结');
+  find('nb-pause').fire();
+  await waitFor(() => find(`nb-open-${createdId}`)?.textContent.trim() === '回看', '完结后卡片显示回看');
+  find(`nb-open-${createdId}`).fire();
+  await waitFor(() => find('nb-reopen'), '回看页显示恢复接写');
+  find('nb-reopen').fire();
+  await waitFor(() => find('nb-send'), '恢复接写后恢复输入区');
+
+  // 从独立故事列表点「新建故事」，直达统一「创作与导入 → 自由故事」。
+  find('nb-pause').fire();
+  await waitFor(() => find('nb-new'), '独立故事新建按钮');
+  find('nb-new').fire();
+  await waitFor(() => find('nav-author')?.getAttribute('aria-current') === 'page' && find('nb-title'), '新建故事进入统一创作与导入页');
+
+  // 切回作品库，验证旧故事包列表正常展示。
+  find('nav-stories').fire();
+  await waitFor(() => root.textContent.includes('桥底下的回声') || root.textContent.includes('折潮'), '旧故事包在作品库中正常可用');
+  const packList = await decl.invoke('stories', 'list', []);
+  assert.equal(packList.ok, true);
+  assert.ok(packList.packs.some((pack) => pack.id === 'foldtide-reply-lite' && pack.builtin), '内置旧故事包完好');
+
+  // 严控不污染日常行程与日常地点存档。
+  assert.equal(invocations.filter((call) => call.method === 'outingPlan').length, 0);
+  await assert.rejects(readFile(join(dataDir, 'fun', 'state.json'), 'utf8'), { code: 'ENOENT' }, '独立故事创作与游玩不得写入 fun/state.json');
+  await assert.rejects(readFile(join(dataDir, 'fun', 'venues.json'), 'utf8'), { code: 'ENOENT' }, '独立故事不得写入 fun/venues.json');
+  const placesList = await decl.invoke('places', 'list', []);
+  assert.equal(placesList.current ?? null, null);
+  assert.equal(placesList.trip ?? null, null);
+  const bookList = await decl.invoke('book', 'list', []);
+  assert.deepEqual(bookList.trips, []);
 });
 
 test('服务端面板声明带 getMethods，且声明的方法真的能调', async () => {
@@ -407,7 +565,7 @@ test('stories 校验与预览只读；畸形 JSON 和无效包可见且不保存
 
   editor.value = JSON.stringify({ version: 1, id: 'user-invalid', title: '', placeId: initial.places[0].id, start: 'start', nodes: [] });
   editor.fire('input');
-  root.findByText('导入故事包').fire();
+  root.findByText('确认导入').fire();
   await waitFor(() => root.textContent.includes('导入失败'), '无效包导入错误');
   assert.deepEqual((await decl.invoke('stories', 'list', [])).packs.map((pack) => pack.id).sort(), before,
     '无效包不得写入');
@@ -416,33 +574,21 @@ test('stories 校验与预览只读；畸形 JSON 和无效包可见且不保存
     '校验与预览没有偷偷 import；唯一导入是明确点击的无效包');
 });
 
-test('stories 简单表单支持自填地点，显式保存/停用/启用/确认移除', async () => {
+test('stories 自填地点模板，显式保存/停用/启用/确认移除', async () => {
   const { decl } = await mountPanels();
   const venue = await decl.invoke('places', 'save', [{ name: '自己的小院', areas: ['花圃', '廊下'] }]);
   assert.equal(venue.ok, true, venue.error);
   const { root, invocations } = await mountStoriesView(decl);
-  const field = (name) => root.querySelector(`.fun-story-author-${name}`);
-  assert.match(field('id').value, /^user-[a-z0-9_-]{1,19}$/);
-  assert.equal(field('event').value, '', '简单表单的故事内容由用户自己填写');
   const customTemplatePlace = root.querySelector('.fun-story-place'); customTemplatePlace.value = venue.venue.id;
   root.findByText('填入模板').fire();
   await waitFor(() => root.querySelector('.fun-story-json').value.includes(venue.venue.id), '自填地点模板');
   assert.equal(JSON.parse(root.querySelector('.fun-story-json').value).placeId, venue.venue.id);
   const storyCard = (id) => root.querySelectorAll('.fun-story-pack').find((node) => node.getAttribute('data-pack-id') === id);
-  const place = field('place'); place.value = venue.venue.id; place.fire('change');
-  const area = field('area'); area.value = '花圃';
-  const values = {
-    id: 'user-garden-story', title: '院子里的小风', author: '本地作者', release: '1.0.0', genre: '日常', synopsis: '院子里的一个安静下午', event: '花叶间传来轻轻的沙沙声', prompt: '想怎么继续？',
-    'a-label': '停下来听', 'a-result': '决定多听一会儿', 'a-event': '风慢慢停了', 'a-area': '花圃',
-    'b-label': '去廊下看看', 'b-result': '决定走去廊下', 'b-event': '廊下挂着一串风铃', 'b-area': '廊下',
-  };
-  for (const [name, value] of Object.entries(values)) field(name).value = value;
-  assert.ok([...place.querySelectorAll('option')].some((option) => option.value === venue.venue.id));
-  assert.ok([...field('a-area').querySelectorAll('option')].some((option) => option.value === '廊下'), '自填地点的真实区域可选');
-  assert.equal((await decl.invoke('stories', 'list', [])).packs.some((pack) => pack.id === values.id), false,
-    '编辑表单本身不保存');
-
-  root.findByText('保存新故事包').fire();
+  const draft = root.querySelector('.fun-story-json');
+  const values = { ...JSON.parse(draft.value), id: 'user-garden-story', title: '院子里的小风' };
+  draft.value = JSON.stringify(values); draft.fire('input');
+  assert.equal((await decl.invoke('stories', 'list', [])).packs.some(pack => pack.id === values.id), false);
+  root.findByText('确认导入').fire();
   await waitFor(() => storyCard(values.id), '保存自填地点故事');
   const card = storyCard(values.id);
   assert.match(card.textContent, /自己的小院/);
@@ -477,17 +623,17 @@ test('stories 高级 JSON 显式覆盖；导出只读并保留草稿，新装无
   const card = () => root.querySelectorAll('.fun-story-pack').find((node) => node.getAttribute('data-pack-id') === pack.id);
   draft.value = JSON.stringify(pack); draft.fire('input');
   assert.equal(Boolean(overwrite.checked), false, '覆盖默认不勾选');
-  root.findByText('导入故事包').fire();
+  root.findByText('确认导入').fire();
   await waitFor(card, '导入 JSON 故事');
   pack.title = '更新自己的故事'; draft.value = JSON.stringify(pack); draft.fire('input');
-  root.findByText('导入故事包').fire();
+  root.findByText('确认导入').fire();
   await waitFor(() => root.textContent.includes('已有同 ID'), '拒绝默认覆盖');
   let exported = await decl.invoke('stories', 'export', [{ id: pack.id }]);
   assert.equal(JSON.parse(exported.json).title, '自己的故事');
   assert.equal(invocations.filter((call) => call.method === 'import').at(-1).args[0].replace, undefined);
 
   overwrite.checked = true;
-  root.findByText('导入故事包').fire();
+  root.findByText('确认导入').fire();
   await waitFor(() => card()?.textContent.includes(pack.title), '明确勾选后覆盖');
   assert.equal(invocations.filter((call) => call.method === 'import').at(-1).args[0].replace, true);
   assert.equal(overwrite.checked, false, '成功后取消覆盖勾选');
@@ -503,7 +649,7 @@ test('stories 高级 JSON 显式覆盖；导出只读并保留草稿，新装无
   assert.ok(card().findByText('移除'));
 });
 
-test('地点编号对不上的故事包不会静默入库：导入当场拒收，可一次导入改绑，已入库的可 rebind', async () => {
+test('缺少日常地点也可导入，保留覆盖保护并可选改绑偶遇入口', async () => {
   const { decl } = await mountPanels();
   const venue = await decl.invoke('places', 'save', [{ name: '温泉旅馆', areas: ['大厅', '汤池'] }]);
   assert.equal(venue.ok, true, venue.error);
@@ -514,19 +660,18 @@ test('地点编号对不上的故事包不会静默入库：导入当场拒收�
 
   // 照「像预设的编号」写成下划线：地点册的 id 规则造不出这种编号，原来导入后会永久失效。
   pack.placeId = 'winter_onsen_inn';
-  const rejected = await decl.invoke('stories', 'import', [{ json: JSON.stringify(pack) }]);
-  assert.equal(rejected.ok, false);
-  assert.equal(rejected.placeMissing, true);
-  assert.equal(rejected.placeId, 'winter_onsen_inn');
-  assert.match(rejected.error, /在地点册里没有/);
-  assert.equal((await decl.invoke('stories', 'list', [])).packs.some((item) => item.id === pack.id), false,
-    '永远不触发的包不能留在库里');
+  const imported = await decl.invoke('stories', 'import', [{ json: JSON.stringify(pack) }]);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.placeId, 'winter_onsen_inn');
+  assert.match(imported.warnings.join(''), /仍可/);
+  assert.equal((await decl.invoke('stories', 'list', [])).packs.find((item) => item.id === pack.id).available, true);
 
   const checked = await decl.invoke('stories', 'validate', [{ json: JSON.stringify(pack) }]);
   assert.equal(checked.ok, true);
   assert.equal(checked.placeMissing, true, '校验阶段就要告诉面板地点缺失，面板才能当场摆出绑定');
 
-  const bound = await decl.invoke('stories', 'import', [{ json: JSON.stringify(pack), bindPlaceId: venue.venue.id }]);
+  assert.equal((await decl.invoke('stories', 'import', [{ json: JSON.stringify(pack), bindPlaceId: venue.venue.id }])).ok, false);
+  const bound = await decl.invoke('stories', 'import', [{ json: JSON.stringify(pack), bindPlaceId: venue.venue.id, replace: true }]);
   assert.equal(bound.ok, true, bound.error);
   assert.equal(bound.placeId, venue.venue.id);
   const saved = JSON.parse((await decl.invoke('stories', 'export', [{ id: pack.id }])).json);
@@ -536,11 +681,9 @@ test('地点编号对不上的故事包不会静默入库：导入当场拒收�
   assert.equal(listed.placeMissing, false);
   assert.equal(listed.placeId, venue.venue.id);
 
-  // 已入库的包可以改绑到另一处；区域对不上要如实给警告，而不是假装可用。
   const moved = await decl.invoke('stories', 'rebind', [{ id: pack.id, placeId: elsewhere.venue.id }]);
   assert.equal(moved.ok, true, moved.error);
-  assert.equal(moved.available, false);
-  assert.ok(moved.warnings.some((warning) => warning.includes('大厅')), '缺的区域要如实说出来');
+  assert.equal(moved.available, true);
   const after = JSON.parse((await decl.invoke('stories', 'export', [{ id: pack.id }])).json);
   assert.equal(after.placeId, elsewhere.venue.id);
   assert.notEqual(moved.revision, listed.revision, '改绑会重算 revision，旧进度按规矩暂停');
@@ -599,16 +742,16 @@ test('stories 地点编号对不上时，导入处与作品卡都能就地改绑
   bind.findByText('绑定到此处').fire();
   await waitFor(() => calls.some((call) => call.method === 'rebind'), '改绑请求');
   assert.deepEqual(calls.find((call) => call.method === 'rebind').args, [{ id: 'user-offline', placeId: 'user-yard' }]);
-  await waitFor(() => root.findByText('导入故事包').getAttribute('aria-disabled') !== 'true', '改绑请求收尾');
+  await waitFor(() => root.findByText('确认导入').getAttribute('aria-disabled') !== 'true', '改绑请求收尾');
 
   // 导入：包被拒后原地给出绑定下拉；选好再点一次导入，请求里带上 bindPlaceId。
   const draft = root.querySelector('.fun-story-json');
   draft.value = '{"id":"winter-onsen"}'; draft.fire('input');
-  root.findByText('导入故事包').fire();
+  root.findByText('确认导入').fire();
   await waitFor(() => root.querySelector('.fun-story-bind-import')?.hidden === false, '导入失败后出现改绑下拉');
   const importSelect = root.querySelector('.fun-story-bind-import').querySelector('select');
   importSelect.value = 'user-yard'; importSelect.fire('change');
-  root.findByText('导入故事包').fire();
+  root.findByText('确认导入').fire();
   await waitFor(() => calls.filter((call) => call.method === 'import').length === 2, '第二次导入');
   assert.equal(calls.filter((call) => call.method === 'import')[1].args[0].bindPlaceId, 'user-yard');
 });
@@ -634,6 +777,7 @@ test('stories pending 与刷新保留同一 textarea、光标内容；节点只�
   resolveTemplate({ ok: true, json: '{"template":true}' });
   await waitFor(() => root.textContent.includes('草稿已修改'), '模板响应保留新草稿');
   assert.equal(draft.value, '请求期间继续写的内容'); assert.equal(document.activeElement, draft);
+  draft.value = '{"title":"预览"}'; draft.fire('input');
   root.findByText('预览草稿').fire();
   await waitFor(() => root.querySelector('.fun-story-graph'), '纯文本节点图');
   assert.match(root.querySelector('.fun-story-graph').textContent, /<img src=x onerror=alert\(1\)>/);
@@ -642,42 +786,32 @@ test('stories pending 与刷新保留同一 textarea、光标内容；节点只�
   assert.deepEqual(invocations.map((call) => call.method), ['list', 'template', 'list', 'preview']);
 });
 
-test('R3 作者默认收起、按 World 记忆、输入后收起保留 dirty 与同一控件', async () => {
+test('R4 作者默认直接展开并保留三个入口的草稿', async () => {
   const previousStorage = globalThis.localStorage;
   const entries = new Map();
   globalThis.localStorage = { getItem: (key) => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value) };
   try {
     const decl = { invoke: async () => ({ ...storyViewData(), packs: [] }) };
     const first = await mountStoriesView(decl, { pageId: 'world:author-a' });
-    const toggle = first.root.querySelector('.fun-story-editor-toggle');
-    const content = first.root.querySelector('.fun-story-author-content');
-    assert.equal(toggle.tagName, 'BUTTON', '原生button支持Enter/空格，且可以键盘聚焦');
-    assert.equal(toggle.getAttribute('type'), 'button');
-    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-    assert.equal(toggle.getAttribute('aria-controls'), content.getAttribute('id'));
-    assert.equal(content.hidden, true);
-    assert.match(first.root.textContent, /还没有故事.*点「编写故事」写第一篇/s);
-    toggle.fire(); assert.equal(content.hidden, false);
-    const title = first.root.querySelector('.fun-story-author-title');
-    title.value = '尚未保存的表单'; title.fire('input');
+    assert.equal(first.root.querySelector('.fun-story-editor-toggle'), null);
+    assert.equal(first.root.querySelector('.fun-story-new'), null);
+    const modes = first.root.querySelectorAll('.fun-story-mode-tab');
+    assert.deepEqual(modes.map((node) => node.textContent), ['快速开场', 'AI 编写规则', '从文件导入']);
+    modes[1].fire();
+    const title = first.root.querySelectorAll('input').find(node => node.getAttribute('data-focus') === 'nb-title');
+    assert.ok(title);
+    title.value = '尚未保存的自由故事'; title.fire('input');
     const json = first.root.querySelector('.fun-story-json');
-    json.value = '{"unfinished":true}'; json.fire('input');
-    toggle.fire();
-    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    modes[2].fire(); json.value = '{"unfinished":true}'; json.fire('input');
     assert.equal(first.root.querySelector('.fun-story-dirty').textContent, '有未保存修改');
     await first.mounted.refresh();
-    assert.equal(first.root.querySelector('.fun-story-author-title'), title);
-    assert.equal(title.value, '尚未保存的表单');
+    assert.equal(first.root.querySelectorAll('input').find(node => node.getAttribute('data-focus') === 'nb-title'), title);
+    assert.equal(title.value, '尚未保存的自由故事');
     assert.equal(first.root.querySelector('.fun-story-json'), json);
     assert.equal(json.value, '{"unfinished":true}');
-    toggle.fire();
-    const reopened = await mountStoriesView(decl, { pageId: 'world:author-a' });
-    assert.equal(reopened.root.querySelector('.fun-story-editor-toggle').getAttribute('aria-expanded'), 'true');
-    const otherWorld = await mountStoriesView(decl, { pageId: 'world:author-b' });
-    assert.equal(otherWorld.root.querySelector('.fun-story-editor-toggle').getAttribute('aria-expanded'), 'false');
-    assert.ok([...entries.values()].every((value) => ['expanded', 'collapsed'].includes(value)), 'localStorage只写折叠偏好');
+    assert.ok([...entries.values()].every((value) => ['expanded', 'collapsed'].includes(value)), 'storage fallback remains safe');
     const css = first.root.querySelector('style').textContent;
-    assert.match(css, /minmax\(min\(160px,100%\),1fr\)/);
+    assert.match(css, /fun-story-guides/);
     assert.match(css, /min-width:0;max-width:100%/);
   } finally { globalThis.localStorage = previousStorage; }
 });
@@ -699,15 +833,16 @@ test('R3 列表编辑导出完整复杂 JSON、自动展开滚动，并保留每
       return { ok: false, error: '预演测试失败' };
     } });
     const draft = root.querySelector('.fun-story-json');
-    const formTitle = root.querySelector('.fun-story-author-title'); formTitle.value = '自己的新表单'; formTitle.fire('input');
+    const formTitle = root.querySelectorAll('input').find(node => node.getAttribute('data-focus') === 'nb-title'); formTitle.value = '自己的新表单'; formTitle.fire('input');
     draft.value = '{"newDraft":"保留"}'; draft.fire('input');
     const card = (id) => root.querySelectorAll('.fun-story-pack').find((node) => node.getAttribute('data-pack-id') === id);
     card('user-offline').findByText('编辑').fire();
     await waitFor(() => draft.value === exported('user-offline'), '复杂故事完整加载');
     assert.deepEqual(JSON.parse(draft.value), complex);
-    assert.equal(root.querySelector('.fun-story-editor-toggle').getAttribute('aria-expanded'), 'true');
     assert.equal(root.querySelector('.fun-story-json-pane').hidden, false, '编辑故事要切到「从文件导入」那个起点');
-    assert.equal(root.querySelector('.fun-story-overwrite').checked, true);
+    assert.equal(root.querySelector('.fun-story-overwrite').checked, false, '编辑已有作品也必须主动确认更新');
+    root.findByText('用这个示例试一试').fire();
+    assert.equal(draft.value, exported('user-offline'), '未确认替换时保留原先的导入草稿和当前编辑内容');
     assert.equal(document.activeElement, draft);
     assert.ok(scrolled.some(({ node }) => node.className.includes('fun-story-authoring')));
     draft.value = draft.value.replace('复杂故事', '尚未保存的修改'); draft.fire('input');
@@ -738,13 +873,13 @@ test('R3 保存期间继续编辑、保存失败与读取编辑失败均不清�
     if (method === 'export') throw new Error('读取测试失败');
   } });
   const draft = root.querySelector('.fun-story-json'); draft.value = '{"submitted":1}'; draft.fire('input');
-  root.findByText('导入故事包').fire();
+  root.findByText('确认导入').fire();
   draft.value = '{"newer":2}'; draft.fire('input');
   finish({ ok: true, id: 'user-offline' });
   await waitFor(() => root.textContent.includes('已导入'), '提交成功');
   assert.equal(draft.value, '{"newer":2}');
   assert.equal(root.querySelector('.fun-story-dirty').textContent, '有未保存修改');
-  fail = true; root.findByText('导入故事包').fire();
+  fail = true; root.findByText('确认导入').fire();
   await waitFor(() => root.textContent.includes('保存测试失败'), '保存失败');
   root.querySelector('.fun-story-pack').findByText('编辑').fire();
   await waitFor(() => root.textContent.includes('读取测试失败'), '编辑读取失败');
@@ -756,24 +891,24 @@ test('R3 故事工坊：三个起点都在、右栏已移除，窄屏同一组�
   const { root } = await mountStoriesView({ invoke: async () => ({ ...storyViewData(), packs: [] }) });
   assert.equal(root.querySelector('.fun-story-rail'), null, '右侧「从一个小片段开始」已移除');
   assert.deepEqual(root.querySelectorAll('.fun-story-mode-tab').map((node) => node.textContent),
-    ['选项式故事', '自由场景包', '从文件导入']);
-  const content = root.querySelector('.fun-story-author-content');
-  assert.equal(content.hidden, true, '默认收起');
-  root.findByText('＋ 编写故事').fire();
-  assert.equal(content.hidden, false);
-  assert.equal(root.querySelector('.fun-story-simple').hidden, false, '默认停在选项式');
+    ['快速开场', 'AI 编写规则', '从文件导入']);
+  assert.equal(root.querySelector('.fun-story-editor-toggle'), null);
+  assert.equal(root.querySelector('.fun-story-new'), null);
+  assert.equal(root.querySelector('.fun-story-editor-toggle'), null);
+  root.findByText('AI 编写规则').fire();
+  assert.equal(root.querySelector('.fun-story-guides').hidden, false);
   assert.equal(root.querySelector('.fun-story-json-pane').hidden, true);
   root.findByText('从文件导入').fire();
   assert.equal(root.querySelector('.fun-story-json-pane').hidden, false);
-  assert.equal(root.querySelector('.fun-story-simple').hidden, true, '同一时间只显示一个起点');
-  root.findByText('自由场景包').fire();
+  assert.equal(root.querySelector('.fun-story-guides').hidden, true, '同一时间只显示一个起点');
+  root.findByText('快速开场').fire();
   assert.equal(root.querySelector('.fun-story-json-pane').hidden, true);
-  assert.equal(root.querySelector('.fun-story-simple').hidden, true);
+  assert.equal(root.querySelector('.fun-story-guides').hidden, true);
 });
 
 test('R3 从文件导入：读进草稿；超 32 KB 与坏 JSON 不覆盖原内容', async () => {
   const { root } = await mountStoriesView({ invoke: async () => ({ ...storyViewData(), packs: [] }) });
-  root.findByText('＋ 编写故事').fire();
+  root.ownerDocument.defaultView = { confirm: () => true };
   root.findByText('从文件导入').fire();
   const input = root.querySelector('.fun-story-json-file');
   const draft = root.querySelector('.fun-story-json');
@@ -782,6 +917,10 @@ test('R3 从文件导入：读进草稿；超 32 KB 与坏 JSON 不覆盖原内�
   input.files = [pick('\uFEFF{"version":2,"id":"user-a"}')];
   input.fire('change');
   await waitFor(() => draft.value === '{"version":2,"id":"user-a"}', '文件读进草稿');
+  assert.equal(root.querySelector('.fun-story-preview').hidden, false, '选好文件直接看作品预览');
+  root.findByText('编辑').fire();
+  assert.equal(root.querySelector('.fun-story-preview').hidden, true);
+  assert.equal(draft.value, '{"version":2,"id":"user-a"}');
   assert.match(root.textContent, /已选 story\.json/);
   input.files = [pick('{"bad":', 20)];
   input.fire('change');
@@ -793,54 +932,130 @@ test('R3 从文件导入：读进草稿；超 32 KB 与坏 JSON 不覆盖原内�
   assert.equal(draft.value, '{"version":2,"id":"user-a"}', '超限不清空原草稿');
 });
 
+test('J：PNG 故事卡分离容器上限（2 MB）与解码正文上限（32 KB），大故事 PNG 可无损读入且各类异常不清空草稿', async () => {
+  const { decl, world } = await mountPanels();
+  const { root } = await mountStoriesView(decl);
+  root.ownerDocument.defaultView = { confirm: () => true };
+  root.findByText('从文件导入').fire();
+  const input = root.querySelector('.fun-story-json-file');
+  const draft = root.querySelector('.fun-story-json');
+  const pickPng = (bytes, name = 'story-card.png', sizeOverride) => ({
+    name,
+    type: 'image/png',
+    size: sizeOverride ?? bytes.byteLength,
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    text: async () => '',
+  });
+  const makePng = (json, title = '故事卡') => encodePngTextChunk(
+    createCoverPng({ title, subtitle: '从0开始的肥鱼大冒险 · 故事卡' }),
+    'cortico-fun-story',
+    bytesToBase64(new TextEncoder().encode(json)),
+  );
+
+  // 1) 正常小 PNG 故事卡
+  const smallJson = JSON.stringify({
+    version: 1, id: 'png-small', title: '小故事卡', placeId: 'aquarium', start: 'n0',
+    nodes: [{ id: 'n0', area: '水母缸', event: '小水母在玻璃后面游过。' }],
+  });
+  input.files = [pickPng(makePng(smallJson, '小故事卡'), 'small.png')];
+  input.fire('change');
+  await waitFor(() => draft.value === smallJson, '正常 PNG 故事卡读入草稿');
+
+  // 2) 历史大故事 jellyfishPack(0, true)（紧凑 32,658 B -> PNG 43,644 B）与精确 32,768 B 边界正文均可读入并真实导入
+  const largePack = {
+    version: 1, id: 'jellyfish-00', title: '水母缸里的海洋之旅00', placeId: 'aquarium', start: 'n0',
+    nodes: Array.from({ length: 16 }, (_, index) => ({
+      id: `n${index}`, area: '水母缸', event: '一群小水母慢慢游过玻璃缸。',
+      ...(index < 7 ? { prompt: '往哪里走？' } : {}),
+      ...(index >= 14 ? { when: { from: '09:00', to: '21:00' } } : {}),
+      choices: Array.from({ length: 4 }, (_, option) => ({
+        id: `c${index}-${option}`, label: '看看水母', result: '海'.repeat(140),
+        ...(index < 15 ? { next: `n${index + 1}` } : {}),
+      })),
+    })),
+  };
+  const largeJson = JSON.stringify(largePack);
+  assert.equal(Buffer.byteLength(largeJson, 'utf8'), 32658);
+  const largePng = makePng(largeJson, largePack.title);
+  assert.ok(largePng.byteLength > 32 * 1024, 'Base64 编码后 PNG 整体体积超过 32 KB');
+  input.files = [pickPng(largePng, 'jellyfish-00.png')];
+  input.fire('change');
+  await waitFor(() => draft.value === largeJson, '大故事 PNG 应可解码读入草稿');
+  // 真实导入到当前 World 的故事库
+  const imported = await world.webUi('zh').invoke('stories', 'import', [{ json: draft.value }]);
+  assert.equal(imported.ok, true, imported.error);
+
+  // 精确 32,768 B 正文边界 PNG 也可读入
+  const exactPack = structuredClone(largePack);
+  exactPack.id = 'jellyfish-max';
+  let remain = 32768 - Buffer.byteLength(JSON.stringify(exactPack), 'utf8');
+  for (const node of exactPack.nodes) {
+    if (remain <= 0) break;
+    const add = Math.min(remain, 100);
+    node.event += 'x'.repeat(add);
+    remain -= add;
+  }
+  const exactJson = JSON.stringify(exactPack);
+  assert.equal(Buffer.byteLength(exactJson, 'utf8'), 32768);
+  input.files = [pickPng(makePng(exactJson, '边界故事'), 'exact-32k.png')];
+  input.fire('change');
+  await waitFor(() => draft.value === exactJson, '32768 字节边界正文 PNG 应可读入');
+
+  // 3) 解码后故事 JSON 超过 32 KB（32,769 B）：拒收且不清空已有草稿
+  const overPack = structuredClone(exactPack);
+  overPack.nodes[2].event += 'x';
+  const overJson = JSON.stringify(overPack);
+  assert.equal(Buffer.byteLength(overJson, 'utf8'), 32769);
+  input.files = [pickPng(makePng(overJson, '超限正文'), 'over-payload.png')];
+  input.fire('change');
+  await waitFor(() => root.querySelector('.fun-story-file-note')?.textContent.includes('超过 32 KB'), '解码正文超 32 KB 提示');
+  assert.equal(draft.value, exactJson, '解码超限不清空原草稿');
+
+  // 4) 超大 PNG 容器（> 2 MB）：拒收且不清空原草稿
+  input.files = [pickPng(new Uint8Array(8), 'huge.png', 2 * 1024 * 1024 + 1)];
+  input.fire('change');
+  await waitFor(() => root.querySelector('.fun-story-file-note')?.textContent.includes('2 MB'), '超大 PNG 容器提示');
+  assert.equal(draft.value, exactJson, '超大容器不清空原草稿');
+
+  // 5) 损坏 PNG 卡片（无元数据 / CRC 损坏 / 坏 JSON）：全部拒收且不清空原草稿
+  const plainPng = createCoverPng({ title: '无元数据', subtitle: '' });
+  input.files = [pickPng(plainPng, 'no-meta.png')];
+  input.fire('change');
+  await waitFor(() => root.querySelector('.fun-story-file-note')?.textContent.includes('没有故事卡元数据'), '无元数据 PNG 提示');
+  assert.equal(draft.value, exactJson);
+
+  const badCrc = new Uint8Array(largePng);
+  badCrc[badCrc.length - 17] ^= 0xff;
+  input.files = [pickPng(badCrc, 'bad-crc.png')];
+  input.fire('change');
+  await waitFor(() => root.querySelector('.fun-story-file-note')?.getAttribute('data-state') === 'error'
+    && root.querySelector('.fun-story-file-note')?.textContent.includes('CRC'), 'CRC 损坏提示');
+  assert.equal(draft.value, exactJson);
+
+  input.files = [pickPng(makePng('{"broken":', '坏JSON'), 'bad-json.png')];
+  input.fire('change');
+  await waitFor(() => root.querySelector('.fun-story-file-note')?.textContent.includes('不是有效的 JSON'), 'PNG 内坏 JSON 提示');
+  assert.equal(draft.value, exactJson, '坏卡片不清空原草稿');
+});
+
 test('R3 英文新增作者文案与存储不可用回退', async () => {
   const previousStorage = globalThis.localStorage;
   globalThis.localStorage = { getItem() { throw new Error(); }, setItem() { throw new Error(); } };
   try {
     const { root } = await mountStoriesView({ invoke: async () => ({ ...storyViewData(), packs: [] }) }, { language: 'en' });
     assert.match(root.textContent, /No stories yet/);
-    const toggle = root.querySelector('.fun-story-editor-toggle'); assert.equal(toggle.textContent, 'Expand'); toggle.fire();
-    const title = root.querySelector('.fun-story-author-title'); title.value = 'Draft'; title.fire('input');
-    toggle.fire(); assert.equal(root.querySelector('.fun-story-dirty').textContent, 'Unsaved changes');
-    assert.equal(toggle.textContent, 'Expand');
+    assert.equal(root.querySelector('.fun-story-editor-toggle'), null);
+    assert.doesNotMatch(root.textContent, /Expand/);
   } finally { globalThis.localStorage = previousStorage; }
 });
 
-test('0.9.4 故事创作区：一键模板与脏表单确认、实时字数、JSON 编辑/预览双页签', async () => {
+test('创作与导入可从 AI 规则选取示例，JSON 草稿切换编辑与预览', async () => {
   const { root } = await mountStoriesView({ invoke: async () => storyViewData() });
-  root.querySelector('.fun-story-editor-toggle').fire();
-  const title = root.querySelector('.fun-story-author-title');
-  const counters = root.querySelectorAll('.fun-story-counter');
-  assert.ok(counters.length >= 4, '选项式表单应有实时字数统计');
-  const soloBtn = root.findAll((n) => n.tagName === 'BUTTON' && n.textContent === '单人选项短篇')[0];
-  assert.ok(soloBtn, '存在单人选项短篇模板按钮');
-  soloBtn.fire();
-  assert.equal(title.value, '公园里的纸飞机');
-
-  // 脏表单时点击双人模板：先拒绝覆盖，再允许覆盖
-  const prevConfirm = globalThis.confirm;
-  let confirmCalls = 0;
-  globalThis.confirm = () => { confirmCalls += 1; return confirmCalls > 1; };
-  try {
-    const duoBtn = root.findAll((n) => n.tagName === 'BUTTON' && n.textContent === '双人共决小品')[0];
-    duoBtn.fire();
-    assert.equal(title.value, '公园里的纸飞机', '取消确认时不覆盖已修改表单');
-    duoBtn.fire();
-    assert.equal(title.value, '一起决定的雨夜', '确认后填入双人模板');
-  } finally {
-    globalThis.confirm = prevConfirm;
-  }
-
-  // 切换到自由叙事模式并测试自由叙事模板
-  const freeTab = root.findAll((n) => n.tagName === 'BUTTON' && n.textContent === '自由场景包')[0];
-  freeTab.fire();
-  const freeBtn = root.findAll((n) => n.tagName === 'BUTTON' && n.textContent === '自由叙事模板')[0];
-  assert.ok(freeBtn, '存在自由叙事模板按钮');
-  const prevConfirm2 = globalThis.confirm;
-  globalThis.confirm = () => true;
-  try { freeBtn.fire(); } finally { globalThis.confirm = prevConfirm2; }
-  assert.equal(root.querySelector('.fun-story-free-title').value, '夜半灯塔小记');
-
+  root.findByText('AI 编写规则').fire();
+  assert.ok(root.findByText('复制编写规则和示例'));
+  root.findByText('用这个示例试一试').fire();
+  assert.equal(root.querySelector('.fun-story-preview').hidden, false, '示例优先展示可读内容');
+  assert.equal(JSON.parse(root.querySelector('.fun-story-json').value).id, 'paper-ferry');
   // 切换到 JSON 导入并验证编辑/预览双页签
   const jsonTab = root.findAll((n) => n.tagName === 'BUTTON' && n.textContent === '从文件导入')[0];
   jsonTab.fire();
@@ -1089,6 +1304,37 @@ test('places 面板：快捷筛选单选，并与当前搜索取交集', async (
   currentInput.value = '';
   currentInput.fire('input');
   assert.deepEqual(names(), allNames);
+});
+
+test('自己去逛仅在此刻去逛提供吃喝和纪念品快捷筛选，支持搜索、切换和刷新', async () => {
+  const { mount, decl, refresh } = await mountPanels();
+  for (const input of [
+    { name: '临溪茶屋', areas: ['吧台'], food: { verb: '喝', items: ['茶'] } },
+    { name: '临溪花店', areas: ['花架'], souvenirs: ['花束'] },
+  ]) {
+    const saved = await decl.invoke('places', 'save', [input]);
+    assert.equal(saved.ok, true, saved.error);
+  }
+  const root = await mount('merged-outing');
+  const [outing, library] = root.childNodes.filter((item) => item.getAttribute('role') === 'tabpanel');
+  const names = () => outing.querySelectorAll('.fun-card-name').map((item) => item.textContent);
+  await waitFor(() => names().length === VENUES.length + 2 && library.querySelector('.fpl-listrow'), '两个分页加载完成');
+  assert.equal(library.querySelector('.fpl-filters'), null);
+  assert.ok(library.findByText('故事包地点'));
+  const search = outing.querySelector('.fun-search');
+  search.value = '临溪';
+  search.fire('input');
+  assert.equal(names().length, 2);
+  outing.findByText('能吃喝').fire();
+  assert.deepEqual(names(), ['临溪茶屋']);
+  outing.findByText('有纪念品').fire();
+  assert.deepEqual(names(), ['临溪花店']);
+  await refresh();
+  await waitFor(() => outing.findByText('有纪念品')?.getAttribute('aria-pressed') === 'true', '刷新保留纪念品筛选');
+  assert.deepEqual(names(), ['临溪花店']);
+  assert.equal(outing.findByText('能吃喝').getAttribute('aria-pressed'), 'false');
+  outing.findByText('全部').fire();
+  assert.equal(names().length, 2);
 });
 
 test('places 面板：常去胶囊按次数筛选，空状态能清除搜索和筛选并恢复焦点', async () => {
@@ -1353,6 +1599,52 @@ test('地点册：改预设通用描写与可逛清单不动时段，去哪儿�
   assert.equal(going.phase, '白天');
   assert.equal(going.desc, day.desc, '当前时段仍用预设的阶段描写');
   assert.deepEqual(going.areas, day.areas, '当前时段仍用预设的阶段可逛清单');
+});
+
+test('G & I：真实地点册编辑器修改折潮港、折角巷、庙会描写后重启与恢复预设均正常', async () => {
+  const { mount, decl, invocations, world } = await mountPanels();
+  const rev0 = (await decl.invoke('locations', 'list', [])).revision;
+  assert.equal((await decl.invoke('locations', 'create', [{ revision: rev0, input: { name: '复核书屋', desc: '保留的自建书屋', areas: ['书架'] } }])).ok, true);
+  const root = await mount('locations');
+  await waitFor(() => root.querySelectorAll('.fpl-listrow').length === VENUES.length + 1, '画出全部地点');
+  const targets = [
+    ['折潮港', 'user-ezfvd', '面板改过的折潮港描写'],
+    ['折角巷', 'user-f3u9p', '面板改过的折角巷描写'],
+    ['庙会', 'templefair', '面板改过的庙会描写'],
+  ];
+  let expectedUpdates = 0;
+  for (const [name, , nextDesc] of targets) {
+    const form = await openLocationEditor(root, name);
+    form.querySelectorAll('textarea')[0].value = nextDesc;
+    form.fire('submit', { preventDefault() {} });
+    expectedUpdates += 1;
+    const res = await waitFor(() => invocations.filter((c) => c.method === 'update')[expectedUpdates - 1]?.result, `${name} 保存回执`);
+    assert.equal(res.ok, true, `${name}: ${res.error}`);
+    await waitFor(() => root.findByText('返回浏览'), `${name} 保存后回到详情`);
+  }
+  await world.stop();
+
+  const { decl: decl2, world: w2 } = await mountPanels({ dataDir: world.dataDir });
+  const list2 = await decl2.invoke('locations', 'list', []);
+  assert.ok(list2.places.some((p) => p.name === '复核书屋'), '重启后自建地点保留');
+  for (const [, id, nextDesc] of targets) {
+    const row = list2.places.find((p) => p.id === id);
+    assert.equal(row?.desc, nextDesc, `${id} 重启后描写保留`);
+    assert.equal(row?.overridden, true, `${id} 重启后仍标记 overridden`);
+  }
+  const resetAll = await decl2.invoke('locations', 'resetAll', [{ revision: list2.revision }]);
+  assert.equal(resetAll.ok, true, resetAll.error);
+  await w2.stop();
+
+  const { decl: decl3 } = await mountPanels({ dataDir: world.dataDir });
+  const list3 = await decl3.invoke('locations', 'list', []);
+  assert.ok(list3.places.some((p) => p.name === '复核书屋'));
+  for (const [, id] of targets) {
+    const preset = VENUES.find((v) => v.id === id);
+    const row = list3.places.find((p) => p.id === id);
+    assert.equal(row?.desc, preset.desc, `${id} 恢复后回到预设描写`);
+    assert.equal(row?.overridden, false);
+  }
 });
 
 test('地点册：不可玩地点填了「能逛的」就变成可玩场所，清空又退回', async () => {
@@ -1670,6 +1962,120 @@ test('book 面板可珍藏和取消珍藏，重载后仍保留', async () => {
   const unkeep = await restarted.webUi('zh').invoke('book', 'favorite', [{ id: trip.id, keep: false }]);
   assert.equal(unkeep.ok, true);
   assert.equal((await restarted.webUi('zh').invoke('book', 'list', [])).trips[0].kept, false);
+});
+
+test('D：book 面板取消珍藏按四种去向展示刷新后仍可见的通知，移入回收站后可恢复且重启保留', async () => {
+  // 1) 普通取消珍藏（仍在近期）
+  {
+    const { mount, tool, world } = await mountPanels();
+    await tool('fun_go')({ place: '海洋馆' });
+    await tool('fun_home')({ note: '普通珍藏' });
+    const tripId = (await world.webUi('zh').invoke('book', 'list', [])).trips[0].id;
+    assert.equal((await world.webUi('zh').invoke('book', 'favorite', [{ id: tripId, keep: true }])).ok, true);
+    const root = await mount('book');
+    const btn = await waitFor(() => root.querySelector('.fun-trip')?.findByText('取消珍藏'), '取消珍藏按钮');
+    btn.fire();
+    await waitFor(() => root.querySelector('.fun-book-notice')?.textContent.includes('近期行程手账中的记录不受影响'), '普通取消珍藏通知');
+  }
+
+  // 2) 仅归档珍藏 + 近期 39 趟 -> 移回近期
+  {
+    const { mount, tool, world } = await mountPanels();
+    await tool('fun_go')({ place: '海洋馆' });
+    await tool('fun_home')({ note: '归档回移测试' });
+    const keptId = (await world.webUi('zh').invoke('book', 'list', [])).trips[0].id;
+    assert.equal((await world.webUi('zh').invoke('book', 'favorite', [{ id: keptId, keep: true }])).ok, true);
+    await world.stop();
+    const statePath = world.stateFile();
+    const raw = JSON.parse(await readFile(statePath, 'utf8'));
+    const template = structuredClone(raw.trips[0]);
+    raw.trips = Array.from({ length: 39 }, (_, idx) => {
+      const at = Date.parse('2026-12-10T10:00:00+08:00') + idx * 60_000;
+      return { ...structuredClone(template), id: `recent-39-${idx}`, placeId: 'park', placeName: '公园', enteredAt: at - 10_000, leftAt: at, lastAt: at, favorite: false };
+    });
+    await writeFile(statePath, JSON.stringify(raw, null, 2), 'utf8');
+    const { mount: mount2, world: restarted } = await mountPanels({ dataDir: world.dataDir });
+    const root = await mount2('book');
+    const card = await waitFor(() => root.querySelectorAll('.fun-trip').find((n) => n.getAttribute('data-trip-id') === keptId), '归档珍藏卡');
+    card.findByText('取消珍藏').fire();
+    await waitFor(() => root.querySelector('.fun-book-notice')?.textContent.includes('移回近期'), '移回近期通知');
+    const listAfter = await restarted.webUi('zh').invoke('book', 'list', []);
+    assert.ok(listAfter.trips.some((t) => t.id === keptId && !t.kept));
+  }
+
+  // 3) 仅归档珍藏 + 近期 40 趟 + 回收站 29 条 -> 移入回收站，刷新后仍见路径提示，可恢复且重启保留
+  {
+    const { tool, world } = await mountPanels();
+    await tool('fun_go')({ place: '海洋馆' });
+    await tool('fun_home')({ note: '唯一归档副本' });
+    const keptId = (await world.webUi('zh').invoke('book', 'list', [])).trips[0].id;
+    assert.equal((await world.webUi('zh').invoke('book', 'favorite', [{ id: keptId, keep: true }])).ok, true);
+    await world.stop();
+    const statePath = world.stateFile();
+    const raw = JSON.parse(await readFile(statePath, 'utf8'));
+    const template = structuredClone(raw.trips[0]);
+    raw.trips = Array.from({ length: 40 }, (_, idx) => {
+      const at = Date.parse('2026-12-10T10:00:00+08:00') + idx * 60_000;
+      return { ...structuredClone(template), id: `recent-40-${idx}`, placeId: 'park', placeName: '公园', enteredAt: at - 10_000, leftAt: at, lastAt: at, favorite: false };
+    });
+    raw.trash = Array.from({ length: 29 }, (_, idx) => {
+      const at = Date.parse('2026-12-01T10:00:00+08:00') + idx * 60_000;
+      const tid = `trash-29-${idx}`;
+      return { id: `trash-${tid}`, from: 'trips', sources: ['trips'], deletedAt: at, trip: { ...structuredClone(template), id: tid, enteredAt: at - 10_000, leftAt: at, lastAt: at, favorite: false } };
+    });
+    await writeFile(statePath, JSON.stringify(raw, null, 2), 'utf8');
+
+    const { mount: mount2, world: w2 } = await mountPanels({ dataDir: world.dataDir });
+    const root = await mount2('book');
+    const card = await waitFor(() => root.querySelectorAll('.fun-trip').find((n) => n.getAttribute('data-trip-id') === keptId), '满载唯一归档卡');
+    card.findByText('取消珍藏').fire();
+    await waitFor(() => {
+      const notice = root.querySelector('.fun-book-notice')?.textContent ?? '';
+      return notice.includes('故事手账 → 故事足迹 → 回收站') && !root.querySelectorAll('.fun-trip').some((n) => n.getAttribute('data-trip-id') === keptId);
+    }, '刷新后行程消失但回收站路径通知仍清晰可见');
+
+    const storyStatus = await w2.webUi('zh').invoke('story', 'status', []);
+    const trashEntry = storyStatus.trash.find((e) => e.tripId === keptId);
+    assert.ok(trashEntry, '唯一副本应进入故事足迹回收站');
+    const restored = await w2.webUi('zh').invoke('story', 'restoreMemory', [{ trashId: trashEntry.id }]);
+    assert.equal(restored.ok, true, restored.error);
+    await w2.stop();
+
+    const { world: w3 } = await mountPanels({ dataDir: world.dataDir });
+    const afterRestart = await w3.webUi('zh').invoke('book', 'list', []);
+    assert.ok(afterRestart.trips.some((t) => t.id === keptId && t.kept), '恢复并重启后行程仍存在');
+  }
+
+  // 4) 仅归档珍藏 + 近期 40 趟 + 回收站 30 条 -> 两边都满时拒绝并展示告警
+  {
+    const { tool, world } = await mountPanels();
+    await tool('fun_go')({ place: '海洋馆' });
+    await tool('fun_home')({ note: '双满拒绝' });
+    const keptId = (await world.webUi('zh').invoke('book', 'list', [])).trips[0].id;
+    assert.equal((await world.webUi('zh').invoke('book', 'favorite', [{ id: keptId, keep: true }])).ok, true);
+    await world.stop();
+    const statePath = world.stateFile();
+    const raw = JSON.parse(await readFile(statePath, 'utf8'));
+    const template = structuredClone(raw.trips[0]);
+    raw.trips = Array.from({ length: 40 }, (_, idx) => {
+      const at = Date.parse('2026-12-10T10:00:00+08:00') + idx * 60_000;
+      return { ...structuredClone(template), id: `recent-full-${idx}`, placeId: 'park', placeName: '公园', enteredAt: at - 10_000, leftAt: at, lastAt: at, favorite: false };
+    });
+    raw.trash = Array.from({ length: 30 }, (_, idx) => {
+      const at = Date.parse('2026-12-01T10:00:00+08:00') + idx * 60_000;
+      const tid = `trash-30-${idx}`;
+      return { id: `trash-${tid}`, from: 'trips', sources: ['trips'], deletedAt: at, trip: { ...structuredClone(template), id: tid, enteredAt: at - 10_000, leftAt: at, lastAt: at, favorite: false } };
+    });
+    await writeFile(statePath, JSON.stringify(raw, null, 2), 'utf8');
+
+    const { mount: mount2, world: w2 } = await mountPanels({ dataDir: world.dataDir });
+    const root = await mount2('book');
+    const card = await waitFor(() => root.querySelectorAll('.fun-trip').find((n) => n.getAttribute('data-trip-id') === keptId), '双满归档卡');
+    card.findByText('取消珍藏').fire();
+    await waitFor(() => root.querySelector('.fun-trip-error')?.textContent.includes('均已满'), '双满拒绝报错显示');
+    assert.equal(root.querySelector('.fun-book-notice'), null);
+    assert.ok((await w2.webUi('zh').invoke('book', 'list', [])).trips.some((t) => t.id === keptId && t.kept));
+  }
 });
 
 test('shelf 面板：英文界面也有标题', async () => {

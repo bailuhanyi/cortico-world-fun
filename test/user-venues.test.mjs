@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   OVERRIDABLE, USER_PREFIX, blankVenue, cleanOverride, cleanUserVenue, idFromName,
-  isPresetId, isUserPlaceId, mergeVenues, overrideEntries, parseVenueFile, stringifyVenueFile,
+  inspectVenueFile, isPresetId, isUserPlaceId, mergeVenues, overrideEntries, parseVenueFile, stringifyVenueFile,
 } from '../src/user-venues.js';
 import { VENUES } from '../src/venues.js';
 
@@ -260,8 +260,195 @@ test('stringifyVenueFile / parseVenueFile 往返一致', () => {
   assert.deepEqual(back.overrides.con, { souvenirs: ['吧唧'] });
 });
 
+test('inspectVenueFile：放行兼容格式，精确指出损坏路径', () => {
+  const { venue } = cleanUserVenue({ id: 'book', ...valid() });
+  const mapPoint = cleanUserVenue({ id: 'place-legacy', name: '旧地图点', playable: false }, { requireId: true }).venue;
+  for (const raw of [[venue], { venues: [venue] }, { venues: [venue, mapPoint], overrides: {
+    con: { name: '漫展特别版', hours: { open: '10:00', close: '22:00' }, tags: ['展会'] },
+  } }]) assert.equal(inspectVenueFile(raw), null);
+
+  assert.match(inspectVenueFile(null), /根节点/);
+  assert.match(inspectVenueFile({ bad: 1 }), /venues/);
+  assert.match(inspectVenueFile({ venues: 'bad' }), /venues/);
+  assert.match(inspectVenueFile({ overrides: [] }), /overrides/);
+  assert.match(inspectVenueFile({ venues: [venue, null] }), /venues\[1\]/);
+  assert.match(inspectVenueFile({ venues: [{ ...venue, id: 'bad id' }] }), /venues\[0\].*id/);
+  assert.match(inspectVenueFile({ venues: [{ ...venue, name: '' }] }), /venues\[0\]/);
+  assert.match(inspectVenueFile({ venues: [venue], overrides: { '': {} } }), /overrides.*id/);
+  assert.match(inspectVenueFile({ venues: [venue], overrides: { 'user-bad': {} } }), /overrides.*id/);
+  assert.match(inspectVenueFile({ venues: [venue], overrides: { 'not-a-preset': {} } }), /overrides.*id/);
+  // G：内置化但沿用 user- 前缀的折潮港与折角巷允许进入 overrides，且 parseVenueFile 保留
+  const promotedOverrides = {
+    'user-ezfvd': { name: '折潮港·新灯塔', desc: '改过的折潮港' },
+    'user-f3u9p': { desc: '改过的折角巷' },
+  };
+  assert.equal(inspectVenueFile({ venues: [venue], overrides: promotedOverrides }), null);
+  const parsedPromoted = parseVenueFile({ venues: [venue], overrides: promotedOverrides });
+  assert.deepEqual(parsedPromoted.overrides, promotedOverrides);
+  assert.match(inspectVenueFile({ venues: [venue], overrides: { con: [] } }), /overrides\.con/);
+  assert.match(inspectVenueFile({ venues: [venue], overrides: { con: { hours: 'bad' } } }), /overrides\.con\.hours/);
+  assert.match(inspectVenueFile({ venues: [venue], overrides: { con: { tags: 'bad' } } }), /overrides\.con\.tags/);
+  assert.match(inspectVenueFile({ venues: [venue], overrides: { con: { name: 42 } } }), /overrides\.con\.name/);
+  assert.match(inspectVenueFile({ venues: [venue], overrides: { con: { crowd: 'wild' } } }), /overrides\.con\.crowd/);
+  assert.match(inspectVenueFile({ venues: [venue], overrides: { con: { food: 42 } } }), /overrides\.con\.food/);
+
+  // 合法旧数组/缺省可选字段与 food:null 必须继续放行
+  for (const legacyValid of [
+    [{ id: 'user-min', name: '极简书屋', areas: ['书架'] }],
+    [{ id: 'place-old', name: '旧地图点' }],
+    { venues: [{ id: 'user-min', name: '极简书屋', areas: ['书架'], food: null }] },
+  ]) assert.equal(inspectVenueFile(legacyValid), null);
+
+  // 自建条目的已知字段类型损坏不能被 cleanList/cleanUserVenue 静默吞掉
+  for (const [field, badValue] of [
+    ['souvenirs', { items: ['书签'] }],
+    ['areas', '书架'],
+    ['aliases', [123]],
+    ['tags', { a: 1 }],
+    ['photoSpots', 42],
+    ['randomEvents', '小事'],
+    ['food', '拿铁'],
+    ['food', { verb: '吃', items: [] }],
+    ['food', { verb: '玩', items: ['球'] }],
+    ['crowd', 'wild'],
+    ['playable', 'true'],
+    ['desc', 42],
+    ['kind', 123],
+    ['scene', []],
+    ['recommendedOutfit', {}],
+    ['hours', '09:00-21:00'],
+  ]) {
+    const reason = inspectVenueFile({ venues: [{ ...venue, [field]: badValue }] });
+    assert.ok(reason, `venues[0].${field} 损坏应被 inspectVenueFile 拦截`);
+    assert.match(reason, new RegExp(`venues\\[0\\]\\.${field}`), `应指出具体损坏字段 ${field}`);
+  }
+});
+
 test('isPresetId：认预设，不认自填', () => {
   assert.equal(isPresetId(VENUES, 'con'), true);
   assert.equal(isPresetId(VENUES, 'user-abc'), false);
   assert.equal(isPresetId(VENUES, 'nope'), false);
+});
+
+test('K2：mergeVenues 按预设 → 旧副本 → 稀疏覆盖层逐字段叠加，保留旧副本字段并尊重覆盖层显式清空', () => {
+  const port = VENUES.find((v) => v.id === 'user-ezfvd');
+  const legacyPort = {
+    ...port,
+    desc: '旧档自定义折潮港描写',
+    aliases: ['旧港'],
+    food: { label: '喝的', verb: '喝', items: ['旧档青梅茶'] },
+  };
+  // 稀疏覆盖层只改 name，不得吞掉旧副本的 desc / aliases / food
+  const merged = mergeVenues(VENUES, [legacyPort], { 'user-ezfvd': { name: '折潮港·覆盖名' } });
+  const got = merged.find((v) => v.id === 'user-ezfvd');
+  assert.equal(got.name, '折潮港·覆盖名');
+  assert.equal(got.desc, '旧档自定义折潮港描写');
+  assert.deepEqual(got.aliases, ['旧港']);
+  assert.deepEqual(got.food, { label: '喝的', verb: '喝', items: ['旧档青梅茶'] });
+
+  // 稀疏覆盖层显式清空 food: null 与 aliases: []，必须覆盖旧副本而不是被旧副本盖回来
+  const cleared = mergeVenues(VENUES, [legacyPort], {
+    'user-ezfvd': { name: '折潮港·清空版', food: null, aliases: [] },
+  });
+  const gotCleared = cleared.find((v) => v.id === 'user-ezfvd');
+  assert.equal(gotCleared.name, '折潮港·清空版');
+  assert.equal(gotCleared.desc, '旧档自定义折潮港描写');
+  assert.equal(gotCleared.food, null);
+  assert.deepEqual(gotCleared.aliases, []);
+
+  // 预设升级 + 稀疏旧副本 + 稀疏覆盖层三层均保留
+  const grown = VENUES.map((v) => (v.id === 'con' ? { ...v, areas: [...v.areas, '新加的摊位'] } : v));
+  const threeWay = mergeVenues(grown, [{ id: 'con', souvenirs: ['旧纪念品'] }], { con: { tags: ['新标签'] } });
+  const con = threeWay.find((v) => v.id === 'con');
+  assert.ok(con.areas.includes('新加的摊位'));
+  assert.deepEqual(con.souvenirs, ['旧纪念品']);
+  assert.deepEqual(con.tags, ['新标签']);
+
+  // 非预设的孤立 overrides 键不得作为残缺场所混入列表末尾
+  const withStray = mergeVenues(VENUES, [], { 'user-not-a-preset': { name: '孤立覆盖' } });
+  assert.equal(withStray.length, VENUES.length);
+});
+
+test('K2：inspectVenueFile 拦截 venues[] 重复 id 冲突，避免合并时静默丢弃另一条副本', () => {
+  const port = VENUES.find((v) => v.id === 'user-ezfvd');
+  const dup = {
+    venues: [
+      { ...port, desc: '副本一' },
+      { ...port, desc: '副本二' },
+    ],
+    overrides: {},
+  };
+  const reason = inspectVenueFile(dup);
+  assert.ok(reason, '重复 id 必须被拦截');
+  assert.match(reason, /重复 id/);
+});
+
+for (const [id, name, overrideName] of [
+  ['user-ezfvd', 'Old port', 'port name'],
+  ['user-f3u9p', 'Old lane', 'lane name'],
+]) {
+  test(`L3：${id} 缺字段旧副本只保留原始字段，往返后仍继承内置内容`, () => {
+    const raw = { venues: [{ id, name, food: { verb: '喝', items: ['Tea'] } }], overrides: { [id]: { name: overrideName } } };
+    assert.equal(inspectVenueFile(raw), null);
+    const parsed = parseVenueFile(raw);
+    assert.deepEqual(parsed.venues, [{ id, name, food: { label: '喝的', verb: '喝', items: ['Tea'] } }]);
+    const disk = JSON.parse(stringifyVenueFile(parsed));
+    assert.equal(inspectVenueFile(disk), null);
+    assert.deepEqual(parseVenueFile(disk), parsed);
+    const preset = VENUES.find((entry) => entry.id === id);
+    const merged = mergeVenues(VENUES, parsed.venues, parsed.overrides).find((entry) => entry.id === id);
+    assert.equal(merged.name, overrideName);
+    assert.deepEqual(merged.food.items, ['Tea']);
+    assert.equal(merged.areas.length, 5);
+    for (const key of ['areas', 'desc', 'souvenirs', 'photoSpots', 'randomEvents', 'hours', 'aliases', 'tags', 'crowd']) {
+      assert.deepEqual(merged[key], preset[key], `${key} 必须继承内置预设`);
+    }
+  });
+}
+
+test('L3：内置旧副本保留显式清空与元字段，忽略 undefined 和继承属性', () => {
+  const id = 'user-ezfvd';
+  const item = Object.assign(Object.create({ tags: ['继承属性'] }), {
+    id, name: '旧港', kind: ' story ', playable: false, scene: ' 旧场景 ',
+    food: null, aliases: [], areas: [], desc: '  ', hours: undefined,
+  });
+  const parsed = parseVenueFile({ venues: [item] });
+  assert.deepEqual(parsed.venues, [{
+    id, name: '旧港', kind: 'story', playable: false, scene: '旧场景',
+    food: null, aliases: [], areas: [], desc: '',
+  }]);
+  const disk = JSON.parse(stringifyVenueFile(parsed));
+  assert.equal(inspectVenueFile(disk), null);
+  assert.deepEqual(parseVenueFile(disk), parsed);
+  const [merged] = mergeVenues([{ id, food: { verb: '喝', items: ['Tea'] }, aliases: ['港口'], areas: ['码头'] }], parsed.venues);
+  assert.equal(merged.food, null);
+  assert.equal(merged.desc, '');
+  assert.deepEqual(merged.aliases, []);
+  assert.deepEqual(merged.areas, []);
+  const invalid = parseVenueFile([{ id, name: '旧港', food: { verb: '闻', items: ['花'] } }]);
+  assert.equal(Object.hasOwn(invalid.venues[0], 'food'), false);
+});
+
+test('L3：普通自建和 place- 旧地图点仍保留完整默认值', () => {
+  const points = [{ id: 'user-map-only', name: '河边小亭' }, { id: 'place-legacy', name: '旧地图点' }];
+  const parsed = parseVenueFile({ venues: points });
+  assert.equal(parsed.venues.length, points.length);
+  for (const { id, name } of points) {
+    const venue = parsed.venues.find((entry) => entry.id === id);
+    assert.equal(venue.playable, false);
+    assert.deepEqual(venue.areas, []);
+    assert.equal(venue.desc, `${name}：这样一个地方。`);
+    assert.deepEqual(venue.hours, { open: '00:00', close: '23:59' });
+  }
+  assert.deepEqual(parseVenueFile(points, points).venues, points, '应按传入的预设目录识别同 ID 副本');
+});
+
+test('L3：cleanOverride 保留显式空描写，不替换成默认占位文案；普通自建地点默认值不变', () => {
+  const port = VENUES.find((v) => v.id === 'user-ezfvd');
+  const { fields, problems } = cleanOverride(presetForm(port, { desc: '' }), port);
+  assert.deepEqual(problems, []);
+  assert.equal(fields.desc, '');
+
+  const { venue } = cleanUserVenue({ id: 'user-plain', name: '空白小店', desc: '' });
+  assert.equal(venue.desc, '空白小店：这样一个地方。');
 });

@@ -434,6 +434,36 @@ export function registerOutingTests({ test, mountPanels, waitFor }) {
     assert.equal((await invoke('book', 'list')).total, 1);
   });
 
+  test('水母缸已保存但回执超时，重读后提示核对，不重试或把备注带去下一处', async () => {
+    const fixture = await mountPanels();
+    await fixture.tool('fun_go')({ place: '海洋馆' });
+    const invoke = fixture.decl.invoke;
+    fixture.decl.invoke = async (panel, method, args) => {
+      const response = await invoke(panel, method, args);
+      if (method === 'outingStep' && response.ok) throw new Error('宿主请求超时');
+      return response;
+    };
+    const root = await fixture.mount('places');
+    (await waitFor(() => root.findByText('水母缸'))).fire();
+    fill(root, 'step-buy', '鲸鱼挂件');
+    fill(root, 'step-photo', '水母缸前');
+    fill(root, 'step-note', '像一盏盏灯', 'input');
+    const button = control(root, 'outing-step');
+    button.fire();
+    await waitFor(() => root.textContent.includes('本趟已逛 1 处') && !root.findByText('回家收好').disabled);
+    assert.match(root.textContent, /宿主请求超时/);
+    assert.match(root.querySelector('.fun-step').textContent, /已去过「水母缸」.*核对.*无需重复提交/);
+    assert.ok(!control(root, 'outing-step'));
+    button.fire();
+    root.findByText('企鹅馆').fire();
+    assert.equal(control(root, 'step-note').value, '');
+    assert.equal(fixture.invocations.filter(({ method }) => method === 'outingStep').length, 1);
+    const { session } = await invoke('outing', 'list');
+    assert.deepEqual(session.visited.map(({ area, note }) => [area, note]), [['水母缸', '像一盏盏灯']]);
+    assert.deepEqual(session.souvenirs, ['鲸鱼挂件']);
+    assert.deepEqual(session.photos, ['水母缸前']);
+  });
+
   test('写入成功但重读失败时不能再提交旧选择，刷新后只显示一次记录', async () => {
     let fail = false;
     const fixture = await mountPanels({ failList: () => fail });
@@ -512,7 +542,7 @@ export function registerOutingTests({ test, mountPanels, waitFor }) {
     assert.equal(plan.current.kind, 'story');
     assert.deepEqual((await call('journal', 'list')).current, plan.current);
     const root = await b.mount('places');
-    await waitFor(() => root.textContent.includes('故事手账 → 出游'));
+    await waitFor(() => root.textContent.includes('故事手账 → 当前故事'));
     assert.ok(!root.findByText('按已有记录回家') && !root.findByText('继续逛'));
     for (const [panel, method] of [['outing', 'resume'], ['outing', 'closeDraft'], ['places', 'closeDraft'], ['outing', 'placeCloseDraft'], ['outing', 'closeOuting'], ['outing', 'outingStep'], ['outing', 'outingCollect']]) {
       const result = await call(panel, method, { id: draft.id });

@@ -20,24 +20,29 @@
  * 红线（World 契约）：不调别的 World 的工具、不读别人的状态或日程文件、
  * `envPromptVars()` 永不抛错、`create()` 保持纯。
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS, ID, configGroup, panelText, text } from './config.js';
 import { KIND_LABEL, VENUES, hoursState } from './venues.js';
+import { areasNow, phaseLabelAt } from './phases.js';
 import { blankVenue } from './user-venues.js';
 import { storyResultText } from './story-library.js';
-import { STORY_ACTIONS, storyFailure } from './story-panel.js';
+import { STORY_ACTIONS, describePack, storyFailure } from './story-panel.js';
 import { dayIn, hmIn, inspectStateFile, minutesIn, newState, normalizeState, visitedText } from './state.js';
 import { msg, clampInt } from './world-utils.js';
 import { OutingService } from './outing-service.js';
 import { JournalService } from './journal-service.js';
 import { StoryRuntime } from './story-runtime.js';
+import { StoryNotebooks } from './story-notebooks.js';
+import { isNarratorReply } from './story-chat.js';
 import { FUN_TOOL_DECLS, STORY_TEXT_ONLY } from './world-decls.js';
 export { FUN_TOOL_DECLS } from './world-decls.js';
 import { PlaceService } from './place-service.js';
 
 const ENV_PROMPT = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
+const stateDigest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 /** 六个只读故事查询的记忆化窗口：同一参数 10 分钟内只回一条「没变化」。 */
 const STORY_READ_TTL_MS = 10 * 60 * 1000;
 /** 只读查询里唯一允许穿透缓存、强制重取的参数。 */
@@ -53,6 +58,7 @@ export class FunWorld {
   #rawCfg = null;
   #configAliasSnapshot = {};
   #stateError;
+  #savedDigest = null;
   /** 只读故事查询的记忆化：键 = 工具 + 参数，值 = 上一次的完整回执。 */
   #readCache = new Map();
   /** 任何写操作（工具或面板）都 +1；缓存条目的 epoch 对不上就作废。 */
@@ -60,6 +66,7 @@ export class FunWorld {
   #outing;
   #journal;
   #story;
+  #notebooks;
   #locations;
 
   constructor(opts = {}) {
@@ -98,6 +105,7 @@ export class FunWorld {
       setState: (state) => { this.#state = state; },
       settleStoryBeforeClose: (outing) => this.#story?.settleFreeEndingBeforeClose(outing),
       storyCatalog: (...args) => this.#story.storyCatalog(...args),
+      encounterView: () => this.#story.encounterView(),
       storyChoiceHint: (...args) => this.#story.storyChoiceHint(...args),
       storyStatus: (...args) => this.#story.storyStatus(...args),
       tasteFromFeast: (...args) => this.#tasteFromFeast(...args),
@@ -160,6 +168,26 @@ export class FunWorld {
       whenIdle: () => this.#queue,
       writeConfigPatch: (...args) => this.#writeConfigPatch(...args),
       storySecretsFactory: typeof opts.storySecretsFactory === 'function' ? opts.storySecretsFactory.bind(this) : null,
+    });
+    this.#notebooks = new StoryNotebooks({
+      dataDir: this.dataDir,
+      config: () => this.cfg,
+      now: this.#now,
+      serial: (task) => this.#serial(task),
+      ensureStarted: () => this.#ensureStarted(),
+      narrator: () => this.#story.nativeNarrator(),
+      chat: this.#story.chat,
+      markNarratorUnsupported: () => this.#story.markNarratorUnsupported(),
+      role: () => {
+        const cognition = this.#host?.cognition;
+        return cognition?.storyRoleIsolation === 'persona-only-v1' && typeof cognition.request === 'function'
+          && cognition.storyDmDirect !== true ? cognition : null;
+      },
+      externalReady: () => this.#story.secrets().status.available === true,
+      external: async () => {
+        const secrets = await this.#story.prepareStorySecrets();
+        return secrets?.status?.available ? secrets.cognition(null) : null;
+      },
     });
     this.#locations = new PlaceService({
       bumpCache: (...args) => this.#bumpCache(...args),
@@ -351,7 +379,43 @@ export class FunWorld {
   #readCacheKey(name, args) {
     const { full: _full, ...rest } = args ?? {};
     const keys = Object.keys(rest).sort();
-    return `${name}\u0000${this.language}\u0000${JSON.stringify([this.cfg?.funStoryFree, this.cfg?.funStoryFreeTurns, keys.map((key) => [key, rest[key]])])}`;
+    return `${name}\u0000${this.language}\u0000${JSON.stringify([this.cfg?.funStoryFree, this.cfg?.funStoryFreeTurns, this.cfg?.funStoryDirect, this.cfg?.funStoryEncounters, keys.map((key) => [key, rest[key]])])}`;
+  }
+
+  /** 随时间推移但无写操作时仍可能变化的维度（跨天、营业状态、时段、故事开场窗口）。 */
+  #readCacheTimeKey(name, args, now) {
+    const day = dayIn(this.timezone, now);
+    const nowMin = minutesIn(this.timezone, now);
+    if (name === 'fun_story_places') {
+      const places = this.#locations.places();
+      if (args?.id) {
+        const venue = places.find((item) => item.id === args.id);
+        return JSON.stringify([day, venue ? [hoursState(venue, nowMin), phaseLabelAt(venue, nowMin), areasNow(venue, nowMin)] : null]);
+      }
+      return JSON.stringify([day, places.map((venue) => [venue.id, hoursState(venue, nowMin)])]);
+    }
+    if (name === 'fun_story_candidates' || name === 'fun_story_detail' || name === 'fun_story_schedule') {
+      const allPlaces = this.#locations.places();
+      const completed = this.#story.completedStoryIds();
+      const options = this.#story.entryOptions();
+      const catalog = this.#story.storyCatalog();
+      const rows = args?.id ? catalog.filter((row) => row.pack.id === args.id) : catalog;
+      return JSON.stringify([day, rows.map((row) => {
+        const venue = allPlaces.find((item) => item.id === row.pack.placeId);
+        const visits = this.#journal.history(row.pack.placeId, day)?.visitCount ?? 0;
+        const view = describePack(row, venue, nowMin, visits, completed, options);
+        return [row.pack.id, view.available, view.problem ?? ''];
+      })]);
+    }
+    if (name === 'fun_story_current') {
+      const { session, draft } = this.#outing.outings(now);
+      const active = session ?? draft;
+      const venue = active ? this.#locations.places().find((item) => item.id === active.placeId) : null;
+      const encounter = session?.encounter ? this.#story.encounterView() : null;
+      return JSON.stringify([day, session?.id ?? null, draft?.id ?? null, encounter?.startStamp, this.#story.mainChatActive(session?.id, now),
+        venue ? [hoursState(venue, nowMin), phaseLabelAt(venue, nowMin)] : null]);
+    }
+    return '';
   }
 
   /**
@@ -362,11 +426,17 @@ export class FunWorld {
    */
   #readCacheGet(name, args) {
     if (args?.full === true) return null;
-    const hit = this.#readCache.get(this.#readCacheKey(name, args));
+    const key = this.#readCacheKey(name, args);
+    const hit = this.#readCache.get(key);
     if (!hit || hit.epoch !== this.#cacheEpoch) return null;
-    const age = this.#now() - hit.at;
+    const now = this.#now();
+    const age = now - hit.at;
     if (!(age >= 0 && age <= STORY_READ_TTL_MS)) {
-      this.#readCache.delete(this.#readCacheKey(name, args));
+      this.#readCache.delete(key);
+      return null;
+    }
+    if (hit.timeKey !== this.#readCacheTimeKey(name, args, now)) {
+      this.#readCache.delete(key);
       return null;
     }
     const short = {
@@ -381,14 +451,17 @@ export class FunWorld {
     // A write may have committed while this snapshot was being read. Never certify it
     // with the new epoch or replace a newer cache entry with this late result.
     if (epoch !== this.#cacheEpoch) return;
+    const at = Number(result?.queryAt) || this.#now();
     this.#readCache.set(this.#readCacheKey(name, args), {
       epoch,
-      at: this.#now(),
-      since: hmIn(this.timezone, Number(result?.queryAt) || this.#now()),
+      at,
+      timeKey: this.#readCacheTimeKey(name, args, at),
+      since: hmIn(this.timezone, at),
     });
   }
 
   #runTool(name, args) {
+    if (name === 'fun_story_act' && isNarratorReply(args)) return this.#story.chat.accept(args);
     if (name === 'fun_story_act' && args?.intent === 'auto') {
       return this.#story.storyAutoBatch(args).then((result) => {
         const trip = result.trip;
@@ -501,23 +574,34 @@ export class FunWorld {
   // 存取
   // -------------------------------------------------------------------------
 
+  async #readStateFile() {
+    try {
+      return await readFile(this.stateFile());
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
   async #load() {
     const day = dayIn(this.timezone, this.#now());
     this.#stateError = undefined;
+    this.#savedDigest = null;
     try {
-      const raw = JSON.parse(await readFile(this.stateFile(), 'utf8'));
+      const bytes = await this.#readStateFile();
+      if (bytes === null) return newState(day);
+      const raw = JSON.parse(bytes.toString('utf8'));
       const reason = inspectStateFile(raw);
       if (reason) {
         this.#stateError = `出游存档部分字段损坏（${reason}），原文件未改动。请从备份恢复后重启从0开始的肥鱼大冒险。`;
         this.#host?.log?.warn?.(this.#stateError);
         return newState(day);
       }
+      this.#savedDigest = stateDigest(bytes);
       return normalizeState(raw, day, this.#now(), this.#ttlMin(), this.timezone);
     } catch (error) {
-      if (error?.code !== 'ENOENT') {
-        this.#stateError = '出游存档无法读取，原文件未改动。请从备份恢复后重启从0开始的肥鱼大冒险。';
-        this.#host?.log?.warn?.(this.#stateError);
-      }
+      this.#stateError = '出游存档无法读取，原文件未改动。请从备份恢复后重启从0开始的肥鱼大冒险。';
+      this.#host?.log?.warn?.(this.#stateError);
       return newState(day);
     }
   }
@@ -536,12 +620,47 @@ export class FunWorld {
   async #save(state = this.#state) {
     if (!state) return;
     if (this.#stateError) throw new Error(this.#stateError);
+    let current;
+    try {
+      current = await this.#readStateFile();
+    } catch (error) {
+      this.#stateError = `出游存档在运行期间无法读取（${error?.code || msg(error)}），已暂停写入并保留磁盘上的现状。请核对存档后重启。`;
+      throw new Error(this.#stateError);
+    }
+    if ((current === null ? null : stateDigest(current)) !== this.#savedDigest) {
+      let reason = '';
+      if (current === null) {
+        reason = '磁盘文件已丢失';
+      } else {
+        try {
+          const parsed = JSON.parse(current.toString('utf8'));
+          reason = inspectStateFile(parsed) || '';
+        } catch (error) {
+          reason = msg(error);
+        }
+        if (reason) reason = `磁盘文件已损坏：${reason}`;
+        else reason = '检测到外部修改';
+      }
+      this.#stateError = reason === '检测到外部修改'
+        ? '出游存档在运行期间发生变化（检测到外部修改），已暂停写入并保留磁盘上的文件。请核对存档后重启。'
+        : reason === '磁盘文件已丢失'
+          ? '出游存档在运行期间发生变化（磁盘文件已丢失），已暂停写入并保留磁盘现状。请核对存档后重启。'
+          : `出游存档在运行期间发生变化（${reason}），已暂停写入并保留磁盘上的文件。请核对存档后重启。`;
+      throw new Error(this.#stateError);
+    }
     this.#story.beforeSave(state);
     const file = this.stateFile();
     await mkdir(dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
-    await writeFile(tmp, JSON.stringify(state, null, 2), 'utf8');
-    await rename(tmp, file);
+    const bytes = Buffer.from(JSON.stringify(state, null, 2), 'utf8');
+    try {
+      await writeFile(tmp, bytes);
+      await rename(tmp, file);
+    } catch (error) {
+      await unlink(tmp).catch(() => {});
+      throw error;
+    }
+    this.#savedDigest = stateDigest(bytes);
     this.#bumpCache();
   }
 
@@ -549,6 +668,7 @@ export class FunWorld {
     await this.#save(next);
     this.#story.cancelImages();
     this.#state = next;
+    this.#story.checkNarration(next);
     this.#bumpCache();
   }
 
@@ -607,13 +727,13 @@ export class FunWorld {
           id: 'outing', title: this.language === 'en' ? 'Go explore' : '自己去逛',
           description: this.language === 'en' ? 'Explore places and manage the place library.' : '推荐并管理能去逛的地方。',
           getMethods: ['list', 'blank', 'history', 'outingPlan'],
-          methods: ['outingGo', 'outingStep', 'outingCollect', 'closeOuting', 'keepTrip', 'save', 'remove', 'reset', 'resetAll', 'resume', 'closeDraft', 'get', 'cover', 'create', 'update', 'setHome', 'setDefaultStyle', 'setCover', 'clearCover', 'previewImport', 'commitImport', 'restoreImport'],
+          methods: ['outingGo', 'outingStep', 'outingCollect', 'joinEncounter', 'closeOuting', 'keepTrip', 'save', 'remove', 'reset', 'resetAll', 'resume', 'closeDraft', 'get', 'cover', 'create', 'update', 'setHome', 'setDefaultStyle', 'setCover', 'clearCover', 'previewImport', 'commitImport', 'restoreImport'],
         },
         {
           id: 'story', title: this.language === 'en' ? 'Story Journal' : '故事手账',
           description: this.language === 'en' ? 'Play free stories and manage story packs.' : '开启自由故事、推进剧情并管理故事包。',
-          getMethods: ['status', 'storySettings', 'storyImageRead', 'authorList', 'authorTemplate', 'authorValidate', 'authorPreview', 'authorPlaytest', 'authorExport', 'list', 'template', 'validate', 'preview', 'playtest', 'export'],
-          methods: [...STORY_ACTIONS, 'say', 'improvise', 'rewind', 'saveParty', 'ackFreeDefault', 'locationCover', 'saveStorySettings', 'saveStoryAutoImages', 'testStoryDm', 'clearStoryKey', 'storyImage', 'authorImport', 'authorRebind', 'authorEnable', 'authorDisable', 'authorRemove', 'import', 'rebind', 'enable', 'disable', 'remove'],
+          getMethods: ['status', 'notebooks', 'storySettings', 'storyImageRead', 'authorList', 'authorTemplate', 'authorValidate', 'authorPreview', 'authorPlaytest', 'authorExport', 'list', 'template', 'validate', 'preview', 'playtest', 'export'],
+          methods: [...STORY_ACTIONS, 'notebookCreate', 'notebookTurn', 'notebookFinish', 'say', 'improvise', 'rewind', 'saveParty', 'ackFreeDefault', 'locationCover', 'saveStorySettings', 'saveStoryAutoImages', 'testStoryDm', 'clearStoryKey', 'storyImage', 'authorImport', 'authorRebind', 'authorEnable', 'authorDisable', 'authorRemove', 'import', 'rebind', 'enable', 'disable', 'remove'],
         },
         { id: 'journal', title: this.language === 'en' ? 'Memory Journal' : '回忆手账', description: this.language === 'en' ? 'Browse trips and keepsakes.' : '回看行程并整理珍藏。', getMethods: ['list', 'trip', 'exportRoom'], methods: ['favorite', 'keep'] },
       ],
@@ -675,6 +795,16 @@ export class FunWorld {
         return await exportLegacyRoom(this.dataDir, () => this.#now());
       }
       if (panel === 'outing' && method === 'outingPlan') return this.#outing.outingPlan();
+      if (panel === 'outing' && method === 'joinEncounter') {
+        return await this.#serial(async () => {
+          const offer = this.#story.encounterView();
+          if (!offer || offer.startStamp !== payload.startStamp || offer.packId !== payload.packId || offer.revision !== payload.revision) {
+            return storyFailure('这次偶遇已经变化，请刷新后再试。');
+          }
+          const result = await this.#story.runStoryAction('start', offer);
+          return result.ok ? { ok: true, title: offer.title } : result;
+        });
+      }
       if (panel === 'outing' && method === 'keepTrip') {
         if (this.#stateError) return storyFailure(this.#stateError);
         const result = await this.#journal.favorite(payload.id, true);
@@ -698,6 +828,7 @@ export class FunWorld {
       if (panel === 'outing' && ['list', 'remove', 'reset', 'resetAll', 'blank', 'history', 'resume', 'closeDraft', 'closeOuting', 'save'].includes(method)) panel = 'places';
       if (panel === 'locations') return await this.#locations.invokeLocations(method, payload);
       if (panel === 'story') {
+        if (['notebooks', 'notebookCreate', 'notebookTurn', 'notebookFinish'].includes(method)) return await this.#notebooks.invoke(method, payload);
         if (['list', 'template', 'validate', 'preview', 'playtest', 'export', 'import', 'rebind', 'enable', 'disable', 'remove'].includes(method)) {
           const reads = ['list', 'template', 'validate', 'preview', 'playtest', 'export'];
           const payload = { ...(args?.[0] ?? {}), action: method };
@@ -705,7 +836,12 @@ export class FunWorld {
           return await this.#serial(() => this.#story.actLibrary(payload));
         }
         if (method === 'locationCover') return await this.#locations.invokeLocations('cover', payload);
-        return await this.#locations.storyLocations(await this.#story.invokeStory(method, payload));
+        const result = await this.#locations.storyLocations(await this.#story.invokeStory(method, payload));
+        if (method === 'status' && result.ok) {
+          const recent = await this.#notebooks.recent();
+          if (recent) return { ...result, recentNotebook: recent };
+        }
+        return result;
       }
       if (this.#stateError && (['journal', 'book', 'shelf'].includes(panel) || (panel === 'places' && method === 'history'))) {
         return storyFailure(this.#stateError);
@@ -807,6 +943,7 @@ export class FunWorld {
 
   async stop() {
     this.#started = false;
+    this.#notebooks.stop();
     this.#story.cancelImages();
     this.#story.reset();
     await this.#serial(async () => {

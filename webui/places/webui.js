@@ -1,4 +1,4 @@
-import { dom, hasSafeImage, list, pictureData, styleDescription, PLACE_LIMITS, placeTextIssues, placePreviewIssues, placeOpenNow } from './helpers.js';
+import { dom, hasSafeImage, list, pictureData, styleDescription, PLACE_LIMITS, placeTextIssues, placePreviewIssues } from './helpers.js';
 import { createMigrationView } from './migration.js';
 import { STYLES } from './styles.js';
 import { SHARED_CSS } from '../shared/styles.js';
@@ -48,7 +48,7 @@ const RAIL_FILTERS = [
   ['', '全部地点'],
   ['playable', '可玩场所'],
   ['plain', '只是地点'],
-  ['story', '故事地点'],
+  ['story', '关联故事'],
   ['mine', '我的地点'],
   ['home', '住所'],
 ];
@@ -67,13 +67,6 @@ const PLACE_TEMPLATES = [
   ['户外去处', { name: '我的花园', kind: 'park', desc: '草坪铺满阳光，花丛与树荫围着石凳。',
     areas: ['花圃', '草坪'], photoSpots: ['开花的树'], souvenirs: ['植物明信片'], style: '自然水彩' }],
 ];
-const FILTER_CHIPS = [['open', '此刻营业中'], ['food', '能吃喝'], ['souvenirs', '有纪念品'], ['mine', '我的地点']];
-const chipMatch = (place, key, now) => {
-  if (key === 'open') return placeOpenNow(place, now);
-  if (key === 'food') return list(place.food?.items).length > 0;
-  if (key === 'souvenirs') return list(place.souvenirs).length > 0;
-  return place.userPlace === true;
-};
 const quickMatch = (place, quick) => {
   switch (quick) {
     case 'story': return place.storyBound === true;
@@ -111,20 +104,25 @@ export function mountPlaces(ctx) {
   const main = node('div', { class: 'fpl-pane' });
   const shell = node('div', { class: 'fpl-shell' }, rail, main);
   const addPlace = button('添加地点', () => { tell(); go('create'); }, { class: 'fpl-primary' });
-  const heading = node('div', { class: 'fpl-heading' }, node('h2', {}, '把喜欢的地方，记在这里。'), addPlace);
+  const dailyTab = button('日常地点', () => selectLibrary(false), { 'aria-pressed': 'true' });
+  const storyTab = button('故事包地点', () => selectLibrary(true), { 'aria-pressed': 'false' });
+  const switcher = node('div', { class: 'fpl-switcher', role: 'group', 'aria-label': '地点册分页' }, dailyTab, storyTab);
+  const heading = node('div', { class: 'fpl-heading' }, switcher, addPlace);
+  const content = node('div', {}, shell);
+  const packPage = node('section', { class: 'fpl-stack', 'aria-label': '故事包地点' });
   section.append(node('style', {}, SHARED_CSS + STYLES),
     node('header', { class: 'fpl-header' },
-      node('p', { class: 'fpl-kicker' }, '从0开始的肥鱼大冒险 · 把喜欢的地方，记在这里。'),
-      heading, note('管理地点、游玩内容、封面与关联。')),
-    feedback, shell);
+      node('h2', {}, '地点册'), heading),
+    feedback, content);
   root.replaceChildren(section);
 
   let snapshot;
+  let showingPacks = false;
   let view = 'browse';
   let busy = false;
   let disposed = false;
   let focusAfterRender = false;
-  let browseFilter = { text: '', kind: '', quick: '', chips: [] };
+  let browseFilter = { text: '', kind: '', quick: '' };
   // 列表 / 卡片是显式切换；宿主给的面板存储（ctx.memo）能记住上次选择。
   let browseMode = ctx.memo?.get('fpl-browse-view', 'list') === 'grid' ? 'grid' : 'list';
   let pasteOpen = false;
@@ -152,6 +150,9 @@ export function mountPlaces(ctx) {
     feedback.setAttribute('role', error ? 'alert' : 'status');
     feedback.textContent = message;
   };
+  const tellSuccess = (message, result) => {
+    tell(typeof result?.warning === 'string' && result.warning.trim() ? `${message} ${result.warning}` : message);
+  };
   async function call(method, payload) {
     const response = await ctx.invoke(method, payload === undefined ? [] : [payload]);
     if (response?.ok === false) throw new Error(response.error || '宿主拒绝了请求。');
@@ -166,6 +167,42 @@ export function mountPlaces(ctx) {
     const result = await call('list');
     if (!Array.isArray((result.snapshot ?? result).places)) throw new Error('没有收到地点列表。');
     accept(result);
+  }
+  function selectLibrary(packs) {
+    if (busy || showingPacks === packs) return;
+    showingPacks = packs;
+    tell();
+    dailyTab.setAttribute('aria-pressed', String(!packs));
+    storyTab.setAttribute('aria-pressed', String(packs));
+    addPlace.hidden = packs || !BROWSE_VIEWS.includes(view);
+    content.replaceChildren(packs ? packPage : shell);
+    if (packs) void refresh();
+    else void refresh({ passive: true });
+  }
+  async function refreshPackPlaces() {
+    const expanded = new Set(Array.from(packPage.querySelectorAll('details'))
+      .filter((item) => item.open).map((item) => item.getAttribute('data-pack')));
+    const reload = button('刷新', () => void refresh());
+    packPage.replaceChildren(row(note('正在读取故事包地点…'), reload));
+    const { packs } = await call('list', { view: 'storyPlaces' });
+    if (!live()) return;
+    if (!Array.isArray(packs)) throw new Error('没有收到故事包地点。');
+    const groups = packs.map((pack) => {
+      const places = list(pack.locations);
+      const summary = node('summary', {},
+        node('strong', {}, pack.title),
+        node('span', { class: 'fpl-muted' }, `${pack.mode === 'free' ? '自由故事' : '选项式'} · ${places.length} 处${pack.enabled === false ? ' · 已停用' : ''}`));
+      const cards = places.map((place) => node('article', { class: 'fpl-pack-place' },
+        node('h4', {}, place.name), place.desc ? note(place.desc) : null));
+      const group = node('details', { class: 'fpl-pack', 'data-pack': pack.id }, summary,
+        places.length ? node('div', { class: 'fpl-grid' }, cards) : note('这篇故事没有单独列出地点。'));
+      group.open = expanded.has(pack.id);
+      return group;
+    });
+    packPage.replaceChildren(
+      node('div', { class: 'fpl-heading' }, node('h3', {}, `${packs.length} 个故事包`), reload),
+      note('展开故事查看场景。这里的地点只供查阅，游玩请到「故事手账 → 作品库」。'),
+      ...(groups.length ? groups : [note('还没有故事包。')]));
   }
   function lock(value) {
     busy = value;
@@ -230,7 +267,7 @@ export function mountPlaces(ctx) {
       accept(result);
       await onSuccess?.(result);
       if (!live()) return;
-      tell(message);
+      tellSuccess(message, result);
     }, { write: true });
   }
   function go(next, draft) {
@@ -351,7 +388,7 @@ export function mountPlaces(ctx) {
       if (!live()) return;
       accept(result);
       if (fromPaste) { pasteOpen = false; pasteDraft = ''; }
-      tell(`已导入地点「${input.name}」。`); render();
+      tellSuccess(`已导入地点「${input.name}」。`, result); render();
     };
     const pasteText = node('textarea', { rows: 8, 'aria-label': '地点 JSON 或地点草稿', placeholder: '{ "name": "河畔书店", "desc": "窗边总有阳光。", "areas": ["阅读区"] }', spellcheck: 'false' }, pasteDraft);
     pasteText.value = pasteDraft;
@@ -439,17 +476,15 @@ export function mountPlaces(ctx) {
     };
     const display = () => {
       const query = browseFilter.text.trim().toLocaleLowerCase();
-      const now = new Date();
       const matches = places().filter((place) => quickMatch(place, browseFilter.quick)
-        && browseFilter.chips.every((key) => chipMatch(place, key, now))
         && (!browseFilter.kind || categoryValue(place) === browseFilter.kind)
         && (!query || [place.name, place.desc, ...list(place.aliases), ...list(place.tags)].some((text) => String(text ?? '').toLocaleLowerCase().includes(query))));
-      const filtered = browseFilter.quick || browseFilter.kind || browseFilter.text.trim() || browseFilter.chips.length;
+      const filtered = browseFilter.quick || browseFilter.kind || query;
       count.textContent = filtered ? `${matches.length} 处地点（共 ${places().length} 处）` : `${matches.length} 处地点 · 按分类浏览`;
       const empty = () => createEmptyState({ doc: document, title: '没有符合条件的地点。',
         description: filtered ? '试试清除筛选，或者把喜欢的新地方加进来。' : '从一处喜欢的地方开始，写下名字和一句介绍就好。',
         actionLabel: filtered ? '清除筛选' : '添加地点', onAction: () => {
-          browseFilter = { text: '', kind: '', quick: '', chips: [] }; go(filtered ? 'browse' : 'create');
+          browseFilter = { text: '', kind: '', quick: '' }; go(filtered ? 'browse' : 'create');
         } });
       const rows = matches.map(browseMode === 'grid' ? thumbnail : listRow);
       listResults.replaceChildren(...(browseMode === 'list' ? (rows.length ? rows.map((entry) => entry.rowNode) : [empty()]) : []));
@@ -459,18 +494,9 @@ export function mountPlaces(ctx) {
     };
     search.addEventListener('input', () => { browseFilter.text = search.value; display(); });
     category.addEventListener('change', () => { browseFilter.kind = category.value; display(); });
-    const chips = node('div', { class: 'fpl-filters', role: 'group', 'aria-label': '快捷筛选' }, FILTER_CHIPS.map(([key, label]) => {
-      const toggle = button(label, () => {
-        browseFilter.chips = browseFilter.chips.includes(key) ? browseFilter.chips.filter((item) => item !== key) : [...browseFilter.chips, key];
-        toggle.setAttribute('aria-pressed', String(browseFilter.chips.includes(key)));
-        display();
-      }, { class: 'fpl-chip-toggle', 'aria-pressed': String(browseFilter.chips.includes(key)) });
-      return toggle;
-    }));
     display();
     return node('section', { class: 'fpl-stack' },
       node('div', { class: 'fpl-toolbar' }, node('label', { class: 'fpl-search' }, search), category),
-      chips,
       node('div', { class: 'fpl-panehead' }, count, viewToggle, importButton, pasteButton, importFile),
       pastePanel,
       listResults, tileResults,
@@ -903,7 +929,7 @@ export function mountPlaces(ctx) {
     const home = find(snapshot.homeId);
     const overridden = places().filter((place) => place.overridden).length;
     const card = node('section', { class: 'fpl-card fpl-stack' }, node('h3', { tabindex: -1 }, '住所与画风'),
-      node('p', {}, `当前住所：${home?.name ?? '未设置'}`), note('打开一个地点即可设置住所。故事首页会展示住所，出游位置单独记录。'),
+      node('p', {}, `当前住所：${home?.name ?? '未设置'}`), note('打开一个地点即可设置住所。出游位置单独记录。'),
       node('form', { class: 'fpl-stack', onsubmit: (event) => {
         event.preventDefault();
         void submit('setDefaultStyle', { style: style.value.trim() }, '已保存默认画风。', render);
@@ -937,7 +963,7 @@ export function mountPlaces(ctx) {
   function render() {
     if (!live()) return;
     renderRail();
-    addPlace.hidden = !BROWSE_VIEWS.includes(view);
+    addPlace.hidden = showingPacks || !BROWSE_VIEWS.includes(view);
     let contents;
     if (!snapshot) contents = node('p', { class: 'fpl-empty' }, '正在读取地点库…');
     else if (view === 'settings') contents = settings();
@@ -954,6 +980,10 @@ export function mountPlaces(ctx) {
     if (focusAfterRender) { focusAfterRender = false; main.querySelector('h3')?.focus(); }
   }
   async function refresh({ passive = false } = {}) {
+    if (showingPacks) {
+      return run(refreshPackPlaces, { onError: () => packPage.replaceChildren(
+        row(note('暂时读不到故事包地点。'), button('重新读取', () => void refresh()))) });
+    }
     if (passive && (busy || ['create', 'edit', 'cover', 'settings', 'migration'].includes(view) || pasteOpen || pasteDraft.trim())) return;
     await run(async () => {
       await refreshSnapshot();

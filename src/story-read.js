@@ -11,17 +11,17 @@
 import { areasNow, descNow } from './phases.js';
 import { hoursState } from './venues.js';
 import { minutesIn } from './state.js';
-import { describeMemory, describePack } from './story-panel.js';
+import { describeMemory, describePack, splitPostcardEvents, storyStepHint } from './story-panel.js';
 import { jointView } from './joint.js';
 
 /** 一篇故事的公开卡：只有元数据与「能不能玩」，不返回节点内容或未来分支。 */
 function publicCard(ctx, row) {
   const { pack, enabled } = row;
-  const venue = ctx.allPlaces.find((item) => item.id === pack.placeId);
-  const view = describePack(row, venue, minutesIn(ctx.timezone, ctx.now), ctx.visitCount(pack.placeId), ctx.completedStoryIds(), { freeEnabled: ctx.freeEnabled });
+  const venue = ctx.places.find((item) => item.id === pack.placeId);
+  const view = describePack(row, venue, minutesIn(ctx.timezone, ctx.now), ctx.visitCount(pack.placeId), ctx.completedStoryIds(), ctx);
   const meta = pack.metadata ?? {};
   return {
-    id: pack.id, title: pack.title, placeId: pack.placeId, placeName: venue?.name ?? pack.placeId,
+    id: pack.id, title: pack.title, placeId: view.placeId, placeName: view.placeName,
     revision: pack.revision, formatVersion: pack.version, mode: pack.version === 3 ? 'free' : 'static',
     author: meta.author ?? '未标注',
     release: meta.release ?? 'v1', genre: meta.genre ?? '未标注', synopsis: meta.synopsis ?? '',
@@ -88,22 +88,21 @@ export async function readStoryQuery(ctx) {
     const labelOf = (id) => pending?.options?.find(({ id: value }) => value === id)?.label ?? id;
     // 共同决定只从 joint.js 取一份：阶段、该谁投、谁能投、文案全在里面。
     const joint = pending?.actor === 'joint' ? jointView(pending, labelOf, ctx.language) : null;
-    return { ok: true, queryAt, state: trip ? trip.state : 'none', startStamp: status.startStamp, party: trip?.party ?? ctx.party ?? [], trip: trip ? {
+    return { ok: true, queryAt, state: trip ? trip.state : 'none', startStamp: status.startStamp,
+      ...(status.encounter ? { encounter: status.encounter } : {}), ...(status.returnTo ? { returnTo: status.returnTo } : {}),
+      party: trip?.party ?? ctx.party ?? [], trip: trip ? {
       id: trip.id, stamp: trip.stamp, runId: ctx.runId,
       title: trip.title, packId: trip.packId, revision: trip.revision, placeId: trip.placeId, placeName: trip.placeName,
-      step: trip.step, actor: trip.actor ?? null, complete: trip.complete, blocked: trip.blocked || null, nextArea: trip.nextArea || null,
+      step: trip.step, actor: trip.mainChatTurn ? 'fish' : trip.actor ?? null, complete: trip.complete, blocked: trip.blocked || null, nextArea: trip.nextArea || null,
       mode: trip.mode ?? 'static', maxTurns: trip.maxTurns ?? null, free: trip.free ?? null, participation: trip.participation ?? 'solo', party: trip.party ?? [],
       events: [...trip.events], choices: [...trip.choices], pending: trip.pending ? { id: trip.pending.id, event: trip.pending.event,
-        prompt: trip.pending.prompt, actor: trip.pending.actor ?? 'owner',
+        prompt: trip.pending.prompt, actor: trip.pending.actor ?? (trip.mainChatTurn ? 'fish' : 'owner'),
         jointResolution: trip.pending.jointResolution ?? null, votes: { ...(trip.pending.votes ?? {}) },
         options: trip.pending.options.map(({ id, label }) => ({ id, label })) } : null,
       // 文字通道只看这一行就知道该谁投：共同决定里空票面两席都能先投，只剩一席时才是那一席的回合。
       joint: joint ? { stage: joint.stage, seat: joint.seat, resolution: joint.resolution, canVote: joint.canVote,
         votes: joint.votes, seats: joint.seats, hint: joint.hint } : null,
-      hint: trip.step !== 'choose' ? null : joint ? joint.hint
-        : trip.actor === 'fish'
-          ? '这一票轮到鱼（你）自己提交：把她的选择用 say 交进来即可，不要等用户替她选。'
-          : trip.actor === 'owner' ? '这一票等用户（主人）自己提交；鱼不能代投。' : null,
+      hint: storyStepHint(trip),
       timeline: [...trip.timeline],
     } : null };
   }
@@ -111,12 +110,16 @@ export async function readStoryQuery(ctx) {
     const memories = ctx.savedTrips().filter((trip) => trip.storyRun);
     const memory = args.id ? memories.find((trip) => trip.id === args.id || trip.storyRun.runId === args.id) : memories[0];
     if (!memory) return { ok: false, code: args.id ? 'NOT_FOUND' : 'NO_MEMORY', error: '没有找到已保存的故事回忆。' };
-    const view = describeMemory(memory);
+    const snapshot = ctx.catalog();
+    const view = describeMemory(memory, Array.isArray(snapshot) ? snapshot : await snapshot);
+    const { events: normalEvents, postcard: eventPostcard } = splitPostcardEvents(memory.events);
+    const postcard = eventPostcard || (typeof memory.postcard === 'string' ? memory.postcard : '');
     const areas = [...new Set((memory.visited ?? []).map((item) => item.area).filter(Boolean))];
     const choices = (memory.choices ?? []).map((item) => item.option).filter(Boolean);
-    const summary = memory.storyRun.free ? view.summary : [`${memory.storyRun.endingNodeId ? '完整' : '中途结束'}：${memory.storyRun.title}`, memory.placeName,
+    const summary = memory.storyRun.free ? view.summary : [`${view.complete ? '完整' : '中途结束'}：${memory.storyRun.title}`, memory.placeName,
       areas.length ? `实际走过：${areas.join('、')}` : '', choices.length ? `实际选择：${choices.join('、')}` : '',
-      memory.events?.length ? `实际事件：${memory.events.join('；')}` : ''].filter(Boolean).join('。');
+      normalEvents.length ? `实际事件：${normalEvents.join('；')}` : '',
+      postcard ? `明信片：${postcard}` : ''].filter(Boolean).join('。');
     return { ok: true, queryAt, source: 'fun_story_recap', memory: { ...view, runId: memory.storyRun.runId ?? null,
       sourceRunId: memory.storyRun.sourceRunId ?? null, summary } };
   }

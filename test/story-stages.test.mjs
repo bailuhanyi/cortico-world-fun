@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FunWorld } from '../src/world.js';
 import { BUILTIN_STORY_PACKS, SAMPLE_STORY, SAMPLE_VENUE, storyFixtureJson } from './fixtures/story-presets.mjs';
@@ -274,7 +274,7 @@ test('fork preserves spent budget, lineage and idempotence without global effect
   assert.doesNotMatch(recap.memory.summary, /芦苇滩/);
 });
 
-test('changed content and resources refuse incompatible checkpoint forks', async (t) => {
+test('checkpoint forks respect story revisions but tolerate changes to optional daily venues', async (t) => {
   const r = await rig(t);
   const finished = await creek(r);
   const memory = finished.memories[0];
@@ -290,7 +290,26 @@ test('changed content and resources refuse incompatible checkpoint forks', async
   const venue = places.places.find((row) => row.id === 'user-story-creek-letter');
   assert.ok(venue);
   ok(await r.panel('places', 'save', { ...venue, desc: '修改后的场所说明' }));
-  assert.equal((await r.rpc('fork', payload)).code, 'RESOURCE_STALE');
+  const branch = ok(await r.rpc('fork', payload));
+  assert.equal(branch.trip.placeId, `story:${memory.packId}`);
+  assert.equal(branch.trip.step, 'choose');
+});
+
+test('旧版绑定真实地点的检查点仍拒绝资源版本不一致的重玩', async (context) => {
+  const fixture = await rig(context);
+  const finished = await creek(fixture);
+  const memory = finished.memories[0];
+  await fixture.world.stop();
+  const file = fixture.world.stateFile();
+  const state = JSON.parse(await readFile(file, 'utf8'));
+  const original = state.trips.find((trip) => trip.id === memory.id);
+  original.placeId = 'user-story-creek-letter';
+  original.placeName = '旧版溪谷';
+  await writeFile(file, JSON.stringify(state));
+  const restarted = await fixture.create();
+  const result = await restarted.rpc('fork', { memoryId: memory.id, checkpointId: memory.checkpoints[1].id, forkToken: 'legacy-checkpoint-test' });
+  assert.equal(result.code, 'RESOURCE_STALE', result.error);
+  assert.equal(ok(await restarted.rpc('status')).trip, null);
 });
 
 test('first completion remains canonical across divergent replays and record trimming', async (t) => {

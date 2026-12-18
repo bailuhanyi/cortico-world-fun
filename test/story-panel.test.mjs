@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import fsPromises, { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { FunWorld } from '../src/world.js';
 import { SAMPLE_STORY, SAMPLE_VENUE } from './fixtures/story-presets.mjs';
 const TEST_VENUE = { ...SAMPLE_VENUE, id: 'user-panel-creek' };
 const TEST_STORY = { ...SAMPLE_STORY, id: 'user-panel-letter', placeId: TEST_VENUE.id };
-import { requestStoryDecision, StoryAutonomy } from '../src/story-panel.js';
+import { describeMemory, requestStoryDecision, StoryAutonomy } from '../src/story-panel.js';
 import { cleanup } from './tmp.mjs';
 
 const base = 'fun-world-story-';
@@ -52,6 +53,42 @@ const withToken = (s) => ({ ...step(s), token: s.autonomy.token });
 const startPayload = (s, card = s.catalog.find((item) => item.id === TEST_STORY.id)) => ({ packId: card.id, revision: card.revision, startStamp: s.startStamp });
 const choose = (s, optionId) => ({ ...step(s), choiceId: s.trip.pending.id, optionId });
 const expectOk = (value) => { assert.equal(value.ok, true, value.error); return value; };
+
+test('分享的选项故事无需本地入口，重启后能继续、收尾和从检查点重玩', async (context) => {
+  const first = await rig(context);
+  const story = { version: 1, id: 'cloud-letter', title: '云上来信', start: 'door', nodes: [
+    { id: 'door', area: '天空车站', event: '一封信飘到了脚边。', next: 'post' },
+    { id: 'post', area: '云上邮局', event: '邮差签收了这封信。' },
+  ] };
+  const before = await first.panel('places', 'list');
+  expectOk(await first.panel('stories', 'import', { json: JSON.stringify(story) }));
+  const library = expectOk(await first.rpc('status'));
+  const card = library.catalog.find((item) => item.id === story.id);
+  assert.equal(card.available, true, card.problem);
+  assert.equal(card.placeName, '天空车站');
+  const start = expectOk(await first.rpc('start', startPayload(library, card)));
+  const moved = expectOk(await first.rpc('move', step(start)));
+  assert.equal(moved.trip.nextArea, '云上邮局');
+  await first.world.stop();
+  first.clock.now += 86400000;
+  const second = await first.create();
+  const paused = expectOk(await second.rpc('status'));
+  assert.equal(paused.trip.canResume, true);
+  const resumed = expectOk(await second.rpc('resume', step(paused)));
+  const ended = expectOk(await second.rpc('move', step(resumed)));
+  assert.equal(ended.trip.complete, true);
+  const closed = expectOk(await second.rpc('close', step(ended)));
+  assert.equal(closed.memories[0].complete, true);
+  const disk = JSON.parse(await readFile(second.world.stateFile(), 'utf8'));
+  assert.deepEqual(disk.exploration, []);
+  const after = await second.panel('places', 'list');
+  assert.deepEqual(after.places.map((place) => place.id), before.places.map((place) => place.id));
+  const memory = disk.trips[0];
+  const branch = expectOk(await second.rpc('fork', { memoryId: memory.id,
+    checkpointId: memory.storyRun.checkpoints[1].id, forkToken: 'cloud-letter-branch-001' }));
+  assert.equal(branch.trip.nextArea, '云上邮局');
+  await second.world.stop();
+});
 
 async function arrive(rpc) {
   const installed = expectOk(await rpc.installStory());
@@ -381,6 +418,8 @@ test('explicit import, exact pack, both real branches and independent memories',
   const first = expectOk(await rpc('status'));
   assert.equal(first.sample, undefined);
   assert.deepEqual(first.catalog.filter(({ mode }) => mode !== 'free').map(({ id }) => id), ['foldtide-reply-lite', 'drizzled-list', 'bridge-echo-solo', 'swapped-plaque-riddle']);
+  assert.match(first.catalog.find((card) => card.id === 'bridge-echo-solo').description, /你独自到江边散步/);
+  assert.match(first.catalog.find((card) => card.id === 'swapped-plaque-riddle').description, /博物馆特展/);
   assert.equal(first.autonomy.available, false);
   assert.equal((await rpc('start', { packId: 'missing', revision: 'missing', startStamp: first.startStamp })).ok, false);
   await rpc.installStory();
@@ -415,6 +454,75 @@ test('explicit import, exact pack, both real branches and independent memories',
       memory.timeline.map(({ checkpointId, ...rest }) => rest),
     );
   }
+});
+
+test('旧足迹按同版故事的实际终点显示完成，面板与回顾一致且不回填正史', async (t) => {
+  const rigged = await rig(t);
+  const pending = await arrive(rigged.rpc);
+  const next = expectOk(await rigged.rpc('choose', choose(pending, 'follow')));
+  const ended = expectOk(await rigged.rpc('move', step(next)));
+  const closed = expectOk(await rigged.rpc('close', step(ended)));
+  const stateFile = rigged.world.stateFile();
+  await rigged.world.stop();
+  const disk = JSON.parse(await readFile(stateFile, 'utf8'));
+  disk.trips[0].storyRun.endingNodeId = null;
+  disk.storyCanon = [];
+  await writeFile(stateFile, JSON.stringify(disk));
+  const restarted = await rigged.create();
+  try {
+    const before = await readFile(stateFile);
+    const memory = expectOk(await restarted.rpc('status')).memories[0];
+    assert.equal(memory.id, closed.receipt.memoryId);
+    assert.equal(memory.complete, true);
+    assert.equal(memory.endingNodeId, 'reeds-ending');
+    assert.match(memory.summary, /^完整：/);
+    const recap = await restarted.world.tools().find((item) => item.name === 'fun_story_recap').handler({ id: memory.id });
+    assert.equal(recap.memory.complete, true);
+    assert.match(recap.memory.summary, /^完整：/);
+    assert.deepEqual(await readFile(stateFile), before);
+    expectOk(await restarted.rpc('deleteMemory', { memoryId: memory.id }));
+    assert.equal(expectOk(await restarted.rpc('status')).trash[0].complete, true);
+    assert.deepEqual(JSON.parse(await readFile(stateFile, 'utf8')).storyCanon, []);
+  } finally {
+    await restarted.world.stop();
+  }
+});
+
+test('旧选择结局必须命中实际选项，跳过、待投票、不同版本及未走完的分支不算完成', () => {
+  const run = { packId: 'letter', revision: 'one', title: '来信' };
+  const node = { id: 'last', event: '拆信', choices: [{ id: 'read' }, { id: 'wait', next: 'later' }] };
+  const catalog = [{ pack: { id: run.packId, revision: run.revision, nodes: [node] } }];
+  const progress = { packId: run.packId, revision: run.revision, nodeId: node.id, done: true };
+  const trip = { storyRun: run, storyProgress: [progress], choices: [{ event: node.event, option: 'read' }] };
+  assert.equal(describeMemory(trip, catalog).endingNodeId, node.id);
+  for (const change of [
+    { choices: [] }, { choices: [{ event: node.event, option: 'skip' }] }, { choices: [{ event: node.event, option: 'wait' }] },
+    { choices: [{ event: '另一封信', option: 'read' }] }, { pendingChoice: { actor: 'joint' } },
+    { storyProgress: [{ ...progress, revision: 'other' }] }, { storyProgress: [{ ...progress, done: false }] },
+    { storyRun: { ...run, revision: 'other' }, storyProgress: [{ ...progress, revision: 'other' }] },
+  ]) assert.equal(describeMemory({ ...trip, ...change }, catalog).complete, false);
+  const joint = [{ pack: { ...catalog[0].pack, nodes: [{ ...node, actor: 'joint' }] } }];
+  const voted = (votes) => describeMemory({ ...trip, choices: [{ ...trip.choices[0], actor: 'joint', votes }] }, joint);
+  const owner = { actor: 'owner', option: 'read' };
+  assert.equal(voted([owner]).complete, false);
+  assert.equal(voted([owner, { actor: 'fish', option: 'wait' }]).complete, false);
+  assert.equal(voted([owner, { actor: 'fish', option: 'read' }]).complete, true);
+});
+
+test('旧自由故事仅凭有效收尾记录或同版本已满足的条件确认完成', () => {
+  const run = { packId: 'moon', revision: 'one', title: '月亮', free: { turn: 5, flags: { home: true } } };
+  const catalog = [{ pack: { id: run.packId, revision: run.revision, version: 3,
+    setting: { flags: [{ id: 'home' }], ends: [{ id: 'homecoming', when: { flag: 'home' } }] } } }];
+  const memory = describeMemory({ storyRun: run }, catalog);
+  assert.equal(memory.endingNodeId, 'homecoming');
+  assert.equal(memory.complete, true);
+  assert.match(memory.summary, /^完整：/);
+  assert.equal(run.free.ended, undefined);
+  assert.equal(describeMemory({ storyRun: { ...run, revision: 'two' } }, catalog).complete, false);
+  const unfinished = { ...run, free: { turn: 5, summary: '收尾了', flags: { home: false } } };
+  assert.equal(describeMemory({ storyRun: unfinished, leftAt: 123 }, catalog).complete, false);
+  assert.equal(describeMemory({ storyRun: { ...unfinished, endingNodeId: 'end' } }).complete, true);
+  assert.equal(describeMemory({ storyRun: { ...unfinished, endingNodeId: 'end', free: { ...unfinished.free, redo: 1 } } }).complete, false);
 });
 
 test('restart before and after choice, draft resume, and early close preserve only actual facts', async (t) => {
@@ -537,11 +645,13 @@ test('failed atomic rename exposes neither advanced progress nor a committed rec
   const payload = choose(atChoice, 'keep');
   const stateFile = rigged.world.stateFile();
   const before = await readFile(stateFile, 'utf8');
-  const backup = `${stateFile}.before-failed-rename`;
-
-  // Let the temporary write succeed, then block its rename with a directory at the destination.
-  await rename(stateFile, backup);
-  await mkdir(stateFile);
+  const rename = fsPromises.rename;
+  const fault = t.mock.method(fsPromises, 'rename', async (from, to) => {
+    if (to !== stateFile) return rename(from, to);
+    assert.equal(JSON.parse(await readFile(from, 'utf8')).session.choices.at(-1).option, 'keep');
+    throw new Error('simulated rename failure');
+  });
+  syncBuiltinESMExports();
   try {
     const attempted = await rigged.rpc('choose', payload);
     assert.equal(attempted.ok, false);
@@ -552,9 +662,10 @@ test('failed atomic rename exposes neither advanced progress nor a committed rec
     assert.ok(attempted.nextActions.some(({ params }) => params?.intent === 'say'));
     assert.deepEqual(expectOk(await rigged.rpc('status')).trip, atChoice.trip);
   } finally {
-    await rmdir(stateFile);
-    await rename(backup, stateFile);
+    fault.mock.restore();
+    syncBuiltinESMExports();
   }
+  await assert.rejects(fsPromises.stat(`${stateFile}.tmp`), { code: 'ENOENT' });
   assert.equal(await readFile(stateFile, 'utf8'), before);
   const { rpc: restarted } = await rigged.create();
   assert.deepEqual(expectOk(await restarted('status')).trip, atChoice.trip);
@@ -563,6 +674,25 @@ test('failed atomic rename exposes neither advanced progress nor a committed rec
   assert.notEqual(committed.replayed, true);
   assert.equal(committed.receipt.optionId, 'keep');
   assert.deepEqual(committed.trip.choices.map(({ option }) => option), ['keep']);
+});
+
+test('story progress 遇 state.json 目录占位时拒写、回滚内存且 stop 不覆盖', async (t) => {
+  const rigged = await rig(t);
+  const atChoice = await arrive(rigged.rpc);
+  const stateFile = rigged.world.stateFile();
+  await rm(stateFile, { force: true });
+  await mkdir(stateFile);
+  try {
+    const attempted = await rigged.rpc('choose', choose(atChoice, 'keep'));
+    assert.equal(attempted.ok, false);
+    assert.match(attempted.error, /无法读取.*EISDIR/);
+    assert.equal(attempted.receipt, undefined);
+    assert.equal((await fsPromises.stat(stateFile)).isDirectory(), true);
+    await rigged.world.stop();
+    assert.equal((await fsPromises.stat(stateFile)).isDirectory(), true);
+  } finally {
+    await rm(stateFile, { recursive: true, force: true });
+  }
 });
 
 test('cognition is not dispatched if its reservation cannot be written', async (t) => {
@@ -794,4 +924,59 @@ test('corrupted branch storyRun.canonical refuses load without polluting storyCa
 
   assert.deepEqual(await readFile(stateFile), beforeBytes);
   assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).storyCanon.length, 0);
+});
+
+test('12：故事面板摘要与 fun_story_recap 剥离内部明信片标记，保留正常事件与明信片正文且不改写旧档', async (t) => {
+  const rigged = await rig(t);
+  // 1) 静态故事提前收尾
+  const atChoice = await arrive(rigged.rpc);
+  const closed = expectOk(await rigged.rpc('close', step(atChoice)));
+  const mem = closed.memories[0];
+  assert.doesNotMatch(mem.summary, /\[postcard(?::wish)?\]/, '面板摘要不得泄露内部明信片标记');
+  assert.match(mem.summary, /实际事件：/, '保留正常事件');
+  assert.match(mem.summary, /明信片：/, '保留明信片正文');
+  const recap = await rigged.world.tools().find((item) => item.name === 'fun_story_recap').handler({ id: mem.id });
+  assert.equal(recap.ok, true);
+  assert.doesNotMatch(recap.memory.summary, /\[postcard(?::wish)?\]/, 'fun_story_recap 不得泄露内部明信片标记');
+  assert.match(recap.memory.summary, /实际事件：/);
+  assert.match(recap.memory.summary, /明信片：/);
+
+  // 2) 注入旧档 [postcard:wish] 标记，验证不改写旧存档且重启后两种入口均正常展示
+  const stateFile = rigged.world.stateFile();
+  const saved = JSON.parse(await readFile(stateFile, 'utf8'));
+  const targetTrip = saved.trips.find((item) => item.id === mem.id);
+  assert.ok(targetTrip.events.some((e) => e.startsWith('[postcard] ')));
+  targetTrip.events[0] = '[postcard:wish] 完成了旧版小心愿明信片。';
+  const freeTrip = {
+    ...structuredClone(targetTrip),
+    id: 'free-legacy-postcard',
+    events: ['[postcard] 自由故事明信片正文。'],
+    storyRun: {
+      packId: 'park-wind', revision: 'rev-free', title: '公园的风信',
+      participation: 'solo', canonical: true, runId: 'free-run-1',
+      free: { turn: 1, turnBase: 0, segment: 0, redo: 0, facts: {}, flags: {}, counters: {}, summary: '公园的风吹过树梢。', ended: null, log: [{ turn: 1, say: '看看风', narration: '树叶沙沙作响。', at: 1 }] },
+    },
+  };
+  saved.trips.unshift(freeTrip);
+  const rawDisk = JSON.stringify(saved, null, 2);
+  await rigged.world.stop();
+  await writeFile(stateFile, rawDisk, 'utf8');
+
+  const restarted = await rigged.create();
+  const status = expectOk(await restarted.rpc('status'));
+  const staticMem = status.memories.find((item) => item.id === mem.id);
+  const freeMem = status.memories.find((item) => item.id === 'free-legacy-postcard');
+  assert.doesNotMatch(staticMem.summary, /\[postcard(?::wish)?\]/);
+  assert.match(staticMem.summary, /完成了旧版小心愿明信片/);
+  assert.doesNotMatch(freeMem.summary, /\[postcard(?::wish)?\]/);
+  assert.match(freeMem.summary, /公园的风吹过树梢/);
+
+  const tool = restarted.world.tools().find((item) => item.name === 'fun_story_recap').handler;
+  const staticRecap = await tool({ id: mem.id });
+  assert.doesNotMatch(staticRecap.memory.summary, /\[postcard(?::wish)?\]/);
+  assert.match(staticRecap.memory.summary, /完成了旧版小心愿明信片/);
+  const freeRecap = await tool({ id: 'free-legacy-postcard' });
+  assert.doesNotMatch(freeRecap.memory.summary, /\[postcard(?::wish)?\]/);
+  assert.match(freeRecap.memory.summary, /公园的风吹过树梢/);
+  assert.equal(await readFile(stateFile, 'utf8'), rawDisk);
 });

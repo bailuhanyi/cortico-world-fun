@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FunWorld } from '../src/world.js';
 import { StorySecrets } from '../src/story-secrets.js';
+import { StoryImages } from '../src/story-images.js';
 import { DEFAULTS, configGroup, text } from '../src/config.js';
 import { SAMPLE_STORY, SAMPLE_VENUE } from './fixtures/story-presets.mjs';
 import { cleanup } from './tmp.mjs';
@@ -403,6 +404,18 @@ test('top-bar auto-image switch persists, validates, and rolls back a failed wri
   assert.equal(failed.autoImages, true, '落盘失败时回滚到原值');
   assert.equal(cfg.funStoryAutoImages, true);
   await failing.stop();
+});
+
+test('手动配图回执只标明生成时的故事行程和进度，委派不返回场景图', async (context) => {
+  const fixture = await rig(context);
+  const state = await fixture.start();
+  const generate = context.mock.method(StoryImages.prototype, 'generate', async () => ({ status: 'ready', imageId: 'local-test' }));
+  const ready = success(await fixture.call('storyImage'));
+  assert.deepEqual(ready.sceneRef, step(state));
+  assert.deepEqual(ready.image, { status: 'ready', imageId: 'local-test' });
+  generate.mock.mockImplementation(async () => ({ status: 'delegated' }));
+  const delegated = success(await fixture.call('storyImage'));
+  assert.equal(delegated.sceneRef, undefined);
 });
 
 test('pending ComfyUI generation never holds the story queue; story movement cancels late results', async (t) => {

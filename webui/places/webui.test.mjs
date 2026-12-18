@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import fsPromises, { mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FunWorld } from '../../src/world.js';
-import { hasSafeImage, pictureData, selectedMappings, styleDescription, PLACE_LIMITS, DIRECTION_PATTERN, placeOpenNow, placePreviewIssues } from './helpers.js';
+import { hasSafeImage, pictureData, selectedMappings, styleDescription, PLACE_LIMITS, DIRECTION_PATTERN, placePreviewIssues } from './helpers.js';
 import { LIMITS } from '../../src/place-transfer.js';
 import { mountPlaces } from './webui.js';
 import { decodePngTextChunk, encodePngTextChunk, createCoverPng, bytesToBase64, base64ToBytes } from '../shared/png-card.js';
@@ -43,8 +44,59 @@ async function mountLibrary(t, prepare, options = {}) {
   await settled();
   const click = (label) => { const button = root.querySelectorAll('button').find((item) => item.textContent.trim().startsWith(label)); assert.ok(button, label); button.click(); };
   const submit = async () => { root.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true })); await settled(); };
-  return { root, rpc, calls, mounted, settled, click, submit };
+  return { dir, root, rpc, calls, mounted, settled, click, submit };
 }
+
+test('故事包地点按需读取并按包展示，切回日常地点保留未提交的表单', async (context) => {
+  const panel = await mountLibrary(context);
+  assert.equal(panel.calls.some(({ payload }) => payload?.view === 'storyPlaces'), false);
+  const before = await panel.rpc('list');
+  assert.equal(Object.hasOwn(before, 'packs'), false);
+  assert.equal(before.places.some(({ name }) => name === '灯灭驿'), false);
+  panel.click('添加地点');
+  const form = panel.root.querySelector('form');
+  form.querySelector('input').value = '未保存的小店';
+  panel.click('故事包地点');
+  await panel.settled();
+  assert.equal(panel.root.querySelector('form'), null);
+  assert.equal(panel.root.querySelectorAll('button').find((item) => item.textContent === '添加地点').hidden, true);
+  const groups = () => panel.root.querySelectorAll('details');
+  assert.equal(groups().length, 9);
+  assert.equal(groups().flatMap((group) => group.querySelectorAll('article')).length, 27);
+  const lantern = () => groups().find((group) => group.textContent.includes('山雾彼端的灯火'));
+  assert.equal(lantern().open, false);
+  assert.deepEqual(lantern().querySelectorAll('h4').map((heading) => heading.textContent), ['灯灭驿', '回风径', '摘星崖']);
+  assert.match(lantern().textContent, /半山腰的两层石屋/);
+  assert.equal(lantern().querySelectorAll('button').length, 0);
+  lantern().open = true;
+  panel.click('刷新');
+  await panel.settled();
+  assert.equal(lantern().open, true);
+  panel.click('日常地点');
+  await panel.settled();
+  assert.equal(panel.root.querySelector('form'), form);
+  assert.equal(form.querySelector('input').value, '未保存的小店');
+  assert.deepEqual(await panel.rpc('list'), before);
+});
+
+test('故事包地点加载失败可重试，停用或没有地点的故事仍可查看', async (context) => {
+  let attempts = 0;
+  const panel = await mountLibrary(context, null, { invoke(method, payload, rpc) {
+    if (payload?.view !== 'storyPlaces') return rpc(method, payload);
+    if (++attempts === 1) return { ok: false, error: '读取失败' };
+    return { ok: true, packs: [{ id: 'night', title: '夜车', mode: 'choice', enabled: false, locations: [] }] };
+  } });
+  panel.click('故事包地点');
+  await panel.settled();
+  assert.match(panel.root.textContent, /读取失败/);
+  panel.click('重新读取');
+  await panel.settled();
+  assert.match(panel.root.querySelector('details').textContent, /夜车选项式 · 0 处 · 已停用.*没有单独列出地点/);
+  panel.click('日常地点');
+  await panel.settled();
+  assert.match(panel.root.textContent, /海洋馆/);
+  assert.doesNotMatch(panel.root.textContent, /读取失败/);
+});
 
 test('settings saves twice with the latest committed revision on the same page', async (t) => {
   const h = await mountLibrary(t);
@@ -99,7 +151,7 @@ test('左栏六项筛选与三项整理入口：计数按快照现算，切换�
     全部地点: places.length,
     可玩场所: places.filter((place) => place.playable === true).length,
     只是地点: places.filter((place) => place.playable !== true).length,
-    故事地点: places.filter((place) => place.storyBound === true).length,
+    关联故事: places.filter((place) => place.storyBound === true).length,
     我的地点: places.filter((place) => place.userPlace === true).length,
     住所: places.filter((place) => place.isHome === true).length,
   };
@@ -114,10 +166,10 @@ test('左栏六项筛选与三项整理入口：计数按快照现算，切换�
   for (const label of ['住所与默认画风', '本地插画', '从小世界迁入']) assert.ok(railButton(label), label);
   assert.equal(Number(railButton('全部地点').getAttribute('aria-current') === 'true'), 1, '默认停在全部地点');
 
-  railButton('故事地点').click(); await h.settled();
-  assert.equal(railButton('故事地点').getAttribute('aria-current'), 'true');
+  railButton('关联故事').click(); await h.settled();
+  assert.equal(railButton('关联故事').getAttribute('aria-current'), 'true');
   assert.equal(railButton('全部地点').getAttribute('aria-current'), null);
-  assert.match(h.root.textContent, new RegExp(`${expected.故事地点} 处地点`));
+  assert.match(h.root.textContent, new RegExp(`${expected.关联故事} 处地点`));
   assert.match(h.root.textContent, /折潮港/);
   assert.match(h.root.textContent, /折角巷/);
 
@@ -185,23 +237,10 @@ test('host-native locations module exports a mount function', () => {
   assert.equal(typeof mountPlaces, 'function');
 });
 
-test('前端限制和方向正则与 transfer 保持一致；营业过滤覆盖跨夜和边界', async () => {
+test('前端限制和方向正则与 transfer 保持一致', async () => {
   assert.deepEqual(PLACE_LIMITS, LIMITS);
   const transfer = await readFile(new URL('../../src/place-transfer.js', import.meta.url), 'utf8');
   assert.ok(transfer.includes(`const DIRECTION = ${DIRECTION_PATTERN.toString()};`));
-  const at = (hour, minute = 0) => new Date(2026, 11, 5, hour, minute);
-  const day = { hours: { open: '09:00', close: '21:00' } };
-  const night = { hours: { open: '18:00', close: '02:00' } };
-  assert.equal(placeOpenNow(day, at(8, 59)), false);
-  assert.equal(placeOpenNow(day, at(9)), true);
-  assert.equal(placeOpenNow(day, at(21)), false);
-  assert.equal(placeOpenNow(night, at(23)), true);
-  assert.equal(placeOpenNow(night, at(1, 59)), true);
-  assert.equal(placeOpenNow(night, at(2)), false);
-  assert.equal(placeOpenNow(night, at(12)), false);
-  assert.equal(placeOpenNow({ hours: { open: '00:00', close: '00:00' } }, at(12)), true);
-  assert.equal(placeOpenNow({}, at(12)), true);
-  assert.equal(placeOpenNow({ hours: { open: 'bad', close: '99:00' } }, at(12)), true);
 });
 
 test('三种模板只填入新建表单，脏草稿确认可取消，模板可通过真实后端保存', async (t) => {
@@ -302,26 +341,27 @@ test('粘贴预览实时解析、校验并保留文本，错误恢复后可填�
   assert.equal(labeledControl(h.root.querySelector('form'), '地点名称').value, '书店');
 });
 
-test('胶囊与左栏、分类、关键词取交集，计数与清空筛选同步', async (t) => {
+test('地点册只保留左栏、分类和关键词筛选，计数与清空筛选同步', async (context) => {
   const fixtures = [
-    { id: 'one', name: '茶屋甲', kind: 'food', userPlace: true, playable: true, food: { items: ['茶'] }, souvenirs: ['杯垫'], hours: { open: '00:00', close: '00:00' } },
-    { id: 'two', name: '茶屋乙', kind: 'food', userPlace: false, playable: true, food: { items: ['茶'] } },
-    { id: 'three', name: '花园', kind: 'park', userPlace: true, playable: true, souvenirs: ['书签'] },
+    { id: 'one', name: '茶屋甲', kind: 'food', userPlace: true, playable: true },
+    { id: 'two', name: '茶屋乙', kind: 'food', userPlace: false, playable: true },
+    { id: 'three', name: '花园', kind: 'park', userPlace: true, playable: true },
   ];
-  const h = await mountLibrary(t, null, { invoke: async (method, payload, rpc) => method === 'list' ? { ok: true, revision: 0, places: fixtures } : rpc(method, payload) });
-  const chips = () => h.root.querySelectorAll('button').filter((node) => node.className === 'fpl-chip-toggle');
+  const h = await mountLibrary(context, null, { invoke: async (method, payload, rpc) => method === 'list' ? { ok: true, revision: 0, places: fixtures } : rpc(method, payload) });
+  const buttons = h.root.querySelectorAll('button');
+  assert.equal(buttons.filter((item) => item.textContent.startsWith('我的地点')).length, 1);
+  assert.equal(buttons.some((item) => ['此刻营业中', '能吃喝', '有纪念品'].includes(item.textContent)), false);
+  assert.equal(h.root.querySelectorAll('div').some((item) => item.getAttribute('aria-label') === '快捷筛选'), false);
   const count = () => h.root.querySelectorAll('p').find((node) => node.className === 'fpl-pane-count').textContent;
-  const toggle = (label) => chips().find((node) => node.textContent === label).click();
-  toggle('能吃喝'); assert.match(count(), /^2 处地点/);
-  toggle('有纪念品'); assert.match(count(), /^1 处地点/);
-  toggle('我的地点'); toggle('此刻营业中'); assert.match(count(), /^1 处地点/);
-  assert.ok(chips().every((node) => node.getAttribute('aria-pressed') === 'true'));
   const search = h.root.querySelectorAll('input').find((node) => node.getAttribute('type') === 'search');
   search.value = '茶屋'; search.dispatchEvent(new Event('input'));
+  assert.match(count(), /^2 处地点/);
   const category = h.root.querySelectorAll('select').find((node) => node.getAttribute('aria-label') === '按分类筛选');
   category.value = 'food'; category.dispatchEvent(new Event('change'));
-  h.click('可玩场所');
+  h.click('我的地点');
   assert.match(count(), /^1 处地点/);
+  assert.match(h.root.textContent, /茶屋甲/);
+  assert.doesNotMatch(h.root.textContent, /茶屋乙/);
   assert.equal(h.root.querySelectorAll('input').find((node) => node.getAttribute('type') === 'search').value, '茶屋');
   const nextCategory = h.root.querySelectorAll('select').find((node) => node.getAttribute('aria-label') === '按分类筛选');
   assert.equal(nextCategory.value, 'food');
@@ -330,7 +370,7 @@ test('胶囊与左栏、分类、关键词取交集，计数与清空筛选同�
   assert.match(h.root.textContent, /没有符合条件的地点/);
   h.click('清除筛选');
   assert.match(count(), /^3 处地点/);
-  assert.ok(chips().every((node) => node.getAttribute('aria-pressed') === 'false'));
+  assert.equal(h.root.querySelectorAll('button').find((item) => item.textContent.startsWith('全部地点')).getAttribute('aria-current'), 'true');
 });
 
 test('新建与编辑实时字数支持 Unicode，行内提示可恢复且不阻止提交', async (t) => {
@@ -381,6 +421,64 @@ const labeledControl = (root, label) => {
   assert.ok(field, label);
   return field.querySelector('input, textarea, select');
 };
+
+async function withBackupFailure(context, backupFile, operation) {
+  const rename = fsPromises.rename;
+  const fault = context.mock.method(fsPromises, 'rename', async (from, to) => {
+    if (to !== backupFile) return rename(from, to);
+    throw Object.assign(new Error('模拟独立副本写入失败'), { code: 'EACCES', syscall: 'rename' });
+  });
+  syncBuiltinESMExports();
+  try {
+    await operation();
+  } finally {
+    fault.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+function statusText(root) {
+  const feedback = root.querySelectorAll('div').find((item) => item.className === 'fpl-feedback');
+  assert.equal(feedback.getAttribute('role'), 'status');
+  return feedback.textContent;
+}
+
+for (const existing of [true, false]) {
+  test(`L2：折潮港副本${existing ? '更新' : '首次写入'}失败仍显示保存成功，编辑海洋馆后副本自动更新`, async (context) => {
+    const panel = await mountLibrary(context);
+    const directory = join(panel.dir, 'fun');
+    const venueFile = join(directory, 'venues.json');
+    const backupFile = `${venueFile}.promoted-overrides.bak.json`;
+    const portDesc = async (file) => JSON.parse(await readFile(file, 'utf8')).overrides['user-ezfvd'].desc;
+    const saveDesc = async (desc) => {
+      panel.click('编辑地点');
+      labeledControl(panel.root.querySelector('form'), '描写').value = desc;
+      await panel.submit();
+      assert.equal(panel.root.querySelector('form'), null);
+      assert.ok(panel.root.querySelectorAll('p').some((item) => item.textContent === desc));
+    };
+
+    panel.click('折潮港'); await panel.settled();
+    if (existing) {
+      await saveDesc('A');
+      assert.equal(statusText(panel.root), '已保存地点。');
+      assert.equal(await portDesc(backupFile), 'A');
+    }
+    await withBackupFailure(context, backupFile, () => saveDesc('B'));
+    assert.match(statusText(panel.root), /^已保存地点。 .*副本未能更新.*手工备份整个 fun\/.*无需重复提交/);
+    assert.equal(panel.calls.filter(({ method }) => method === 'update').length, existing ? 2 : 1);
+    assert.equal(await portDesc(venueFile), 'B');
+    if (existing) assert.equal(await portDesc(backupFile), 'A');
+    else await assert.rejects(readFile(backupFile), { code: 'ENOENT' });
+    assert.deepEqual((await readdir(directory)).filter((name) => name.endsWith('.tmp')), []);
+
+    panel.click('返回浏览'); panel.click('海洋馆'); await panel.settled();
+    await saveDesc('蓝色隧道');
+    assert.equal(await portDesc(backupFile), 'B');
+    assert.equal(statusText(panel.root), '已保存地点。');
+  });
+}
+
 const pasteDraft = (h, text) => {
   h.click('粘贴导入');
   const input = h.root.querySelector('textarea');
@@ -611,6 +709,37 @@ test('本地插画拒绝不支持的格式，不写浏览器存储', async (t) =
   assert.equal(h.root.querySelectorAll('img').length, 0);
 });
 
+test('L2：迁入回执与状态栏同时显示副本提示，恢复后仍以成功状态提示', async (context) => {
+  const panel = await mountLibrary(context, async (rpc) => {
+    const result = await rpc('update', { id: 'user-ezfvd', revision: 0, patch: { venue: { desc: 'A' } } });
+    assert.equal(result.ok, true);
+  });
+  const backupFile = join(panel.dir, 'fun', 'venues.json.promoted-overrides.bak.json');
+  const bundle = JSON.stringify({ format: 'little-world', version: 1, state: { version: 1, places: [{ id: 'river', name: '旧河畔' }], homeId: '' }, covers: {} });
+  panel.click('从小世界迁入');
+  const file = labeledControl(panel.root, '小世界导出的 JSON');
+  file.files = [{ name: 'river.json', size: Buffer.byteLength(bundle), text: async () => bundle }];
+  file.dispatchEvent(new Event('change'));
+  const origin = labeledControl(panel.root, '来源标识');
+  origin.value = '旧世界'; origin.dispatchEvent(new Event('input'));
+  await panel.submit();
+  const action = labeledControl(panel.root, '处理方式');
+  action.value = 'new'; action.dispatchEvent(new Event('change'));
+  panel.click('查看迁入结果预览'); await panel.settled();
+  const approval = labeledControl(panel.root, '我已核对');
+  approval.checked = true; approval.dispatchEvent(new Event('change'));
+
+  await withBackupFailure(context, backupFile, async () => {
+    panel.click('确认迁入'); await panel.settled();
+    const warning = statusText(panel.root);
+    assert.match(warning, /副本未能更新/);
+    assert.match(panel.root.textContent, /迁入完成/);
+    assert.ok(panel.root.querySelectorAll('p').some((item) => item.textContent === warning));
+    panel.click('恢复到迁入前'); panel.click('确认恢复'); await panel.settled();
+    assert.equal(statusText(panel.root), `已恢复到迁入前的地点状态。 ${warning}`);
+  });
+});
+
 test('migration requires decisions, never maps a missing or duplicate target, and preserves explicit policy', () => {
   const choices = new Map([['home', { action: 'bind', targetId: 'new-home' }]]);
   assert.throws(() => selectedMappings(oldPlaces, choices), /河畔/);
@@ -649,13 +778,11 @@ test('cover display and upload use bounded local raster data rather than externa
   assert.equal(await pictureData({ name: 'cover.png', size: 1, contents: 'data:application/octet-stream;base64,AA==' }, 1024, FileReaderStub), 'data:image/png;base64,AA==');
 });
 
-test('被动刷新在新建/编辑/粘贴草稿期间跳过不丢稿，浏览态刷新保留搜索与胶囊筛选', async (t) => {
-  const h = await mountLibrary(t);
-  const chip = (label) => h.root.querySelectorAll('button').find((node) => node.className === 'fpl-chip-toggle' && node.textContent === label);
+test('被动刷新在新建/编辑/粘贴草稿期间跳过不丢稿，浏览态刷新保留搜索与左栏分类', async (context) => {
+  const h = await mountLibrary(context);
   const searchBox = () => h.root.querySelectorAll('input').find((node) => node.getAttribute('type') === 'search');
 
-  // 浏览态：设置搜索词和胶囊筛选后，外部新增地点，被动刷新应拉到新地点并保留筛选
-  chip('我的地点').click();
+  h.click('我的地点');
   searchBox().value = '小院';
   searchBox().dispatchEvent(new Event('input'));
   assert.match(h.root.textContent, /0 处地点/);
@@ -663,7 +790,7 @@ test('被动刷新在新建/编辑/粘贴草稿期间跳过不丢稿，浏览态
   await h.mounted.refresh({ passive: true });
   await h.settled();
   assert.equal(searchBox().value, '小院');
-  assert.equal(chip('我的地点').getAttribute('aria-pressed'), 'true');
+  assert.equal(h.root.querySelectorAll('button').find((item) => item.textContent.startsWith('我的地点')).getAttribute('aria-current'), 'true');
   assert.match(h.root.textContent, /外部新增小院/);
 
   // 粘贴面板打开或存在未清空粘贴草稿时，被动刷新跳过并保留文本

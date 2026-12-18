@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { pickStory, storyAvailability, storyReferences, storyStepBlock } from './story-packs.js';
+import { encounterArea, pickStory, storyReferences, storyStepBlock, storyVenue } from './story-packs.js';
 import { effectiveMaxTurns, evaluateWhen, freeCanContinue, freeSegmentsLeft, freeTurnsLeft, isFreePack, normalizeFreeState, normalizeStoryParty } from './story-free.js';
-import { jointActor, jointView } from './joint.js';
+import { jointActor, jointDecision, jointView } from './joint.js';
 
 export const STORY_ACTIONS = ['start', 'move', 'choose', 'resume', 'close', 'mode', 'pause', 'decide', 'auto', 'fork', 'segment'];
 import { AUTO_SEGMENTS, autoLimits, budgetStop, storyBudget } from './story-reliability.js';
@@ -15,65 +15,104 @@ export const storyFailure = (error, extra = {}) => ({ ...extra, ok: false, error
 
 export function describePack(row, venue, nowMin, visits, completedStoryIds = [], opts = {}) {
   const { pack, enabled } = row;
-  if (pack.version === 3) {
-    const availability = storyAvailability(pack, venue, completedStoryIds);
-    let problem = '';
-    if (!enabled) problem = '这篇故事在「故事工坊」中已停用。';
-    else if (opts.freeEnabled !== true) problem = '自由模式未开启：到从0开始的肥鱼大冒险设置里打开「自由模式（场景包）」。';
-    else if (!venue) problem = '地点绑定已失效，请在从0开始的肥鱼大冒险检查。';
-    else if (!availability.available) problem = availability.missingStoryIds?.length
-      ? `尚未完成正史前置故事：${availability.missingStoryIds.join('、')}。`
-      : '这篇场景包的地点当前不可用。';
-    return {
-      id: pack.id, title: pack.title, description: pack.metadata?.synopsis ?? '', revision: pack.revision,
-      formatVersion: 3, metadata: pack.metadata ? { ...pack.metadata } : null,
-      participation: pack.metadata?.participation ?? 'solo', durationMinutes: pack.metadata?.durationMinutes ?? null,
-      placeId: pack.placeId, placeName: venue?.name ?? pack.placeId, placeDescription: venue?.desc ?? '',
-      builtin: row.builtin === true, mode: 'free',
-      available: !problem, ...(problem ? { problem } : {}),
-    };
-  }
-  const node = pack.nodes.find(({ id }) => id === pack.start);
-  const availability = storyAvailability(pack, venue, completedStoryIds);
+  const scene = storyVenue(pack);
+  const completed = completedStoryIds instanceof Set ? completedStoryIds : new Set(completedStoryIds);
+  const missing = (pack.metadata?.requiresCompleted ?? []).filter((id) => !completed.has(id));
   let problem = '';
-  if (!enabled) problem = '这篇故事在「故事工坊」中已停用。';
-  else if (!availability.available) problem = availability.missingStoryIds?.length
-    ? `尚未完成正史前置故事：${availability.missingStoryIds.join('、')}。`
-    : '地点、区域或时段绑定已失效，请在从0开始的肥鱼大冒险检查。';
-  else if (!pickStory([row], venue, node.area, nowMin, null, visits, completedStoryIds)) problem = '此刻或正史前置条件不满足故事开场。';
+  if (!enabled) problem = '这篇故事已停用。';
+  else if (pack.version === 3 && opts.freeEnabled !== true) problem = '自由模式未开启，请在设置中打开自由模式。';
+  else if (opts.direct === false && missing.length) problem = `尚未完成正史前置故事：${missing.join('、')}。`;
+  else if (opts.direct === false && venue && opts.encounters && !completed.has(pack.id) && !opts.discovered?.includes(pack.id)) {
+    const area = encounterArea(pack, venue);
+    problem = `去「${venue.name}」${area ? `的「${area}」` : ''}探索，或在设置中开启「直接解锁全部故事」。`;
+  }
   return {
-    id: pack.id, title: pack.title, description: pack.version === 2 ? pack.metadata.synopsis : '', revision: pack.revision,
+    id: pack.id, title: pack.title, description: pack.metadata?.synopsis ?? pack.description ?? '', revision: pack.revision,
     formatVersion: pack.version, metadata: pack.metadata ? { ...pack.metadata } : null,
     participation: pack.metadata?.participation ?? 'solo', durationMinutes: pack.metadata?.durationMinutes ?? null,
-    placeId: pack.placeId, placeName: venue?.name ?? pack.placeId, placeDescription: venue?.desc ?? '',
-    builtin: row.builtin === true,
+    placeId: venue?.id ?? scene.id, placeName: venue?.name ?? scene.name, placeDescription: venue?.desc ?? scene.desc,
+    builtin: row.builtin === true, ...(pack.version === 3 ? { mode: 'free' } : {}),
     available: !problem, ...(problem ? { problem } : {}),
   };
 }
 
-export function describeMemory(trip) {
+const POSTCARD_EVENT_RE = /^\[postcard(?::wish)?\] /u;
+
+/** 在展示层统一拆分内部明信片标记，不改写原始存档。 */
+export function splitPostcardEvents(events) {
+  const normal = [];
+  let postcard = '';
+  let wishCompleted = false;
+  for (const event of Array.isArray(events) ? events : []) {
+    if (typeof event !== 'string') continue;
+    if (POSTCARD_EVENT_RE.test(event)) {
+      if (event.startsWith('[postcard:wish] ')) wishCompleted = true;
+      if (!postcard) postcard = event.replace(POSTCARD_EVENT_RE, '');
+    } else {
+      normal.push(event);
+    }
+  }
+  return { events: normal, postcard, wishCompleted };
+}
+
+export function memoryEndingId(trip, catalog = []) {
   const run = trip.storyRun;
+  if (!run || trip.pendingChoice) return null;
+  if (run.free?.ended) return run.free.ended;
+  if (run.endingNodeId && !run.free?.redo) return run.endingNodeId;
+  const pack = catalog.find(({ pack }) => pack.id === run.packId && pack.revision === run.revision)?.pack;
+  if (!pack) return null;
+  if (run.free) {
+    if (!isFreePack(pack) || !run.free.turn) return null;
+    return pack.setting.ends?.find((end) => end.when && evaluateWhen(end.when, run.free))?.id ?? null;
+  }
+  const progress = trip.storyProgress?.find((entry) => entry.packId === run.packId && entry.revision === run.revision);
+  if (!progress?.done || progress.waitingChoiceId) return null;
+  const node = pack.nodes?.find((item) => item.id === progress.nodeId);
+  const choice = trip.choices?.at(-1);
+  if (!node || node.next || choice?.option === 'skip') return null;
+  if (!node.choices) return node.id;
+  if (choice?.event !== node.event || !node.choices.some((option) => option.id === choice.option && !option.next)) return null;
+  if (node.actor === 'joint') {
+    const votes = Object.fromEntries((choice.votes ?? []).map((vote) => [vote.actor, vote.option]));
+    const decision = jointDecision({ actor: choice.actor, options: node.choices, votes, jointResolution: pack.metadata?.jointResolution });
+    if (!decision.advance || decision.optionId !== choice.option) return null;
+  }
+  return node.id;
+}
+
+export function describeMemory(trip, catalog = []) {
+  const run = trip.storyRun;
+  const endingNodeId = memoryEndingId(trip, catalog);
+  const complete = Boolean(endingNodeId);
+  const heading = `${complete ? '完整' : '中途结束'}：${run.title}`;
+  const { events: normalEvents, postcard: eventPostcard } = splitPostcardEvents(trip.events);
+  const postcard = eventPostcard || (typeof trip.postcard === 'string' ? trip.postcard : '');
   if (run?.free) {
     const free = normalizeFreeState(run.free, undefined, run.party);
-    const summary = [`${free.ended ? '完整' : '中途结束'}：${run.title}`, trip.placeName, free.summary,
-      free.log.length ? `实际经过：${free.log.slice(-6).map((entry) => `${entry.say ? `${entry.from || '有人'}说「${entry.say}」；` : ''}${entry.narration}`).join('；')}` : '']
+    const summary = [heading, trip.placeName, free.summary,
+      free.log.length ? `实际经过：${free.log.slice(-6).map((entry) => `${entry.say ? `${entry.from || '有人'}说「${entry.say}」；` : ''}${entry.narration}`).join('；')}` : '',
+      !free.summary && !free.log.length && postcard ? `明信片：${postcard}` : '']
       .filter(Boolean).join('。').slice(0, 900);
     return {
       id: trip.id, runId: run.runId ?? null, sourceRunId: run.sourceRunId ?? null, sourceMemoryId: run.sourceMemoryId ?? null,
       canonical: run.canonical !== false, packId: run.packId, placeName: trip.placeName, title: run.title, revision: run.revision,
-      endedAt: trip.leftAt, complete: Boolean(free.ended), endingNodeId: free.ended ?? null, summary, mode: 'free',
+      endedAt: trip.leftAt, complete, endingNodeId, summary, mode: 'free',
+      ...(postcard ? { postcard } : {}),
       checkpoints: [], timeline: trip.timeline, choices: [],
     };
   }
   const areas = [...new Set((trip.visited ?? []).map((item) => item.area).filter(Boolean))];
   const choices = (trip.choices ?? []).map((item) => item.label ?? item.option).filter(Boolean);
-  const summary = [`${run.endingNodeId ? '完整' : '中途结束'}：${run.title}`, trip.placeName,
+  const summary = [heading, trip.placeName,
     areas.length ? `实际走过：${areas.join('、')}` : '', choices.length ? `实际选择：${choices.join('、')}` : '',
-    trip.events?.length ? `实际事件：${trip.events.join('；')}` : ''].filter(Boolean).join('。');
+    normalEvents.length ? `实际事件：${normalEvents.join('；')}` : '',
+    postcard ? `明信片：${postcard}` : ''].filter(Boolean).join('。');
   return {
     id: trip.id, runId: run.runId ?? null, sourceRunId: run.sourceRunId ?? null, sourceMemoryId: run.sourceMemoryId ?? null,
     canonical: run.canonical !== false, packId: run.packId, placeName: trip.placeName, title: run.title, revision: run.revision,
-    endedAt: trip.leftAt, complete: Boolean(run.endingNodeId), endingNodeId: run.endingNodeId, summary,
+    endedAt: trip.leftAt, complete, endingNodeId, summary,
+    ...(postcard ? { postcard } : {}),
     checkpoints: (run.checkpoints ?? []).map((item) => ({ id: item.id, seq: item.seq, revision: item.revision, resourceVersion: item.resourceVersion, at: item.at,
       nodeId: item.nodeId, ...(item.free ? { free: item.free } : {}),
       resumable: Boolean(item.free ? !item.free.ended : item.pendingChoice || !item.progress?.length || item.progress.some((entry) => !entry.done)) })),
@@ -169,6 +208,27 @@ export function describeStoryTrip(outing, isDraft, catalog, venue, nowMin, visit
   };
 }
 
+export function storyStepHint(trip) {
+  if (!trip || trip.mode === 'free') return null;
+  if (trip.step === 'resume') return '请先让用户确认是否继续这趟未完故事，再用 fun_story_act 的 say 恢复。';
+  if (trip.step === 'blocked') return trip.blocked || '暂时无法继续，请查看当前故事的进入条件。';
+  if (trip.step === 'close') {
+    const progress = trip.complete ? '故事已到结局。' : '这一条路线已停止，尚未达成结局。';
+    return progress + (trip.participation === 'duo' ? '请等用户在面板确认收尾。' : '请等用户明确确认后再用 intent: close 收尾。');
+  }
+  if (trip.mainChatStop) return trip.mainChatStop;
+  const fish = trip.mainChatTurn || trip.actor === 'fish';
+  if (trip.step === 'move') {
+    const next = trip.nextArea ? `继续前往「${trip.nextArea}」` : '继续走到下一幕';
+    const seat = trip.participation === 'solo' ? '。鱼自己走填 as: fish，转达用户指令填 as: owner' : fish ? '，as: fish' : '';
+    return `${trip.actor === 'owner' ? '等用户确认后' : ''}${next}，用最新的 tripId 和 stamp 调用 fun_story_act，intent: say${seat}。`;
+  }
+  if (trip.step !== 'choose' || !trip.pending) return '请用 fun_story_current 核对最新进度。';
+  if (trip.joint) return trip.joint.hint;
+  return fish ? '鱼自己选择，用 fun_story_act 提交 intent: say、as: fish，say 填选项原文或序号。'
+    : '把事件和选项告诉用户，等用户明确选择后再用 say 提交原话，as: owner。';
+}
+
 // A short-lived in-memory capability, held only by the panel that enabled auto-play.
 // This controller never schedules a story action. The panel asks for each step separately.
 export class StoryAutonomy {
@@ -211,6 +271,24 @@ export class StoryAutonomy {
     return Boolean(this.#lease && this.#lease.tripId === tripId && token === this.#lease.token && now < this.#lease.expires);
   }
 
+  freeChatLease(tripId, now) {
+    return this.#lease?.freeChat === true && this.#lease.tripId === tripId && now < this.#lease.expires ? this.#lease.token : null;
+  }
+
+  allowFreeChat(tripId, token, now) {
+    if (!this.#matches(tripId, token, now)) return;
+    this.#lease.freeChat = true;
+    this.#lease.expires = now + CALL_LEASE_MS;
+  }
+
+  mainChatActive(tripId, now) {
+    return this.#lease?.mainChat === true && this.#lease.tripId === tripId && now < this.#lease.expires;
+  }
+
+  continueMainChat(tripId, now) {
+    if (this.mainChatActive(tripId, now)) this.#lease.expires = now + CALL_LEASE_MS;
+  }
+
   clear() {
     this.#lease = undefined;
     this.#inFlight = undefined;
@@ -230,7 +308,8 @@ export class StoryAutonomy {
     const stop = budgetStop(budget, limits, { step: trip.step, stamp: trip.stamp });
     if (stop) return storyFailure(this.#stopNote(stop, limits, Math.max(0, AUTO_SEGMENTS - 1 - budget.segment)));
     const token = randomUUID();
-    this.#lease = { tripId: trip.id, token, expires: now + LEASE_MS, deadline: now + 90_000 };
+    const mainChat = typeof cognition?.request !== 'function' && hasPushEvent && trip.participation === 'solo' && trip.mode !== 'free';
+    this.#lease = { tripId: trip.id, token, mainChat, expires: now + (mainChat ? CALL_LEASE_MS : LEASE_MS), deadline: now + 90_000 };
     return { ok: true, token };
   }
 

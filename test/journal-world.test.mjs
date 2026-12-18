@@ -1,6 +1,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rename, rmdir } from 'node:fs/promises';
+import fsPromises, { readFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { FunWorld } from '../src/world.js';
 import { JournalService } from '../src/journal-service.js';
 import { cleanupAll, tempDir, trackWorld } from './tmp.mjs';
@@ -70,7 +71,7 @@ test('检索可组合条件，地点和收藏链接只读真实保留的行程',
   assert.equal(trip.timeline[0].kind,'enter'); assert.equal(trip.timeline.at(-1).kind,'close');
 });
 
-test('journal favorite / keep 面板别名在原子 rename 失败时回滚内存与磁盘，重试可成功',async()=>{
+test('journal favorite / keep 面板别名在原子 rename 失败时回滚内存与磁盘，重试可成功',async(t)=>{
   const b=await boot();
   await b.tool('fun_go',{place:'漫展',company:'阿岚'});
   await b.tool('fun_home',{note:'留下这趟回忆'});
@@ -80,9 +81,13 @@ test('journal favorite / keep 面板别名在原子 rename 失败时回滚内存
 
   for(const method of ['favorite','keep']){
     const before=await readFile(stateFile,'utf8');
-    const backup=`${stateFile}.before-failed-${method}-rename`;
-    await rename(stateFile,backup);
-    await mkdir(stateFile);
+    const rename = fsPromises.rename;
+    const fault = t.mock.method(fsPromises, 'rename', async (from, to) => {
+      if (to !== stateFile) return rename(from, to);
+      assert.equal(JSON.parse(await readFile(from, 'utf8')).keepsakeTrips[0].id, trip.id);
+      throw new Error('模拟 rename 失败');
+    });
+    syncBuiltinESMExports();
     try{
       const failed=await b.data('journal',method,[{id:trip.id,keep:true}]);
       assert.equal(failed.ok,false,failed.error);
@@ -91,10 +96,11 @@ test('journal favorite / keep 面板别名在原子 rename 失败时回滚内存
       assert.equal(memory.totalKept,0,`${method} 失败后内存不能残留收藏`);
       assert.equal(memory.trips.find((item)=>item.id===trip.id).kept,false);
     }finally{
-      await rmdir(stateFile);
-      await rename(backup,stateFile);
+      fault.mock.restore();
+      syncBuiltinESMExports();
     }
 
+    await assert.rejects(fsPromises.stat(`${stateFile}.tmp`), { code: 'ENOENT' });
     assert.equal(await readFile(stateFile,'utf8'),before,`${method} 失败不改磁盘存档`);
     const disk=JSON.parse(await readFile(stateFile,'utf8'));
     assert.equal(disk.keepsakeTrips.some((item)=>item.id===trip.id),false);
@@ -110,6 +116,26 @@ test('journal favorite / keep 面板别名在原子 rename 失败时回滚内存
     const released=await b.data('journal',method,[{id:trip.id,keep:false}]);
     assert.equal(released.ok,true,released.error);
     assert.equal((await b.data('book')).totalKept,0);
+  }
+});
+
+test('journal favorite 遇 state.json 目录占位时拒写、回滚内存且 stop 不覆盖', async () => {
+  const b = await boot();
+  await b.tool('fun_go', { place: '漫展' });
+  await b.tool('fun_home');
+  const { trips: [trip] } = await b.data('book');
+  const stateFile = b.world.stateFile();
+  await fsPromises.rm(stateFile, { force: true });
+  await fsPromises.mkdir(stateFile);
+  try {
+    const failed = await b.data('journal', 'favorite', [{ id: trip.id, keep: true }]);
+    assert.equal(failed.ok, false);
+    assert.match(failed.error, /无法读取.*EISDIR/);
+    assert.equal((await fsPromises.stat(stateFile)).isDirectory(), true);
+    await b.world.stop();
+    assert.equal((await fsPromises.stat(stateFile)).isDirectory(), true);
+  } finally {
+    await fsPromises.rm(stateFile, { recursive: true, force: true });
   }
 });
 
@@ -191,10 +217,48 @@ test('跨天未完普通出游在 fun_journal 中只打印一次「已有记录�
     getState: () => ({ trips: [], keepsakeTrips: [] }),
     getTimezone: () => 'Asia/Shanghai',
     outings: () => ({ session: null, draft: duoDraft }),
-    draftHint: () => '双人故事《深海夜巡》未完，请去故事手账 → 出游恢复。提前结束须由你在故事面板确认。',
+    draftHint: () => '双人故事《深海夜巡》未完，请去故事手账 → 当前故事恢复。提前结束须由你在故事面板确认。',
   });
   const duoView = service.viewTool({});
   assert.equal(duoView.text.match(/已有记录：/g)?.length, 1);
   assert.match(duoView.text, /双人故事《深海夜巡》未完/);
   assert.match(duoView.text, /已有记录：海洋馆，逛了鲸豚湾。/);
+});
+
+test('Batch3：tripLookup 单条查询不格式化整本手账，与 bookData 保持一致的珍藏优先、排序和返回结构', async () => {
+  const b = await boot();
+  await b.tool('fun_go', { place: '海洋馆' });
+  await b.tool('fun_home', { note: '第一趟' });
+  b.setNow(Date.parse('2026-11-20T18:00:00+08:00'));
+  await b.tool('fun_go', { place: '咖啡店' });
+  await b.tool('fun_home', { note: '第二趟' });
+  const state = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  // 让第一趟同时在 trips 和 keepsakeTrips 中，且 keepsakeTrips 副本带不同备注验证珍藏优先
+  const firstTrip = structuredClone(state.trips[1]);
+  firstTrip.favorite = true;
+  firstTrip.note = '珍藏版备注';
+  state.keepsakeTrips = [firstTrip];
+
+  let outingsCalls = 0;
+  const service = new JournalService({
+    getState: () => state,
+    getTimezone: () => 'Asia/Shanghai',
+    now: () => Date.parse('2026-11-20T19:00:00+08:00'),
+    outings: () => { outingsCalls += 1; return { session: null, draft: null }; },
+    places: () => [],
+  });
+  let bookDataCalls = 0;
+  const origBookData = service.bookData.bind(service);
+  service.bookData = (...args) => { bookDataCalls += 1; return origBookData(...args); };
+
+  const single = service.tripLookup({ id: firstTrip.id }, true);
+  assert.equal(single.ok, true);
+  assert.equal(bookDataCalls, 0, '单条 tripLookup 不应调用 bookData 格式化整本手账');
+  assert.equal(outingsCalls, 0, '单条 tripLookup 不应额外计算整本手账的 outings');
+  assert.equal(single.trips.length, 1);
+  assert.equal(single.trips[0].note, '珍藏版备注', '同 ID 时保持 keepsakeTrips 优先');
+
+  const fullBook = origBookData();
+  assert.deepEqual(single.trips[0], fullBook.trips.find((t) => t.id === firstTrip.id));
+  assert.deepEqual(service.tripLookup({}).trips, fullBook.trips);
 });

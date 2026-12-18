@@ -110,11 +110,22 @@ test('findVenue 认正名 / 别名 / id，找不到返回 null 而不是抛错',
   assert.equal(findVenue(VENUES, 'con').id, 'con');
   assert.equal(findVenue(VENUES, '海洋馆').id, 'aquarium');
   assert.equal(findVenue(VENUES, '水族馆').id, 'aquarium');
+  assert.equal(findVenue(VENUES, '庙会').id, 'templefair');
   assert.equal(findVenue(VENUES, '夏日祭').id, 'templefair');
+  assert.equal(findVenue(VENUES, '夜市').id, 'market');
   assert.equal(findVenue(VENUES, '过山车').id, 'amusement');
   assert.equal(findVenue(VENUES, '从来没听过'), null);
   assert.equal(findVenue(VENUES, ''), null);
   assert.equal(findVenue(VENUES, undefined), null);
+});
+
+test('I：全部 22 处内置预设的别名不与其它预设正名冲突', () => {
+  for (const venue of VENUES) {
+    for (const alias of venue.aliases ?? []) {
+      const clash = VENUES.find((other) => other.id !== venue.id && other.name === alias);
+      assert.equal(clash, undefined, `${venue.name}（${venue.id}）的别名「${alias}」撞上了预设「${clash?.name}」`);
+    }
+  }
 });
 
 test('hoursState：开着 / 快关了 / 已经关了，含打烊前一小时', () => {

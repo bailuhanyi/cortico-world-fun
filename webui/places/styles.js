@@ -80,9 +80,6 @@ export const STYLES = `
 .fpl-tile strong { font-size: 15px; }
 .fpl-tile p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .fpl-chip { border: 1px solid var(--fpl-line); background: var(--fpl-soft); border-radius: 999px; padding: 0 8px; font-size: 12px; }
-.fpl-filters { display: flex; flex-wrap: wrap; gap: 6px; }
-.fpl button.fpl-chip-toggle { min-height: 0; padding: 3px 11px; border-radius: 999px; font-size: 12px; line-height: 1.6; }
-.fpl button.fpl-chip-toggle[aria-pressed="true"] { background: var(--fpl-accent); border-color: var(--fpl-accent); color: var(--accent-foreground, #fff); font-weight: 600; }
 .fpl-cover { display: grid; place-items: center; overflow: hidden; border: 1px solid var(--fpl-line); border-radius: 8px; aspect-ratio: 16 / 7; background: var(--fpl-soft); }
 .fpl-cover > img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: cover; }
 .fpl-original { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; margin: 8px auto 0; }
@@ -105,6 +102,15 @@ export const STYLES = `
 /* ── 地点册版式：左栏「我的地点册 / 整理与设置」+ 右侧封面列表 ── */
 .fpl-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 4px 0 7px; }
 .fpl-heading h2 { margin: 0; }
+.fpl-switcher { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--fpl-soft); }
+.fpl .fpl-switcher button { background: transparent; color: var(--fpl-muted); border: 1px solid transparent; padding: 4px 13px; font-size: 13px; }
+.fpl .fpl-switcher button[aria-pressed=true] { background: var(--fpl-card); color: var(--fpl-strong); border-color: var(--fpl-line); font-weight: 650; }
+.fpl-pack { border: 1px solid var(--fpl-line); border-radius: var(--fpl-round); background: var(--fpl-card); padding: 0 14px; min-width: 0; }
+.fpl-pack summary { cursor: pointer; padding: 13px 0; color: var(--fpl-strong); }
+.fpl-pack summary span { display: inline-block; margin-left: 12px; }
+.fpl-pack > :last-child { margin-bottom: 14px; }
+.fpl-pack-place { border-radius: 9px; background: var(--fpl-soft); padding: 12px; min-width: 0; }
+.fpl-pack-place p { margin-top: 5px; line-height: 1.8; }
 .fpl-shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 26px; align-items: start; min-width: 0; }
 .fpl-rail { min-width: 0; border-right: 1px solid var(--fpl-line); padding-right: 22px; }
 .fpl-rail-group + .fpl-rail-group { border-top: 1px solid var(--fpl-line); margin-top: 18px; padding-top: 16px; }
@@ -125,7 +131,7 @@ export const STYLES = `
 .fpl-rail-refresh { margin-top: 8px; border-top: 1px dashed var(--fpl-line); border-radius: 0; padding-top: 10px; }
 .fpl-pane { min-width: 0; }
 
-.fpl-toolbar { display: flex; gap: 10px; margin-bottom: 14px; }
+.fpl-toolbar { display: flex; gap: 10px; }
 .fpl-search { display: flex; align-items: center; flex: 1; min-width: 0; }
 .fpl-search input { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--fpl-line); border-radius: 9px; background: var(--fpl-card); }
 .fpl-toolbar select { flex: none; width: 132px; max-width: 100%; padding: 9px 10px; border: 1px solid var(--fpl-line); border-radius: 9px; background: var(--fpl-card); }
@@ -186,7 +192,7 @@ export const STYLES = `
   .fpl-rail-item.on::before { display: none; }
   .fpl-rail-set { flex: none; width: auto; min-height: 30px; padding: 4px 11px; border: 1px solid var(--fpl-line); border-radius: 999px; font-size: 11.5px; }
   .fpl-rail-refresh { margin: 0; border-top: 0; padding-top: 4px; }
-  .fpl-toolbar { flex-wrap: wrap; margin-bottom: 12px; }
+  .fpl-toolbar { flex-wrap: wrap; }
   .fpl-search { flex: 1 1 100%; }
   .fpl-toolbar select { width: 100%; }
   .fpl-editor { display: block; }

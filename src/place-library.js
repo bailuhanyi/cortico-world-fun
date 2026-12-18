@@ -219,6 +219,8 @@ export class PlaceLibrary {
   #venues;
   #saveVenue;
   #removeVenue;
+  #captureVenues;
+  #restoreVenues;
   #preview = null;
   #previewTimer;
 
@@ -228,19 +230,23 @@ export class PlaceLibrary {
     if (preview) this.#previewTimer = setTimeout(() => this.#setPreview(null), PREVIEW_TTL).unref();
   }
 
-  constructor({ userDataDir, dataDir, venues = () => [], saveVenue = null, removeVenue = null } = {}) {
+  constructor({ userDataDir, dataDir, venues = () => [], saveVenue = null, removeVenue = null, captureVenues = null, restoreVenues = null } = {}) {
     const root = userDataDir ?? dataDir;
     if (typeof root !== 'string' || !isAbsolute(root) || typeof venues !== 'function') {
       reject('INVALID_INPUT', 'PlaceLibrary requires an absolute user data directory and a venue reader.');
     }
     if (saveVenue !== null && typeof saveVenue !== 'function') reject('INVALID_INPUT', 'saveVenue must be a function.');
     if (removeVenue !== null && typeof removeVenue !== 'function') reject('INVALID_INPUT', 'removeVenue must be a function.');
+    if (captureVenues !== null && typeof captureVenues !== 'function') reject('INVALID_INPUT', 'captureVenues must be a function.');
+    if (restoreVenues !== null && typeof restoreVenues !== 'function') reject('INVALID_INPUT', 'restoreVenues must be a function.');
     this.#dir = resolve(root, 'fun', 'place-library');
     this.#file = join(this.#dir, 'library.json');
     this.#covers = join(this.#dir, 'covers');
     this.#venues = venues;
     this.#saveVenue = saveVenue;
     this.#removeVenue = removeVenue;
+    this.#captureVenues = captureVenues;
+    this.#restoreVenues = restoreVenues;
   }
 
   async #readState() {
@@ -334,6 +340,7 @@ export class PlaceLibrary {
       const name = text(input.name, 40, 'name') || '';
       if (!name) reject('INVALID_INPUT', 'Place name cannot be empty.');
       if (venues.some((place) => cleanKey(place.name) === cleanKey(name))) reject('NAME_CONFLICT', 'A place already uses that name.');
+      const snapshot = this.#captureVenues ? this.#captureVenues() : null;
       // 有「能逛的」就是可玩场所，没有就只是地图上的一个点；交给 venue 清单一并判断。
       const saved = await this.#saveVenue({ ...input, name });
       const place = saved?.venue;
@@ -342,45 +349,94 @@ export class PlaceLibrary {
       if (style || relations.length) put(draft, { id: place.id, style, relations, cover: '', coverFocus: null });
       // 场所本身就是快照的一部分：就算 extras 没变，修订号也要往前走，
       // 否则别的面板拿着旧 revision 还能提交，刚加的地点会被静默盖掉。
-      await this.#save({ ...state, revision: nextCount(state.revision), data: draft });
+      try {
+        await this.#save({ ...state, revision: nextCount(state.revision), data: draft });
+      } catch (error) {
+        try {
+          if (this.#restoreVenues && snapshot !== null) await this.#restoreVenues(snapshot);
+          else if (typeof this.#removeVenue === 'function') await this.#removeVenue(place.id);
+        } catch {}
+        throw error;
+      }
       return { id: place.id };
+    });
+  }
+
+  /** 整组原子更新：先完整校验场所与补充字段，再落盘，任意后段写失败全部回滚。 */
+  async updatePlace(id, { venue = null, supplement = null } = {}) {
+    const hasVenue = Boolean(venue && typeof venue === 'object' && Object.keys(venue).length);
+    const hasSupplement = Boolean(supplement && typeof supplement === 'object' && Object.keys(supplement).length);
+    if (!hasVenue && !hasSupplement) return { id };
+    if (hasVenue) {
+      if (typeof this.#saveVenue !== 'function') reject('UNSUPPORTED', 'This library cannot edit venues.');
+      forbidKeys(venue, VENUE_FIELDS);
+    }
+    if (hasSupplement) {
+      forbidKeys(supplement, [...SUPPLEMENT_FIELDS, 'coverFocus']);
+    }
+    return this.#run(async (state, venues) => {
+      const places = project(state.data, venues);
+      const row = find(places, id);
+      let nextName;
+      if (hasVenue) {
+        nextName = venue.name === undefined ? row.name : text(venue.name, 40, 'name');
+        if (!nextName) reject('INVALID_INPUT', 'Place name cannot be empty.');
+        if (cleanKey(nextName) !== cleanKey(row.name)
+          && venues.some((other) => other.id !== id && cleanKey(other.name) === cleanKey(nextName))) {
+          reject('NAME_CONFLICT', 'A place already uses that name.');
+        }
+      }
+      const draft = structuredClone(state.data);
+      if (hasSupplement) {
+        const updates = editableFields(supplement, id, { fields: SUPPLEMENT_FIELDS });
+        if (updates.relations) checkRelations(updates.relations, places);
+        const existing = draft.extras.find((item) => item.id === id);
+        const next = { ...row, relations: existing?.relations ?? row.relations, ...updates };
+        if (Object.hasOwn(supplement, 'coverFocus')) next.coverFocus = focus(supplement.coverFocus);
+        if (next.coverFocus && !next.cover) reject('INVALID_INPUT', 'A cover is required before setting focus.');
+        put(draft, next);
+      }
+      const snapshot = this.#captureVenues ? this.#captureVenues() : null;
+      const beforeVenue = hasVenue ? structuredClone(venues.find((item) => item.id === id) ?? null) : null;
+      if (hasVenue) {
+        const saved = await this.#saveVenue({ ...venue, id, name: nextName });
+        if (!saved?.ok) reject('INVALID_INPUT', saved?.error ?? 'The venue could not be saved.');
+      }
+      const nextData = hasSupplement ? draft : state.data;
+      const shouldSaveManifest = hasVenue || !same(nextData, state.data);
+      if (shouldSaveManifest) {
+        try {
+          await this.#save({ ...state, revision: nextCount(state.revision), data: nextData });
+        } catch (error) {
+          if (hasVenue) {
+            try {
+              if (this.#restoreVenues && snapshot !== null) await this.#restoreVenues(snapshot);
+              else if (beforeVenue) await this.#saveVenue({ ...beforeVenue, id });
+            } catch {}
+          }
+          throw error;
+        }
+      }
+      return { id };
     });
   }
 
   /** 只改「叙事补充」（画风 / 关联 / 封面焦点）；场所字段走 `updateVenue`。 */
   async update(id, patch) {
-    forbidKeys(patch, [...SUPPLEMENT_FIELDS, 'coverFocus']);
-    return this.#modify((data, places) => {
-      const row = find(places, id);
-      const updates = editableFields(patch, id, { fields: SUPPLEMENT_FIELDS });
-      if (updates.relations) checkRelations(updates.relations, places);
-      // Preserve unresolved relations if a venue vanished after they were saved.
-      const existing = data.extras.find((item) => item.id === id);
-      const next = { ...row, relations: existing?.relations ?? row.relations, ...updates };
-      if (Object.hasOwn(patch, 'coverFocus')) next.coverFocus = focus(patch.coverFocus);
-      if (next.coverFocus && !next.cover) reject('INVALID_INPUT', 'A cover is required before setting focus.');
-      put(data, next);
-      return { id };
-    });
+    return this.updatePlace(id, { supplement: patch });
   }
 
   /** 场所字段（名字/描写/时间/能逛的/纪念品…）走这里；没有 venues 写入器时拒绝。 */
   async updateVenue(id, patch) {
-    if (typeof this.#saveVenue !== 'function') reject('UNSUPPORTED', 'This library cannot edit venues.');
-    forbidKeys(patch, VENUE_FIELDS);
-    return this.#run(async (state, venues) => {
-      const row = find(project(state.data, venues), id);
-      const name = patch.name === undefined ? row.name : text(patch.name, 40, 'name');
-      if (!name) reject('INVALID_INPUT', 'Place name cannot be empty.');
-      if (cleanKey(name) !== cleanKey(row.name)
-        && venues.some((other) => other.id !== id && cleanKey(other.name) === cleanKey(name))) {
-        reject('NAME_CONFLICT', 'A place already uses that name.');
-      }
-      const saved = await this.#saveVenue({ ...patch, id, name });
-      if (!saved?.ok) reject('INVALID_INPUT', saved?.error ?? 'The venue could not be saved.');
-      // venue 变了，快照也变了：修订号跟着走，别让旧 revision 的提交悄悄覆盖。
-      await this.#save({ ...state, revision: nextCount(state.revision), data: state.data });
-      return { id };
+    return this.updatePlace(id, { venue: patch });
+  }
+
+  /** 仅递增地点册 revision（如预设恢复变更了 venues.json 时让旧面板失效）。 */
+  async bumpRevision() {
+    return this.#run(async (state) => {
+      const revision = nextCount(state.revision);
+      await this.#save({ ...state, revision, data: state.data });
+      return { revision };
     });
   }
 
@@ -389,9 +445,19 @@ export class PlaceLibrary {
     return this.#run(async (state, venues) => {
       const row = find(project(state.data, venues), id);
       if (row.playable) reject('PLAYABLE_PLACE', 'Playable venues must be removed through the venue editor.');
+      const snapshot = this.#captureVenues ? this.#captureVenues() : null;
+      const beforeVenue = structuredClone(venues.find((item) => item.id === id) ?? null);
       const removed = await this.#removeVenue(id);
       if (!removed?.ok) reject('INVALID_INPUT', removed?.error ?? 'The venue could not be removed.');
-      return this.#forget(state, id);
+      try {
+        return await this.#forget(state, id);
+      } catch (error) {
+        try {
+          if (this.#restoreVenues && snapshot !== null) await this.#restoreVenues(snapshot);
+          else if (beforeVenue && typeof this.#saveVenue === 'function') await this.#saveVenue({ ...beforeVenue, id });
+        } catch {}
+        throw error;
+      }
     });
   }
 
@@ -539,16 +605,35 @@ export class PlaceLibrary {
         recoveryId = token();
         revision = nextCount(revision);
         // library.json 先落盘（封面也在这里），失败时 venues.json 一个字都没动。
+        const snapshot = this.#captureVenues ? this.#captureVenues() : null;
         await this.#save({ ...state, revision, data: plan.data, recovery: { id: recoveryId, revision, data: state.data, venues: plan.venueUndo } }, plan.images);
         if (writes) {
+          const written = [];
+          const beforeById = new Map(venues.map((venue) => [venue.id, structuredClone(venue)]));
           try {
             for (const { id, patch } of plan.venues) {
               const saved = await this.#saveVenue({ ...patch, id });
               if (!saved?.ok) reject('INVALID_INPUT', saved?.error ?? 'The imported venue could not be saved.');
+              written.push(id);
             }
           } catch (error) {
-            // 场所没写成就把 manifest 退回导入前，别留下指向不存在地点的 receipts。
-            await this.#save({ ...state, revision, data: state.data, recovery: null }, []).catch(() => {});
+            if (written.length > 0) {
+              try {
+                if (this.#restoreVenues && snapshot !== null) {
+                  await this.#restoreVenues(snapshot);
+                } else {
+                  for (const id of written.reverse()) {
+                    const prev = beforeById.get(id) ?? null;
+                    if (prev) await this.#saveVenue({ ...prev, id });
+                    else if (typeof this.#removeVenue === 'function') await this.#removeVenue(id);
+                  }
+                }
+              } catch {}
+            }
+            // 场所没写成就把 manifest 退回导入前，别留下指向不存在地点的 receipts 或漂移版本。
+            await this.#save({ ...state, revision: state.revision, data: state.data, recovery: state.recovery ?? null }, []).catch((rollbackError) => {
+              if (error && typeof error === 'object') error.rollbackErrors = [...(error.rollbackErrors ?? []), rollbackError];
+            });
             throw error;
           }
         }

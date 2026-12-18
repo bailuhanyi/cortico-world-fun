@@ -14,8 +14,14 @@ function purchaseTime(timeline, name, timezone) {
 export function collectSouvenirs(trips, timezone = 'Asia/Shanghai', collection = null) {
   const list = Array.isArray(trips) ? trips : [];
   const map = new Map();
+  const seenTripIds = new Set();
   for (const t of list) {
     if (!t || typeof t !== 'object' || t.storyRun?.canonical === false) continue;
+    const tripId = norm(t.id, 100);
+    if (tripId) {
+      if (seenTripIds.has(tripId)) continue;
+      seenTripIds.add(tripId);
+    }
     const placeId = norm(t.placeId, 80); if (!placeId) continue;
     const placeName = norm(t.placeName, 40) || placeId;
     const day = tripDay(t, timezone);
@@ -24,11 +30,14 @@ export function collectSouvenirs(trips, timezone = 'Asia/Shanghai', collection =
     for (const name of new Set((Array.isArray(t.souvenirs) ? t.souvenirs : []).map((s) => norm(s, 40)).filter(Boolean))) {
       const key = `${placeId}::${name}`;
       const purchased = purchaseTime(t.timeline, name, timezone);
+      const source = Array.isArray(t.timeline) && t.timeline.find(point => point?.kind === 'buy' && point.text === '买了' + name);
+      const origin = source?.event && t.timeline.find(point => point?.kind === 'event' && point.text === source.event);
       const memory = {
         id: norm(t.id, 100), day, leftAt: Number(t.leftAt) || 0,
         company: norm(t.company, 40), note: norm(t.note, 120), summary,
         ...(storyTitle ? { storyTitle } : {}),
         ...(purchased ? { purchased } : {}),
+        ...(origin?.text ? { discovery: norm(origin.text, 160), discoveryArea: norm(origin.area, 60) } : {}),
       };
       const cur = map.get(key);
       if (!cur) map.set(key, { key, name, placeId, placeName, firstDay: day, lastDay: day, times: 1, memories: [memory] });

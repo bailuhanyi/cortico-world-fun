@@ -676,12 +676,12 @@ test('自动配图：故事翻页也会准备一份，只对委派来源生效',
   const b = await boot(t, { cfg: { funStoryImages: true } });
   const started = await startPack(b, duoPack(b.venue.id));
   const before = b.world.envPromptVars().fun_places_block;
-  assert.match(before, /自动准备的参数/, '开局这一屏也自动备好参数');
-  assert.match(before, /imggen_draw/);
+  assert.doesNotMatch(before, /imggen_draw/, '还没走入第一幕时不发空画面');
   const move = await b.json('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'say', say: '往里走' });
   assert.equal(move.ok, true, move.error);
   const block = b.world.envPromptVars().fun_places_block;
-  assert.match(block, /自动准备的参数/, '翻到新的一屏会换一份参数');
+  assert.match(block, /imggen_draw/, '第一幕有正文后才准备画面');
+  assert.doesNotMatch(b.world.envPromptVars().fun_places_block, /imggen_draw/);
   assert.notEqual(block, before);
 
   const quiet = await boot(t, { cfg: { funStoryImages: true, funStoryAutoImages: false } });

@@ -27,6 +27,7 @@ import { normalizeWishes } from './wishes.js';
 import { inspectStoryProgress, normalizeStoryProgress } from './story-packs.js';
 import { normalizeExploration, recordExploration } from './exploration.js';
 import { normalizeTimeline, normalizeRoute, normalizeRoutes, addMoment, timelineFor } from './journeys.js';
+import { souvenirMenu } from './outing-details.js';
 import { normalizeStoryCanon } from './story-canon.js';
 import { dmBudget } from './story-dm.js';
 import { normalizeStoryReceipts, storyBudget, AUTO_SEGMENTS } from './story-reliability.js';
@@ -115,7 +116,29 @@ function stableTripId(raw) {
   return id || newTripId(raw?.placeId, raw?.enteredAt, raw?.leftAt);
 }
 
-function mergeCollection(existing, additions) {
+function pruneTripIds(ids, retainedIds = null, max = 100) {
+  const unique = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(ids) ? ids : []) {
+    const id = text(raw, 100);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    unique.push(id);
+  }
+  if (unique.length <= max) return unique;
+  const keep = new Set();
+  if (retainedIds && retainedIds.size) {
+    const priority = unique.filter((id) => retainedIds.has(id));
+    for (const id of priority.slice(-max)) keep.add(id);
+  }
+  if (keep.size < max) {
+    const rest = unique.filter((id) => !keep.has(id));
+    for (const id of rest.slice(-(max - keep.size))) keep.add(id);
+  }
+  return unique.filter((id) => keep.has(id));
+}
+
+function mergeCollection(existing, additions, retainedIds = null) {
   const map = new Map();
   for (const item of [...(Array.isArray(existing) ? existing : []), ...(Array.isArray(additions) ? additions : [])]) {
     const placeId = text(item?.placeId, 80);
@@ -124,17 +147,30 @@ function mergeCollection(existing, additions) {
     const key = `${placeId}::${name}`;
     const day = text(item.day, 10);
     const at = Number(item.at) || 0;
+    const incomingIds = Array.isArray(item.tripIds)
+      ? item.tripIds.map((x) => text(x, 100)).filter(Boolean)
+      : (item.tripId ? [text(item.tripId, 100)].filter(Boolean) : []);
     const cur = map.get(key);
-    if (!cur) map.set(key, { key, placeId, placeName: text(item.placeName, 40) || placeId, name, firstDay: text(item.firstDay, 10) || day, lastDay: text(item.lastDay, 10) || day, firstAt: Number(item.firstAt) || at, lastAt: Number(item.lastAt) || at, times: Math.max(1, Number(item.times) || 1), tripIds: Array.isArray(item.tripIds) ? textList(item.tripIds, 100, 100) : (item.tripId ? [text(item.tripId, 100)] : []) });
-    else {
+    if (!cur) {
+      map.set(key, {
+        key, placeId, placeName: text(item.placeName, 40) || placeId, name,
+        firstDay: text(item.firstDay, 10) || day, lastDay: text(item.lastDay, 10) || day,
+        firstAt: Number(item.firstAt) || at, lastAt: Number(item.lastAt) || at,
+        times: Math.max(1, Number(item.times) || 1),
+        tripIds: incomingIds,
+      });
+    } else {
       cur.times += Math.max(1, Number(item.times) || 1);
-      if (Array.isArray(item.tripIds)) for (const tripId of item.tripIds) if (!cur.tripIds.includes(tripId)) cur.tripIds.push(text(tripId, 100));
+      for (const tripId of incomingIds) if (!cur.tripIds.includes(tripId)) cur.tripIds.push(tripId);
       if (day && (!cur.firstDay || day < cur.firstDay)) { cur.firstDay = day; cur.firstAt = at; }
       if (day && (!cur.lastDay || day > cur.lastDay)) { cur.lastDay = day; cur.lastAt = at; }
-      if (item.tripId && !cur.tripIds.includes(item.tripId)) cur.tripIds.push(text(item.tripId, 100));
     }
   }
-  return [...map.values()].sort((a, b) => b.lastAt - a.lastAt || a.name.localeCompare(b.name));
+  const result = [...map.values()];
+  for (const entry of result) {
+    entry.tripIds = pruneTripIds(entry.tripIds, retainedIds, 100);
+  }
+  return result.sort((a, b) => b.lastAt - a.lastAt || a.name.localeCompare(b.name));
 }
 
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -347,12 +383,13 @@ function normalizeTrip(raw, fallbackId = '') {
   };
 }
 
-function normalizeSession(raw) {
+export function normalizeSession(raw) {
   const trip = normalizeTrip(raw);
   if (!trip) return null;
   return {
     ...trip,
     id: text(raw.id, 100) || `${trip.placeId}-${trip.enteredAt}`,
+    ...(raw.encounter ? { encounter: { ...raw.encounter } } : {}),
     lastAt: Number.isFinite(Number(raw.lastAt)) ? Number(raw.lastAt) : trip.enteredAt,
     // 仅选项式故事的真实待选由 storyProgress.waitingChoiceId 锚定；普通出游的旧岔路已下线。
     pendingChoice: isStoryPendingChoice(raw) ? normalizePendingChoice(raw.pendingChoice) : null,
@@ -372,6 +409,14 @@ export function outingStatus(state, day, nowMs, ttlMin, timezone = 'Asia/Shangha
 /** 回收站最多留几趟；更早的自动彻底删掉。 */
 export const MAX_TRASH_TRIPS = 30;
 
+const TRASH_SOURCES = new Set(['trips', 'keepsakeTrips']);
+
+function normalizeTrashSources(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = [...new Set(raw.filter((source) => TRASH_SOURCES.has(source)))];
+  return out.length ? out : null;
+}
+
 /**
  * 回收站：删除的行程先放这里，可恢复，也可彻底删除。
  * 只认能解析的行程；同一条不重复放。
@@ -384,9 +429,18 @@ function normalizeTrash(raw) {
     const trip = normalizeTrip(entry?.trip);
     if (!trip || seen.has(trip.id)) continue;
     seen.add(trip.id);
+    const sources = normalizeTrashSources(entry?.sources);
+    const from = entry?.from === 'keepsakeTrips'
+      ? 'keepsakeTrips'
+      : entry?.from === 'trips'
+        ? 'trips'
+        : sources?.includes('keepsakeTrips') || trip.favorite === true
+          ? 'keepsakeTrips'
+          : 'trips';
     out.push({
       id: text(entry?.id, 100) || `trash-${trip.id}`,
-      from: entry?.from === 'keepsakeTrips' ? 'keepsakeTrips' : 'trips',
+      from,
+      ...(sources ? { sources } : {}),
       deletedAt: Number.isFinite(Number(entry?.deletedAt)) ? Number(entry.deletedAt) : 0,
       trip,
     });
@@ -504,6 +558,9 @@ function inspectTimeline(raw, path) {
     const it = raw[i];
     if (!isPlainObject(it) || !TIMELINE_KINDS.has(it.kind) || !hasText(it.text, 240)) {
       return `${path}[${i}] 的 kind 或 text 无效`;
+    }
+    if (it.storyTripId !== undefined && (it.kind !== 'event' || !hasText(it.storyTripId, 100))) {
+      return `${path}[${i}] 关联的故事行程编号无效`;
     }
     if (it.at !== undefined && it.at !== null && !isNonNegNumber(it.at)) {
       return `${path}[${i}].at 不是有效数字`;
@@ -738,6 +795,12 @@ function inspectStoryRun(raw, path) {
 function inspectTrip(raw, path, { checkPendingChoice = false } = {}) {
   if (!isPlainObject(raw)) return `${path} 不是对象`;
   if (!hasText(raw.placeId, 80)) return `${path} 缺少有效的 placeId`;
+  if (raw.encounter !== undefined) {
+    const offer = raw.encounter;
+    if (!checkPendingChoice || raw.storyRun || !isPlainObject(offer) || !hasText(offer.packId, 24)
+      || !hasText(offer.revision, 100) || !hasText(offer.area, 80)
+      || !Array.isArray(raw.visited) || !raw.visited.some((visit) => visit?.area === offer.area)) return `${path}.encounter 无效`;
+  }
   for (const key of ['id', 'placeName', 'scene', 'outfit', 'company', 'routeId', 'note', 'familiarity', 'postcard']) {
     if (raw[key] !== undefined && raw[key] !== null && typeof raw[key] !== 'string') {
       return `${path}.${key} 不是字符串`;
@@ -898,6 +961,18 @@ export function inspectStateFile(raw) {
     const err = inspectTrip(raw.draft, 'draft', { checkPendingChoice: true });
     if (err) return err;
   }
+  if (raw.suspendedOuting !== undefined) {
+    const saved = raw.suspendedOuting;
+    const active = raw.session ?? raw.draft;
+    if (!isPlainObject(saved) || !isNonNegNumber(saved.pausedAt) || !active?.storyRun || (raw.session && raw.draft)
+      || !hasText(saved.session?.id, 100) || saved.session.id === active.id || saved.session.storyRun || saved.session.encounter
+      || saved.session.pendingChoice || saved.session.suspendedOuting || !isNonNegNumber(saved.session.enteredAt)
+      || !isNonNegNumber(saved.session.lastAt) || !Array.isArray(saved.session.visited)) return 'suspendedOuting 与当前故事不匹配';
+    const err = inspectTrip(saved.session, 'suspendedOuting.session', { checkPendingChoice: true });
+    if (err) return err;
+  }
+  if (raw.discoveredStories !== undefined && (!Array.isArray(raw.discoveredStories)
+    || raw.discoveredStories.some((id) => typeof id !== 'string' || !/^[a-z0-9_-]{1,24}$/.test(id)))) return 'discoveredStories 无效';
   for (let i = 0; i < raw.trips.length; i += 1) {
     const err = inspectTrip(raw.trips[i], `trips[${i}]`);
     if (err) return err;
@@ -1036,6 +1111,11 @@ export function inspectStateFile(raw) {
       if (entry.from !== undefined && entry.from !== 'trips' && entry.from !== 'keepsakeTrips') {
         return `trash[${i}].from 无效`;
       }
+      if (entry.sources !== undefined) {
+        if (!Array.isArray(entry.sources) || !entry.sources.length || entry.sources.some((s) => !TRASH_SOURCES.has(s))) {
+          return `trash[${i}].sources 无效`;
+        }
+      }
       if (entry.deletedAt !== undefined && !isNonNegNumber(entry.deletedAt)) {
         return `trash[${i}].deletedAt 不是有效时间戳`;
       }
@@ -1074,6 +1154,7 @@ export function normalizeState(raw, day, nowMs = 0, ttlMin = DEFAULT_TTL_MIN, ti
     : candidate && ['planned', 'active', 'between'].includes(candidate.status) ? candidate : null;
   const keepsakeTrips = mergeKeptTrips(raw.keepsakeTrips, trips);
   const saved = [...trips, ...keepsakeTrips];
+  const retainedIds = new Set(saved.map((trip) => trip.id).filter(Boolean));
   const exploration = normalizeExploration(raw.exploration, saved, timezone);
   const priorTripSeq = Number.isInteger(raw.tripSeq) && raw.tripSeq >= 0
     ? raw.tripSeq
@@ -1083,9 +1164,11 @@ export function normalizeState(raw, day, nowMs = 0, ttlMin = DEFAULT_TTL_MIN, ti
     day,
     session,
     draft,
+    ...(raw.suspendedOuting ? { suspendedOuting: { pausedAt: raw.suspendedOuting.pausedAt, session: normalizeSession(raw.suspendedOuting.session) } } : {}),
+    ...(Array.isArray(raw.discoveredStories) ? { discoveredStories: [...new Set(raw.discoveredStories)] } : {}),
     trips,
     // 无账本的旧档可能只剩已珍藏行程。同一趟在近期与珍藏中只计一次。
-    collection: Array.isArray(raw.collection) ? mergeCollection(raw.collection, [])
+    collection: Array.isArray(raw.collection) ? mergeCollection(raw.collection, [], retainedIds)
       : seedCollection([...new Map(saved.map((trip) => [trip.id, trip])).values()], timezone),
     keepsakeTrips,
     tripSeq: nextTripSeq,
@@ -1209,16 +1292,19 @@ export function photoSpotsFor(session, venue) {
 
 export function souvenirsFor(session, venue) {
   const bought = new Set(session.souvenirs);
-  return (venue.souvenirs || []).filter((p) => !bought.has(p));
+  return souvenirMenu(session, venue).filter((p) => !bought.has(p));
 }
 
-/** 记一张照。返回 { spot, duplicate }。 */
+/** 记一张照。返回 { spot, duplicate, limitReached?, limit? }。 */
 export function takePhoto(state, spot, nowMs) {
   const s = state.session;
   if (!s) return null;
   const name = text(spot, 60);
   if (!name) return null;
   const duplicate = s.photos.includes(name);
+  if (!duplicate && s.photos.length >= TRIP_LIMITS.photos) {
+    return { spot: name, duplicate: false, limitReached: true, limit: TRIP_LIMITS.photos };
+  }
   if (!duplicate) s.photos.push(name);
   s.lastAt = nowMs;
   return { spot: name, duplicate };
@@ -1231,7 +1317,7 @@ export function takePhoto(state, spot, nowMs) {
  * 本插件不读它——所以这里存的是 `{ item, verb }` 这种「喝了杯奶茶」级别的事实。
  * 没装 feast 时，这一条就是她对这趟唯一的饮食记忆，不能编。
  *
- * 返回 { item, verb, duplicate }。
+ * 返回 { item, verb, duplicate, limitReached?, limit? }。
  */
 export function recordConsume(state, venue, item, nowMs) {
   const s = state.session;
@@ -1241,18 +1327,24 @@ export function recordConsume(state, venue, item, nowMs) {
   if (!Array.isArray(s.ate)) s.ate = [];
   const verb = text(venue?.food?.verb, 4) || '吃';
   const duplicate = s.ate.some((x) => x.item === name);
+  if (!duplicate && s.ate.length >= TRIP_LIMITS.ate) {
+    return { item: name, verb, duplicate: false, limitReached: true, limit: TRIP_LIMITS.ate };
+  }
   if (!duplicate) s.ate.push({ item: name, verb, at: nowMs });
   s.lastAt = nowMs;
   return { item: name, verb, duplicate };
 }
 
-/** 买一件纪念品。返回 { item, duplicate }。 */
+/** 买一件纪念品。返回 { item, duplicate, limitReached?, limit? }。 */
 export function buySouvenir(state, item, nowMs) {
   const s = state.session;
   if (!s) return null;
   const name = text(item, 40);
   if (!name) return null;
   const duplicate = s.souvenirs.includes(name);
+  if (!duplicate && s.souvenirs.length >= TRIP_LIMITS.souvenirs) {
+    return { item: name, duplicate: false, limitReached: true, limit: TRIP_LIMITS.souvenirs };
+  }
   if (!duplicate) s.souvenirs.push(name);
   s.lastAt = nowMs;
   return { item: name, duplicate };
@@ -1298,7 +1390,6 @@ export function closeSession(state, nowMs, note = '', day = '', timezone = 'Asia
     // 回家这句话以前只出现在回执里，转头就没了：纪念册重看这一趟只剩「逛了哪儿」。
     // 「今天人很多，但很开心」这种话才是她自己的记录，必须存。
     note: said,
-    favorite: false,
     ...(s.auto === true ? { auto: true } : {}),
     visited: s.visited.map((v) => ({ ...v })),
     souvenirs: [...s.souvenirs],
@@ -1309,30 +1400,73 @@ export function closeSession(state, nowMs, note = '', day = '', timezone = 'Asia
   };
   addMoment(trip, 'close', said ? '回家 · ' + said : '回家', nowMs);
   state.session = null;
-  if (trip.storyRun?.canonical !== false) {
-    state.storyCanon = normalizeStoryCanon(state.storyCanon, [trip]);
-    state.exploration = recordExploration(state.exploration, trip, timezone);
-    state.collection = mergeCollection(state.collection, [...new Set(s.souvenirs)].map((name) => ({ placeId: s.placeId, placeName: s.placeName, name, day, at: nowMs, tripId: trip.id })));
-  }
   state.trips.unshift(trip);
   const savedTrip = state.keepsakeTrips?.find((x) => x.id === trip.id);
   if (savedTrip) state.keepsakeTrips = state.keepsakeTrips.map((x) => x.id === trip.id ? structuredClone(trip) : x);
   if (state.trips.length > MAX_TRIPS) state.trips.length = MAX_TRIPS;
+  if (trip.storyRun?.canonical !== false) {
+    const retainedIds = new Set([
+      ...state.trips.map((t) => t.id),
+      ...(state.keepsakeTrips ?? []).map((t) => t.id),
+    ].filter(Boolean));
+    state.storyCanon = normalizeStoryCanon(state.storyCanon, [trip]);
+    state.exploration = recordExploration(state.exploration, trip, timezone);
+    state.collection = mergeCollection(
+      state.collection,
+      [...new Set(s.souvenirs)].map((name) => ({ placeId: s.placeId, placeName: s.placeName, name, day, at: nowMs, tripId: trip.id })),
+      retainedIds,
+    );
+  }
   const stayedMin = outingMinutes(s, nowMs);
   return { trip, stayedMin, note: said };
 }
 
-export function favoriteTrip(state, id, keep = true) {
-  const trips = [...(state.trips ?? []), ...(state.keepsakeTrips ?? [])];
-  const trip = trips.find((t) => t.id === id);
+export function favoriteTrip(state, id, keep = true, nowMs = Date.now()) {
+  const recent = (state.trips ?? []).find((t) => t.id === id) ?? null;
+  const keptEntry = (state.keepsakeTrips ?? []).find((t) => t.id === id) ?? null;
+  const trip = recent ?? keptEntry;
   if (!trip) return { ok: false, error: '找不到这趟行程，请先翻纪念册取得行程 ID。' };
+  if (keep) {
+    state.keepsakeTrips = (state.keepsakeTrips ?? []).filter((t) => t.id !== id);
+    trip.favorite = true;
+    state.keepsakeTrips.unshift(structuredClone(trip));
+    state.keepsakeTrips.sort((a, b) => b.leftAt - a.leftAt);
+    if (recent) recent.favorite = true;
+    return { ok: true, trip, kept: true };
+  }
+  if (recent) {
+    state.keepsakeTrips = (state.keepsakeTrips ?? []).filter((t) => t.id !== id);
+    recent.favorite = false;
+    return { ok: true, trip: recent, kept: false };
+  }
+  const copy = structuredClone(trip);
+  copy.favorite = false;
+  const currentTrips = Array.isArray(state.trips) ? state.trips : [];
+  if (currentTrips.length < MAX_TRIPS) {
+    state.keepsakeTrips = (state.keepsakeTrips ?? []).filter((t) => t.id !== id);
+    state.trips = [...currentTrips, copy].sort((a, b) => b.leftAt - a.leftAt);
+    return { ok: true, trip: copy, kept: false, movedToRecent: true };
+  }
+  const trash = Array.isArray(state.trash) ? state.trash : [];
+  const alreadyTrashed = trash.some((entry) => entry?.trip?.id === id);
+  if (!alreadyTrashed && trash.length >= MAX_TRASH_TRIPS) {
+    return {
+      ok: false,
+      error: `近期纪念册（${MAX_TRIPS} 趟）与回收站（${MAX_TRASH_TRIPS} 条）均已满，取消珍藏会导致唯一副本丢失；请先清理回收站或删除一条近期行程后再试。`,
+    };
+  }
   state.keepsakeTrips = (state.keepsakeTrips ?? []).filter((t) => t.id !== id);
-  trip.favorite = keep;
-  if (keep) state.keepsakeTrips.unshift(structuredClone(trip));
-  state.keepsakeTrips.sort((a, b) => b.leftAt - a.leftAt);
-  const recent = state.trips?.find((t) => t.id === id);
-  if (recent) recent.favorite = keep;
-  return { ok: true, trip, kept: keep };
+  if (!alreadyTrashed) {
+    const at = Number.isFinite(nowMs) && nowMs >= 0 ? nowMs : 0;
+    state.trash = [...trash, {
+      id: `trash-${copy.id}-${at}`,
+      from: 'keepsakeTrips',
+      sources: ['keepsakeTrips'],
+      deletedAt: at,
+      trip: copy,
+    }];
+  }
+  return { ok: true, trip: copy, kept: false, movedToTrash: true };
 }
 
 /** 这一趟挂太久了没？超过 ttlMin 就该提醒回家（但绝不替她收）。 */
@@ -1384,10 +1518,11 @@ export function recentPlaceIds(state, limit = 3) {
   const ids = [];
   const cap = Math.max(1, Math.round(Number(limit) || 3));
   // 正在逛的先占位，再补纪念册：先插再截断，否则正逛的地方会被裁掉。
-  if (state.session?.placeId) ids.push(state.session.placeId);
+  const current = state.suspendedOuting?.session ?? state.session;
+  if (current?.placeId && !current.placeId.startsWith('story:')) ids.push(current.placeId);
   for (const t of state.trips || []) {
     if (ids.length >= cap) break;
-    if (t.placeId && !ids.includes(t.placeId)) ids.push(t.placeId);
+    if (t.placeId && !t.placeId.startsWith('story:') && !ids.includes(t.placeId)) ids.push(t.placeId);
   }
   return ids;
 }

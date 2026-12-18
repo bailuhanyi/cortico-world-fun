@@ -1,12 +1,15 @@
-import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFile, lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { KIND_LABEL, VENUES, allPlaces } from './venues.js';
-import { cleanOverride, cleanUserVenue, idFromName, isPresetId, isUserPlaceId, mergeVenues, OVERRIDABLE, parseVenueFile, stringifyVenueFile } from './user-venues.js';
+import { cleanOverride, cleanUserVenue, idFromName, inspectVenueFile, isPresetId, isUserPlaceId, mergeVenues, OVERRIDABLE, parseVenueFile, stringifyVenueFile } from './user-venues.js';
 import { storyFailure } from './story-panel.js';
-import { markVenueMigration, markPromotedVenueMigration, migratePromotedVenues, migrateSampleVenue } from './story-venue-migration.js';
+import { markVenueMigration, markPromotedVenueMigration, migratePromotedVenues, migrateSampleVenue, VENUE_PENDING_COMMIT_SUFFIX, writePromotedOverridesBackup } from './story-venue-migration.js';
 import { PlaceLibrary } from './place-library.js';
 import { BASIC_FIELDS, editableFields, isObject, text } from './place-transfer.js';
 import { msg } from './world-utils.js';
+
+const venueDigest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 const OVERRIDE_LABELS = {
   name: '名字', aliases: '别名', tags: '标签', desc: '描述', hours: '开放时段',
@@ -40,6 +43,71 @@ export class PlaceService {
   #overrides = {};
   #locationLibrary;
   #venueMigrationError;
+  #venueFileError = null;
+  #savedVenueDigest = null;
+  #pendingCommitActive = false;
+  #pendingRollbackError = null;
+
+  #venueWriteError() {
+    return this.#venueMigrationError ?? this.#venueFileError ?? null;
+  }
+
+  #pendingCommitFile() { return `${this.#ctx.venuesFile()}${VENUE_PENDING_COMMIT_SUFFIX}`; }
+
+  async #inspectPendingCommitFile() {
+    try {
+      await lstat(this.#pendingCommitFile());
+    } catch (err) {
+      if (err?.code === 'ENOENT') return null;
+    }
+    return '检测到上次地点提交未完成（存在 venues.json.pending-commit.json，可能发生过保存与回滚双重失败或异常中断）。当前仅允许查看，暂不允许保存地点，也不会覆盖独立恢复副本。请先完全退出 Coo 并另存整个 fun/ 目录，核对 venues.json、venues.json.promoted-overrides.bak.json 及 venues.json.pending-commit.json 中的修改前快照，确认无误后删除 venues.json.pending-commit.json 再重启解锁。';
+  }
+
+  async #readVenueBytes() {
+    try {
+      return await readFile(this.#ctx.venuesFile());
+    } catch (error) {
+      if (error?.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  async #checkVenueDiskIntegrity() {
+    const existing = this.#venueWriteError();
+    if (existing) return existing;
+    if (!this.#pendingCommitActive) {
+      const pending = await this.#inspectPendingCommitFile();
+      if (pending) {
+        this.#venueFileError = pending;
+        return pending;
+      }
+    }
+    let current;
+    try {
+      current = await this.#readVenueBytes();
+    } catch (error) {
+      this.#venueFileError = `自建地点文件无法读取（${error?.code || msg(error)}），原文件未改动，暂不允许保存地点。`;
+      return this.#venueFileError;
+    }
+    const currentDigest = current === null ? null : venueDigest(current);
+    if (currentDigest === this.#savedVenueDigest) return null;
+    let detail;
+    if (current === null) {
+      detail = '磁盘文件已丢失';
+    } else {
+      let reason = '';
+      try {
+        const parsed = JSON.parse(current.toString('utf8'));
+        reason = inspectVenueFile(parsed) || '';
+      } catch (error) {
+        reason = msg(error);
+      }
+      if (reason) detail = `磁盘文件已损坏：${reason}`;
+      else detail = this.#savedVenueDigest === null ? '检测到外部新建文件' : '检测到外部修改';
+    }
+    this.#venueFileError = `自建地点文件在运行期间发生变化（${detail}），原文件未改动，暂不允许保存地点，请核对后重启。`;
+    return this.#venueFileError;
+  }
 
   /**
    * @param {Object} context
@@ -56,9 +124,109 @@ export class PlaceService {
     this.#locationLibrary = new PlaceLibrary({
       dataDir: this.#ctx.getDataDir(),
       venues: () => this.allPlaces(),
-      saveVenue: (raw) => this.saveVenue(raw),
-      removeVenue: (id) => this.removeVenue(id),
+      saveVenue: (raw) => this.saveVenue(raw, { deferPromotedBackup: true }),
+      removeVenue: (id) => this.removeVenue(id, { deferPromotedBackup: true }),
+      captureVenues: () => this.#captureVenueState(),
+      restoreVenues: (snap) => this.#restoreVenueState(snap),
     });
+  }
+
+  #captureVenueState() {
+    return {
+      userVenues: structuredClone(this.#userVenues ?? []),
+      overrides: structuredClone(this.#overrides ?? {}),
+      existed: this.#savedVenueDigest !== null,
+    };
+  }
+
+  async #restoreVenueState(snap) {
+    try {
+      if (!snap) return;
+      if (snap.existed === false && this.#savedVenueDigest !== null) {
+        const error = await this.#checkVenueDiskIntegrity();
+        if (error) throw new Error(error);
+        await unlink(this.#ctx.venuesFile());
+        this.#savedVenueDigest = null;
+        this.#userVenues = [];
+        this.#overrides = {};
+        this.#ctx.bumpCache();
+        return;
+      }
+      await this.saveVenueFile(snap.userVenues, snap.overrides);
+    } catch (err) {
+      this.#pendingRollbackError = err;
+      this.#venueFileError = `地点回滚失败（${msg(err)}），原文件可能与内存不一致，请核对 venues.json 与备份后重启，暂不允许继续保存地点。`;
+      throw err;
+    }
+  }
+
+  async #withPendingVenueCommit(operation, run) {
+    const error = await this.#checkVenueDiskIntegrity();
+    if (error) throw new Error(error);
+
+    const pendingFile = this.#pendingCommitFile();
+    const id = randomUUID();
+    const tmp = `${pendingFile}.${id}.tmp`;
+    try {
+      const before = this.#captureVenueState();
+      const payload = {
+        version: 1,
+        id,
+        operation,
+        startedAt: new Date().toISOString(),
+        beforeExisted: before.existed,
+        beforeDigest: this.#savedVenueDigest,
+        before: { venues: before.userVenues, overrides: before.overrides },
+        note: '上次地点提交未完成。请先完全退出 Coo 并另存整个 fun/ 目录，核对 venues.json 与备份后，删除本文件再重启解锁。',
+      };
+      await mkdir(dirname(pendingFile), { recursive: true });
+      await writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
+      await rename(tmp, pendingFile);
+    } catch (err) {
+      await unlink(tmp).catch(() => {});
+      this.#ctx.getHost()?.log?.warn?.('无法建立地点提交保护记录，原文件未改动，暂不允许保存地点。', { operation, error: msg(err), pendingFile });
+      throw new Error('无法建立地点提交保护记录，原文件未改动，暂不允许保存地点。');
+    }
+
+    this.#pendingCommitActive = true;
+    this.#pendingRollbackError = null;
+    try {
+      let result;
+      let err;
+      let threw = false;
+      try {
+        result = await run();
+      } catch (failure) {
+        threw = true;
+        err = failure;
+      }
+
+      if (threw || result?.ok === false) {
+        const rollbackErr = this.#pendingRollbackError
+          ?? (Array.isArray(err?.rollbackErrors) && err.rollbackErrors.length ? err.rollbackErrors[0] : null);
+        if (rollbackErr != null) {
+          const origError = msg(threw ? err : result.error);
+          const combined = `${origError}；且回滚原地点文件也失败（${msg(rollbackErr)}）。请勿直接重试，请先完全退出 Coo 并另存整个 fun/ 目录，核对 venues.json、venues.json.promoted-overrides.bak.json 与 venues.json.pending-commit.json 后，删除 venues.json.pending-commit.json 再重启解锁。`;
+          this.#venueFileError = `地点回滚失败。${combined}`;
+          this.#ctx.getHost()?.log?.warn?.('从0开始的肥鱼大冒险：地点提交失败且回滚也失败，已保留未完成操作标记并阻断后续写入。', { operation, error: origError, rollbackError: msg(rollbackErr), pendingFile });
+          if (threw) throw new Error(combined);
+          return { ok: false, error: combined };
+        }
+      }
+
+      try {
+        await unlink(pendingFile);
+      } catch (cleanupError) {
+        if (cleanupError?.code !== 'ENOENT') {
+          this.#venueFileError = '无法清除地点提交保护记录 venues.json.pending-commit.json，暂不允许继续保存地点。请先退出 Coo 并另存整个 fun/ 目录，核对文件后删除保护记录再重启。';
+          this.#ctx.getHost()?.log?.warn?.(this.#venueFileError, { operation, error: msg(cleanupError), pendingFile });
+        }
+      }
+      if (threw) throw err;
+      return result;
+    } finally {
+      this.#pendingCommitActive = false;
+    }
   }
 
   /**
@@ -96,28 +264,67 @@ export class PlaceService {
    * 兼容 A 阶段旧格式：顶层数组或只有 `{ venues: [...] }`。
    */
   async loadVenueFile() {
+    const empty = { venues: [], overrides: {}, digest: null };
+    let bytes;
     try {
-      const raw = JSON.parse(await readFile(this.#ctx.venuesFile(), 'utf8'));
-      return parseVenueFile(raw);
-    } catch {
-      return { venues: [], overrides: {} };
+      bytes = await this.#readVenueBytes();
+    } catch (error) {
+      return { ...empty, error: `自建地点文件无法读取（${msg(error)}），原文件未改动，暂不允许保存地点。` };
     }
+    if (bytes === null) return { ...empty, error: null };
+    let raw;
+    try {
+      raw = JSON.parse(bytes.toString('utf8'));
+    } catch {
+      return { ...empty, error: '自建地点文件解析失败，原文件未改动，暂不允许保存地点。' };
+    }
+    const reason = inspectVenueFile(raw);
+    if (reason) return { ...empty, error: `自建地点文件损坏（${reason}），原文件未改动，暂不允许保存地点。` };
+    return { ...parseVenueFile(raw), digest: venueDigest(bytes), error: null };
   }
 
   /** 写 venues.json（tmp → rename 原子写）；覆盖层与自填地点一起落盘。 */
-  async saveVenueFile(venues, overrides) {
-    if (this.#venueMigrationError) throw new Error(this.#venueMigrationError);
+  async saveVenueFile(venues, overrides, { backupTag = null } = {}) {
+    const error = await this.#checkVenueDiskIntegrity();
+    if (error) throw new Error(error);
     const file = this.#ctx.venuesFile();
     await mkdir(dirname(file), { recursive: true });
+    if (backupTag) {
+      const existing = await this.#readVenueBytes();
+      if (existing) await writeFile(`${file}.${backupTag}-${randomUUID()}.bak`, existing, { flag: 'wx' });
+    }
     await markVenueMigration(file);
     await markPromotedVenueMigration(file);
     const tmp = `${file}.tmp`;
-    await writeFile(tmp, stringifyVenueFile({ venues, overrides }), 'utf8');
-    await rename(tmp, file);
+    const serialized = Buffer.from(stringifyVenueFile({ venues, overrides }), 'utf8');
+    try {
+      await writeFile(tmp, serialized);
+      await rename(tmp, file);
+    } catch (err) {
+      await unlink(tmp).catch(() => {});
+      throw err;
+    }
+    this.#savedVenueDigest = venueDigest(serialized);
     this.#userVenues = venues;
     this.#overrides = overrides;
     // 地点名/别名/开放时段都进了 `fun_story_places` 与候选卡，写完必须让缓存重取。
     this.#ctx.bumpCache();
+  }
+
+  /**
+   * 仅在整次地点操作（含 venues.json 与 library.json）全部提交成功后发布独立可恢复副本。
+   * 若主档不含两处故事地点覆盖，不删改已有副本；若副本写盘失败，保留主档成功并返回提示，不触发重试。
+   */
+  async #syncPromotedOverridesBackup() {
+    const error = this.#venueWriteError();
+    if (error) return error;
+    try {
+      await writePromotedOverridesBackup(this.#ctx.venuesFile(), this.#overrides);
+      return null;
+    } catch (err) {
+      this.#ctx.getHost()?.log?.warn?.('从0开始的肥鱼大冒险：内置故事地点覆盖层可恢复副本写入失败', { err: msg(err) });
+      return '注意：折潮港/折角巷的独立可恢复副本未能更新；如需回退旧版，请先手工备份整个 fun/ 目录（本次保存已生效，无需重复提交）。';
+    }
   }
 
   /**
@@ -131,6 +338,7 @@ export class PlaceService {
    * （之后 `#saveVenueFile` 一律拒绝，宁可不能存也不要用半套数据覆盖）。
    */
   async migrateLegacyPlaces() {
+    if (await this.#checkVenueDiskIntegrity()) return;
     const library = this.#locationLibrary;
     let taken;
     try {
@@ -197,11 +405,14 @@ export class PlaceService {
         return;
       }
     }
+    await this.#syncPromotedOverridesBackup();
     this.#ctx.getHost()?.log?.info?.('从0开始的肥鱼大冒险：旧地点库已并进地点表', { migrated: extras.length });
   }
 
   async savePlaceTool(args) {
     const fail = (code, error) => ({ ok: false, code, error });
+    const writeError = await this.#checkVenueDiskIntegrity();
+    if (writeError) return fail('VENUE_FILE_BLOCKED', writeError);
     const editableHint = () => {
       const places = this.allPlaces().filter((venue) => !isPresetId(VENUES, venue.id)).slice(0, 8);
       return places.length
@@ -232,18 +443,30 @@ export class PlaceService {
         if (Object.hasOwn(input, key)) input[key] = text(input[key], key === 'desc' ? 400 : 160, key, { descriptive: true });
       }
       if (!editing && (!input.name || !input.desc)) return fail('INVALID_INPUT', '新建地点必须填写非空的 name 和 desc。');
-      let id = args.id;
-      if (editing) {
-        const { style, ...venue } = input;
-        if (Object.keys(venue).length) await library.updateVenue(id, venue);
-        if (Object.hasOwn(input, 'style')) await library.update(id, { style });
-      } else {
-        ({ id } = await library.create(input));
-      }
-      if (args.setHome === true) await library.setHome(id);
+      const id = await this.#withPendingVenueCommit('savePlaceTool', async () => {
+        let id = args.id;
+        if (editing) {
+          const { style, ...venue } = input;
+          await library.updatePlace(id, {
+            venue: Object.keys(venue).length ? venue : null,
+            supplement: Object.hasOwn(input, 'style') ? { style } : null,
+          });
+        } else {
+          ({ id } = await library.create(input));
+        }
+        if (args.setHome === true) await library.setHome(id);
+        return id;
+      });
       this.#ctx.bumpCache();
+      const warning = await this.#syncPromotedOverridesBackup();
       const snapshot = await library.snapshot();
-      return { ok: true, place: snapshot.places.find((place) => place.id === id), homeId: snapshot.homeId, revision: snapshot.revision };
+      return {
+        ok: true,
+        place: snapshot.places.find((place) => place.id === id),
+        homeId: snapshot.homeId,
+        revision: snapshot.revision,
+        ...(warning ? { warning } : {}),
+      };
     } catch (error) {
       return fail(error?.code ?? 'INVALID_INPUT', msg(error));
     }
@@ -252,8 +475,23 @@ export class PlaceService {
   async invokeLocations(method, payload) {
     return this.#ctx.serial(async () => {
       this.#ctx.ensureStarted();
+      const writeMethods = ['create', 'update', 'remove', 'reset', 'resetAll', 'commitImport', 'restoreImport', 'setHome', 'setDefaultStyle', 'setCover', 'clearCover'];
+      if (writeMethods.includes(method)) {
+        const error = await this.#checkVenueDiskIntegrity();
+        if (error) return { ok: false, error };
+      }
       const library = this.#locationLibrary;
       const snapshot = async () => ({ ok: true, ...this.decoratePlaces(await library.snapshot()) });
+      if (method === 'list' && payload?.view === 'storyPlaces') {
+        const packs = this.#ctx.storyCatalog().map(({ pack, enabled }) => {
+          const free = pack.version === 3;
+          const locations = free
+            ? pack.setting.locations.map(({ name, desc }) => ({ name, desc }))
+            : [...new Set(pack.nodes.map((node) => node.area))].map((name) => ({ name }));
+          return { id: pack.id, title: pack.title, enabled, mode: free ? 'free' : 'choice', locations };
+        });
+        return { ok: true, packs };
+      }
       if (method === 'list') return snapshot();
       if (method === 'get') {
         const place = await library.get(payload.id);
@@ -263,21 +501,39 @@ export class PlaceService {
       if (method === 'previewImport') return { ok: true, ...await library.previewImport(payload.bundle, {
         sourceId: payload.sourceId, defaultStyle: payload.defaultStyle, mappings: payload.mappings, useImportedHome: payload.useImportedHome,
       }) };
-      if (method === 'commitImport') return { ok: true, ...await library.commitImport(payload, { requireReview: true }) };
+      if (method === 'commitImport') {
+        const res = await this.#withPendingVenueCommit(method, () => library.commitImport(payload, { requireReview: true }));
+        this.#ctx.bumpCache();
+        const warning = await this.#syncPromotedOverridesBackup();
+        return {
+          ok: true,
+          ...res,
+          ...(warning ? { warning, warnings: [...(Array.isArray(res?.warnings) ? res.warnings : []), warning] } : {}),
+        };
+      }
       if (payload.revision !== (await library.snapshot()).revision) return { ok: false, code: 'STALE_LOCATION', error: '地点册已变更，请刷新后再提交。' };
+      let backupWarning = null;
+      let shouldSyncPromotedBackup = false;
       switch (method) {
         case 'create': {
-          const place = await library.create(payload.input);
-          return { ...await snapshot(), place };
+          const place = await this.#withPendingVenueCommit(method, () => library.create(payload.input));
+          this.#ctx.bumpCache();
+          const warning = await this.#syncPromotedOverridesBackup();
+          return { ...await snapshot(), place, ...(warning ? { warning } : {}) };
         }
         case 'update': {
-          // C 版：地点册是唯一编辑器。场所字段写 venues.json，画风/关联写 extras。
+          // C 版：地点册是唯一编辑器。整组先校验场所与补充字段，再统一落盘，失败全回滚。
           const patch = payload.patch ?? {};
-          const venue = patch.venue && typeof patch.venue === 'object' ? patch.venue : null;
-          if (venue && Object.keys(venue).length) await library.updateVenue(payload.id, venue);
+          const venue = patch.venue && typeof patch.venue === 'object' && Object.keys(patch.venue).length ? patch.venue : null;
           const supplement = {};
           for (const key of ['style', 'relations', 'coverFocus']) if (key in patch) supplement[key] = patch[key];
-          if (Object.keys(supplement).length) await library.update(payload.id, supplement);
+          const update = () => library.updatePlace(payload.id, {
+            venue,
+            supplement: Object.keys(supplement).length ? supplement : null,
+          });
+          if (venue) await this.#withPendingVenueCommit(method, update);
+          else await update();
+          shouldSyncPromotedBackup = Boolean(venue);
           break;
         }
         case 'remove': {
@@ -286,12 +542,23 @@ export class PlaceService {
           if (row.playable) {
             // 可玩场所的「删除」= 删场所本身（地点册里才能做），预设只能恢复。
             if (isPresetId(VENUES, row.id)) return { ok: false, error: '预设地点删不掉；想还原就用「恢复预设」。' };
-            const removed = await this.removeVenue(row.id);
-            if (!removed.ok) return { ok: false, error: removed.error };
-            await library.forget(row.id);
+            const result = await this.#withPendingVenueCommit(method, async () => {
+              const before = this.#captureVenueState();
+              const removed = await this.removeVenue(row.id, { deferPromotedBackup: true });
+              if (!removed.ok) return { ok: false, error: removed.error };
+              try {
+                await library.forget(row.id);
+              } catch (err) {
+                await this.#restoreVenueState(before).catch(() => {});
+                throw err;
+              }
+              return removed;
+            });
+            if (!result.ok) return result;
           } else {
-            await library.remove(payload.id);
+            await this.#withPendingVenueCommit(method, () => library.remove(payload.id));
           }
+          shouldSyncPromotedBackup = true;
           break;
         }
         case 'setHome': await library.setHome(payload.id); break;
@@ -301,14 +568,25 @@ export class PlaceService {
         case 'reset': {
           const result = await this.resetVenue(payload.id);
           if (!result.ok) return { ok: false, error: result.error };
+          backupWarning = result.warning ?? null;
           break;
         }
-        case 'resetAll': await this.resetAllVenues(); break;
-        case 'restoreImport': await library.restoreImport(payload.recoveryId); break;
+        case 'resetAll': {
+          const result = await this.resetAllVenues();
+          if (!result.ok) return { ok: false, error: result.error };
+          backupWarning = result.warning ?? null;
+          break;
+        }
+        case 'restoreImport':
+          await this.#withPendingVenueCommit(method, () => library.restoreImport(payload.recoveryId));
+          shouldSyncPromotedBackup = true;
+          break;
         default: return storyFailure('不支持的地点操作。');
       }
-      if (['commitImport', 'setHome', 'update', 'remove', 'setDefaultStyle', 'setCover', 'clearCover', 'restoreImport'].includes(method)) this.#ctx.bumpCache();
-      return snapshot();
+      if (['commitImport', 'setHome', 'update', 'remove', 'reset', 'resetAll', 'setDefaultStyle', 'setCover', 'clearCover', 'restoreImport'].includes(method)) this.#ctx.bumpCache();
+      if (shouldSyncPromotedBackup) backupWarning = await this.#syncPromotedOverridesBackup();
+      const out = await snapshot();
+      return backupWarning ? { ...out, warning: backupWarning } : out;
     });
   }
 
@@ -320,9 +598,16 @@ export class PlaceService {
       if (!pack?.placeId) continue;
       (isBuiltin ? builtin : custom).add(pack.placeId);
     }
+    const mergedById = new Map(this.allPlaces().map((venue) => [venue.id, venue]));
     const places = snapshot.places.map((place) => {
       const preset = VENUES.find((venue) => venue.id === place.id);
-      const override = this.#overrides?.[place.id];
+      const legacyCopy = preset ? (this.#userVenues ?? []).find((venue) => venue.id === place.id) : null;
+      const storedOverride = preset ? (this.#overrides?.[place.id] ?? null) : null;
+      const override = preset && (legacyCopy || storedOverride)
+        ? (legacyCopy
+          ? cleanOverride(mergedById.get(place.id) ?? place, preset).fields
+          : storedOverride)
+        : null;
       const overridden = Boolean(override && Object.keys(override).length);
       const decorated = {
         ...place,
@@ -361,9 +646,10 @@ export class PlaceService {
       return { ...card, style: place?.effectiveStyle || card.style, locationArt: artwork(place) };
     };
     const home = places.find((place) => place.isHome);
+    const entry = result.trip && result.catalog.find((card) => card.id === result.trip.packId && card.revision === result.trip.revision);
     return { ...result, home: home ? { ...artwork(home), name: home.name, desc: home.desc, style: home.effectiveStyle } : null,
       catalog: result.catalog.map(enrich),
-      trip: result.trip && { ...result.trip, locationArt: artwork(index.get(result.trip.placeId)) } };
+      trip: result.trip && { ...result.trip, locationArt: artwork(index.get(result.trip.placeId) ?? index.get(entry?.placeId)) } };
   }
 
   /**
@@ -377,7 +663,9 @@ export class PlaceService {
    * 预设**不能删**，所以这里不接受「删除预设」；要恢复用 reset / resetAll。
    * 新建自填仍不能撞预设的正名（否则按名字找会二义）；编辑预设时保留正名是合法的。
    */
-  async saveVenue(raw) {
+  async saveVenue(raw, { deferPromotedBackup = false } = {}) {
+    const error = await this.#checkVenueDiskIntegrity();
+    if (error) return { ok: false, error };
     const list = Array.isArray(this.#userVenues) ? [...this.#userVenues] : [];
     const overrides = { ...(this.#overrides ?? {}) };
     const editingId = typeof raw?.id === 'string' && raw.id.trim() ? raw.id.trim() : '';
@@ -390,19 +678,40 @@ export class PlaceService {
       const current = this.allPlaces().find((v) => v.id === editingId) ?? presetHit;
       const merged = { ...current, ...raw, id: editingId };
       const name = typeof merged.name === 'string' ? merged.name.trim() : '';
-      const clash = VENUES.find((v) => v.id !== editingId
-        && (v.name === name || (Array.isArray(merged.aliases)
-          && merged.aliases.some((a) => String(a).trim() === v.name))));
-      if (clash) {
-        return { ok: false, error: `「${clash.name}」是另一处预设的名字，换一个吧——不然按名字找会撞。` };
+      const nameClash = VENUES.find((v) => v.id !== editingId && v.name === name);
+      if (nameClash) {
+        return { ok: false, error: `「${nameClash.name}」是另一处预设的名字，换一个吧——不然按名字找会撞。` };
+      }
+      // 兼容旧覆盖层（如旧版庙会默认带「夜市」别名）遗留的历史冲突别名：编辑时自动剥离旧冲突，但继续阻止新添冲突名。
+      const legacyCopy = list.find((v) => v.id === editingId);
+      const inheritedAliases = new Set([
+        ...(Array.isArray(this.#overrides?.[editingId]?.aliases) ? this.#overrides[editingId].aliases : []),
+        ...(Array.isArray(legacyCopy?.aliases) ? legacyCopy.aliases : []),
+      ].map((a) => String(a).trim()));
+      if (Array.isArray(merged.aliases)) {
+        const otherPresetNames = new Set(VENUES.filter((v) => v.id !== editingId).map((v) => v.name));
+        const cleanedAliases = [];
+        for (const alias of merged.aliases) {
+          const trimmed = String(alias).trim();
+          if (otherPresetNames.has(trimmed)) {
+            if (inheritedAliases.has(trimmed)) continue;
+            return { ok: false, error: `「${trimmed}」是另一处预设的名字，换一个吧——不然按名字找会撞。` };
+          }
+          cleanedAliases.push(alias);
+        }
+        merged.aliases = cleanedAliases;
       }
       const { fields, problems } = cleanOverride(merged, presetHit);
       if (problems.length) return { ok: false, error: problems.join('；') || '这条改动存不下来' };
       if (Object.keys(fields).length) overrides[editingId] = fields;
       else delete overrides[editingId]; // 跟预设一模一样 = 没有覆盖层
-      await this.saveVenueFile(list, overrides);
+      // 若旧档 venues[] 里还留有该内置化预设的历史副本，首次合并并移除前先留逐字节备份，避免旧副本残留或原件不可恢复。
+      const nextList = list.filter((v) => v.id !== editingId);
+      const removedLegacy = nextList.length !== list.length;
+      await this.saveVenueFile(nextList, overrides, removedLegacy ? { backupTag: 'legacy-merge' } : {});
+      const warning = deferPromotedBackup ? null : await this.#syncPromotedOverridesBackup();
       this.#ctx.getHost()?.log?.info?.('从0开始的肥鱼大冒险：改了预设场所（覆盖层）', { id: editingId, fields: Object.keys(fields) });
-      return { ok: true, venue: this.allPlaces().find((v) => v.id === editingId), places: this.places().length };
+      return { ok: true, venue: this.allPlaces().find((v) => v.id === editingId), places: this.places().length, ...(warning ? { warning } : {}) };
     }
 
     // 自己的地点：`user-` 新建 / 编辑，`place-` 是从旧地点库迁进来的。
@@ -429,12 +738,15 @@ export class PlaceService {
     else list.push(venue);
 
     await this.saveVenueFile(list, overrides);
+    const warning = deferPromotedBackup ? null : await this.#syncPromotedOverridesBackup();
     this.#ctx.getHost()?.log?.info?.('从0开始的肥鱼大冒险：保存了自填地点', { id: venue.id, name: venue.name, editing: at >= 0 });
-    return { ok: true, venue, places: this.places().length };
+    return { ok: true, venue, places: this.places().length, ...(warning ? { warning } : {}) };
   }
 
   /** 删掉一个用户自己的地点。预设一律拒绝（想还原用 reset）。 */
-  async removeVenue(id) {
+  async removeVenue(id, { deferPromotedBackup = false } = {}) {
+    const error = await this.#checkVenueDiskIntegrity();
+    if (error) return { ok: false, error };
     const target = typeof id === 'string' ? id.trim() : '';
     if (!target) return { ok: false, error: '没给 id' };
     if (isPresetId(VENUES, target)) {
@@ -448,51 +760,92 @@ export class PlaceService {
       return { ok: false, error: '没找到这个自填地点' };
     }
     await this.saveVenueFile(list, this.#overrides ?? {});
+    const warning = deferPromotedBackup ? null : await this.#syncPromotedOverridesBackup();
     this.#ctx.getHost()?.log?.info?.('从0开始的肥鱼大冒险：删掉自填地点', { id: target });
-    return { ok: true, places: this.places().length };
+    return { ok: true, places: this.places().length, ...(warning ? { warning } : {}) };
   }
 
   /** 恢复一处预设：抹掉它的覆盖层（B 阶段「一键恢复」的单处版）。 */
   async resetVenue(id) {
+    const error = await this.#checkVenueDiskIntegrity();
+    if (error) return { ok: false, error };
     const target = typeof id === 'string' ? id.trim() : '';
     if (!target) return { ok: false, error: '没给 id' };
     if (!isPresetId(VENUES, target)) {
       return { ok: false, error: '只能恢复预设里的地方。' };
     }
     const overrides = { ...(this.#overrides ?? {}) };
-    if (!(target in overrides)) return { ok: true, places: this.places().length };
+    const list = Array.isArray(this.#userVenues) ? this.#userVenues : [];
+    const hasLegacyCopy = list.some((v) => v.id === target);
+    if (!(target in overrides) && !hasLegacyCopy) return { ok: true, places: this.places().length, changed: false };
+    const before = this.#captureVenueState();
     delete overrides[target];
-    await this.saveVenueFile(this.#userVenues ?? [], overrides);
+    const nextList = hasLegacyCopy ? list.filter((v) => v.id !== target) : list;
+    const result = await this.#withPendingVenueCommit('reset', async () => {
+      await this.saveVenueFile(nextList, overrides, hasLegacyCopy ? { backupTag: 'legacy-reset' } : {});
+      try {
+        await this.#locationLibrary.bumpRevision();
+      } catch (err) {
+        await this.#restoreVenueState(before).catch(() => {});
+        return { ok: false, error: msg(err) };
+      }
+    });
+    if (result?.ok === false) return result;
+    const warning = await this.#syncPromotedOverridesBackup();
     this.#ctx.getHost()?.log?.info?.('从0开始的肥鱼大冒险：恢复了一处预设', { id: target });
-    return { ok: true, places: this.places().length };
+    return { ok: true, places: this.places().length, changed: true, ...(warning ? { warning } : {}) };
   }
 
   /** 一键恢复全部预设：清空整个覆盖层（自填地点不动）。 */
   async resetAllVenues() {
-    const count = Object.keys(this.#overrides ?? {}).length;
-    if (!count) return { ok: true, places: this.places().length, cleared: 0 };
-    await this.saveVenueFile(this.#userVenues ?? [], {});
+    const error = await this.#checkVenueDiskIntegrity();
+    if (error) return { ok: false, error };
+    const list = Array.isArray(this.#userVenues) ? this.#userVenues : [];
+    const legacyPresetIds = new Set(list.filter((v) => isPresetId(VENUES, v.id)).map((v) => v.id));
+    const count = new Set([...Object.keys(this.#overrides ?? {}), ...legacyPresetIds]).size;
+    if (!count) return { ok: true, places: this.places().length, cleared: 0, changed: false };
+    const before = this.#captureVenueState();
+    const nextList = legacyPresetIds.size ? list.filter((v) => !legacyPresetIds.has(v.id)) : list;
+    const result = await this.#withPendingVenueCommit('resetAll', async () => {
+      await this.saveVenueFile(nextList, {}, legacyPresetIds.size ? { backupTag: 'legacy-reset' } : {});
+      try {
+        await this.#locationLibrary.bumpRevision();
+      } catch (err) {
+        await this.#restoreVenueState(before).catch(() => {});
+        return { ok: false, error: msg(err) };
+      }
+    });
+    if (result?.ok === false) return result;
+    const warning = await this.#syncPromotedOverridesBackup();
     this.#ctx.getHost()?.log?.info?.('从0开始的肥鱼大冒险：恢复了全部预设', { cleared: count });
-    return { ok: true, places: this.places().length, cleared: count };
+    return { ok: true, places: this.places().length, cleared: count, changed: true, ...(warning ? { warning } : {}) };
   }
 
   getOverrides() { return this.#overrides; }
 
-  getVenueMigrationError() { return this.#venueMigrationError; }
+  getVenueMigrationError() { return this.#venueWriteError(); }
 
   userVenueCount() { return this.#userVenues.length; }
 
   overriddenCount() { return Object.keys(this.#overrides).length; }
 
   async load() {
-    const venueMigration = await migrateSampleVenue(this.#ctx.venuesFile());
-    this.#venueMigrationError = venueMigration.ok ? null : venueMigration.error;
-    const promoted = await migratePromotedVenues(this.#ctx.venuesFile(), VENUES);
-    if (!promoted.ok) this.#venueMigrationError = this.#venueMigrationError ?? promoted.error;
+    const pendingError = await this.#inspectPendingCommitFile();
+    this.#venueMigrationError = null;
+    if (!pendingError) {
+      const venueMigration = await migrateSampleVenue(this.#ctx.venuesFile());
+      this.#venueMigrationError = venueMigration.ok ? null : venueMigration.error;
+      const promoted = await migratePromotedVenues(this.#ctx.venuesFile(), VENUES);
+      if (!promoted.ok) this.#venueMigrationError = this.#venueMigrationError ?? promoted.error;
+    }
     const venueFile = await this.loadVenueFile();
+    this.#venueFileError = pendingError ?? venueFile.error;
+    this.#savedVenueDigest = venueFile.error ? null : venueFile.digest;
     this.#userVenues = venueFile.venues;
     this.#overrides = venueFile.overrides;
-    await this.migrateLegacyPlaces();
+    if (!this.#venueWriteError()) await this.migrateLegacyPlaces();
+    const error = this.#venueWriteError();
+    if (error) this.#ctx.getHost()?.log?.warn?.('地点文件异常，暂不允许保存地点。', { error });
   }
 
   locationsSnapshot() { return this.#locationLibrary.snapshot(); }

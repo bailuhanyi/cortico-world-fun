@@ -84,7 +84,7 @@ const declared = FUN_TOOL_DECLS.map((t) => t.name);
 ok(names.every((n) => declared.includes(n)), 'tools() 里的每一项都在 FUN_TOOL_DECLS 里');
 // 默认 14 个运行时工具；fun_story 作者工具保留声明但默认隐藏。
 ok(names.length === 14 && names.length === declared.length - 1, `默认 14 个工具（${names.length}/${declared.length}）`);
-const storyOff = new FunWorld({ cfg: { enabled: true, funStoryTextOn: false }, dataDir: dir, timezone: TZ });
+const storyOff = new FunWorld({ cfg: { enabled: true, funStoryTextOn: false }, dataDir: join(dir, 'story-off'), timezone: TZ });
 await storyOff.start(host);
 ok(storyOff.tools().length === 8, '关掉文字通道后保留 6 个非故事工具与 2 个故事只读查询');
 await storyOff.stop();
@@ -109,7 +109,7 @@ const queriedPlaces = await world.tools().find((t) => t.name === 'fun_places').h
 for (const v of VENUES) ok(queriedPlaces.text.includes(v.name), `按需查询里有 ${v.name}`);
 
 // 关掉 funOn：不注入
-const offWorld = new FunWorld({ cfg: { enabled: true, funOn: false }, dataDir: dir, timezone: TZ });
+const offWorld = new FunWorld({ cfg: { enabled: true, funOn: false }, dataDir: join(dir, 'fun-off'), timezone: TZ });
 await offWorld.start(host);
 ok(offWorld.envPromptVars().fun_places_block === '', 'funOn 关掉后不注入场所清单');
 await offWorld.stop();
@@ -128,12 +128,17 @@ ok(cfgPaths.every((p) => p.startsWith('worlds.fun.')), `配置路径都在 world
 const PANEL_ONLY_KEYS = ['funStoryDM', 'funStoryDmUrl', 'funStoryDmModel'];
 const configKeys = Object.keys(DEFAULTS)
   .filter((key) => !['enabled', 'funAskReport', 'funHomeAutoGo', ...PANEL_ONLY_KEYS].includes(key));
-ok(cfgPaths.length === configKeys.length && cfgPaths.length === 18,
-  `面板配置项保持 3 个常用项 + 15 个高级项（实际 ${cfgPaths.length}）`);
+ok(cfgPaths.length === configKeys.length && cfgPaths.length === 20,
+  `面板配置项保持 3 个常用项 + 17 个高级项（实际 ${cfgPaths.length}）`);
 const configProperties = ui.config[0].schema.properties;
 const ordinaryCount = Object.values(configProperties).filter((property) => !String(property.title).startsWith('高级 · ')).length;
 const advancedCount = Object.values(configProperties).filter((property) => String(property.title).startsWith('高级 · ')).length;
-ok(ordinaryCount === 3 && advancedCount === 15, `普通 ${ordinaryCount} 项、高级 ${advancedCount} 项`);
+ok(ordinaryCount === 3 && advancedCount === 17, `普通 ${ordinaryCount} 项、高级 ${advancedCount} 项`);
+for (const key of ['funStoryEncounters', 'funStoryDirect']) {
+  const property = configProperties[`worlds.fun.${key}`];
+  ok(property?.type === 'boolean' && property.title.startsWith('高级 · ') && DEFAULTS[key] === true,
+    `${key} 是默认开启的独立高级开关`);
+}
 for (const key of PANEL_ONLY_KEYS) {
   ok(!cfgPaths.includes(`worlds.fun.${key}`), `${key} 只在故事手账设置里，不进配置页`);
 }

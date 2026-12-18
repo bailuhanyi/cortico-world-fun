@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FunWorld } from '../src/world.js';
 import { validateStoryPack } from '../src/story-packs.js';
@@ -12,6 +13,36 @@ import {
 import { cleanup } from './tmp.mjs';
 
 const AT = '2026-11-21T14:00:00+08:00';
+
+const shortStory = { title: '夜车', premise: '车票上的时间停了。', opening: '鱼指着窗外的第二个月亮。' };
+
+test('独立故事可暂停去海洋馆，回家和重启后仍能从原文接着玩', async (context) => {
+  const events = [];
+  const { dir, world, panel, requests, tool } = await boot(context, { host: { pushEvent: (event) => events.push(event) } });
+  const call = (method, data) => panel('story', method, data);
+  const first = await call('notebookCreate', shortStory);
+  assert.equal(first.ok, true, first.error);
+  const next = await call('notebookTurn', { id: first.story.id, stamp: first.stamp, say: '打开车窗', mode: 'manual', narration: '风吹进来，带着一张蓝色的车票。' });
+  assert.equal(next.ok, true, next.error);
+  assert.equal(next.story.turns.length, 1);
+  assert.equal((await call('notebooks')).items[0].turn, 1);
+  assert.equal(requests.length, 0);
+  assert.deepEqual(events, []);
+  assert.doesNotMatch(JSON.stringify([world.envPromptVars(), await call('status')]), /第二个月亮|蓝色的车票/);
+  assert.equal((await panel('outing', 'outingGo', { place: 'aquarium', notify: false })).ok, true);
+  const reread = await call('notebooks', { id: first.story.id });
+  assert.deepEqual(reread.story, next.story);
+  assert.match((await tool('fun_home')).text, /海洋馆/);
+  await world.stop();
+  assert.doesNotMatch(await readFile(world.stateFile(), 'utf8'), /第二个月亮|蓝色的车票/);
+  const reopened = new FunWorld({ dataDir: dir, cfg: { funStoryFree: true } });
+  cleanup(context, reopened);
+  await reopened.start({});
+  const saved = await reopened.webUi().invoke('story', 'notebooks', [{ id: first.story.id }]);
+  assert.deepEqual(saved.story, next.story);
+  const continued = await reopened.webUi().invoke('story', 'notebookTurn', [{ id: first.story.id, stamp: saved.stamp, say: '翻过车票', mode: 'manual', narration: '背面有一张地图。' }]);
+  assert.equal(continued.story.turns[1].say, '翻过车票');
+});
 
 function freePack(overrides = {}) {
   const base = {
@@ -67,13 +98,460 @@ async function boot(t, options = {}) {
     }),
   };
   const cfg = { enabled: true, funStoryTextOn: true, funStoryFree: true, ...(options.cfg ?? {}) };
-  const world = new FunWorld({ dataDir: dir, cfg, timezone: 'Asia/Shanghai', now: () => Date.parse(AT), random: () => 0 });
+  const world = new FunWorld({ dataDir: dir, cfg, timezone: 'Asia/Shanghai', now: () => Date.parse(AT), random: () => 0,
+    storySecretsFactory: options.storySecretsFactory });
   await world.start({ cognition, log: { info() {}, warn() {} }, ...(options.host ?? {}) });
   const tool = (name, args = {}) => world.tools().find((row) => row.name === name).handler(args);
   const panel = (id, method, payload = {}) => world.webUi().invoke(id, method, [payload]);
   const json = async (name, args = {}) => JSON.parse((await tool(name, args)).text);
-  return { dir, world, tool, panel, json, requests, replies };
+  return { dir, world, tool, panel, json, requests, replies, cfg };
 }
+
+async function notebookFixture(context, request, { host, cfg, story = shortStory } = {}) {
+  const fixture = await boot(context, request ? {
+    host, cfg: { funStoryDM: true, ...cfg },
+    storySecretsFactory: () => ({
+      status: { available: true }, load: async () => ({}), legacyEndpoint: async () => ({}),
+      cognition: async (fallback) => {
+        assert.equal(fallback, null);
+        return { storyDmDirect: true, request };
+      },
+    }),
+  } : { host, cfg });
+  cleanup(context, fixture.world);
+  const call = (method, input) => fixture.panel('story', method, input);
+  const saved = await call('notebookCreate', story);
+  const id = saved.story.id;
+  const input = { id, stamp: saved.stamp, mode: 'external', say: '抬头看月亮' };
+  const path = join(fixture.dir, 'fun', 'notebooks', `${id}.json`);
+  return { ...fixture, call, saved, input, path };
+}
+
+const roleHost = (request) => ({ cognition: { storyRoleIsolation: 'persona-only-v1', request } });
+
+test('自由故事可以没有日常入口，场景可留空或只填名称，仍遵守结局条件', async (context) => {
+  const fixture = await boot(context);
+  cleanup(context, fixture.world);
+  const rpc = (method, input) => fixture.panel('story', method, input);
+  for (const [index, locations] of [undefined, ['雨夜栈桥', { name: '海岸灯塔' }]].entries()) {
+    const pack = freePack({ id: `no-entry-${index}`, placeId: undefined, setting: { locations } });
+    const result = await fixture.panel('stories', 'import', { json: JSON.stringify(pack) });
+    assert.equal(result.ok, true, result.error);
+    const snapshot = await rpc('status');
+    const card = snapshot.catalog.find((item) => item.id === pack.id);
+    const opened = await rpc('start', { packId: card.id, revision: card.revision, startStamp: snapshot.startStamp });
+    assert.equal(opened.trip.placeName, locations?.[0] ?? pack.title);
+    assert.equal(opened.trip.step, 'say');
+    assert.equal(opened.trip.complete, false);
+    const closed = await rpc('close', { tripId: opened.trip.id, stamp: opened.trip.stamp });
+    assert.equal(closed.memories[0].complete, false);
+  }
+  assert.equal(fixture.requests.length, 0);
+});
+
+test('三项开场显式同意后鱼可兼任主持，每回合一次，失败保留原稿且不回退', async (context) => {
+  const requests = [];
+  const host = { cognition: { request: async (input) => {
+    requests.push(input);
+    return requests.length === 1 ? { text: JSON.stringify({ narration: '鱼靠在车窗上，指了指云层里那条发亮的小路。' }) } : { error: 'Unsupported' };
+  } } };
+  const { saved, input, call, path } = await notebookFixture(context, null, { host, story: { ...shortStory, premise: '夜车'.repeat(600), opening: '星光'.repeat(500) } });
+  assert.equal(saved.fish, true);
+  assert.equal(saved.companion.available, false);
+  const payload = { ...input, mode: 'fish' };
+  assert.equal((await call('notebookTurn', payload)).ok, false);
+  assert.equal(requests.length, 0);
+  const result = await call('notebookTurn', { ...payload, acceptChatRisk: true });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].brief, /^请主持这段虚构故事：/);
+  assert.ok(requests[0].brief.length <= 2400);
+  assert.deepEqual(requests[0].tools, []);
+  assert.equal(result.story.turns[0].mode, 'fish');
+  const before = await readFile(path);
+  const failed = await call('notebookTurn', { ...payload, acceptChatRisk: true, stamp: result.stamp });
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /不会自动重试/);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(await readFile(path), before);
+  assert.deepEqual((await call('notebooks', { id: input.id })).story, result.story);
+});
+const fishLine = '我有点怕，陪我一起看看好吗？';
+const roleAnswer = { text: JSON.stringify({ say: fishLine, reason: '不出会话的理由' }) };
+const sceneAnswer = { text: JSON.stringify({ narration: '云层里的铜铃响了一下，窗台上多了一封信。' }) };
+
+test('故事包地点从正式出游面板读取，按包去重且只传地点资料', async (context) => {
+  const { world, panel, requests } = await boot(context);
+  cleanup(context, world);
+  for (const pack of [staticPack(), freePack()]) {
+    const imported = await panel('stories', 'import', { json: JSON.stringify(pack) });
+    assert.equal(imported.ok, true, imported.error);
+  }
+  assert.equal((await panel('stories', 'disable', { id: 'rain-night' })).ok, true);
+  const daily = await panel('locations', 'list');
+  const result = await world.webUi().invoke('outing', 'list', [{ view: 'storyPlaces' }, { __panelSource: 'locations' }]);
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(result.packs.find(({ id }) => id === 'pier-page'), {
+    id: 'pier-page', title: '步道上的一页', enabled: true, mode: 'choice', locations: [{ name: '步道' }, { name: '栏杆边' }],
+  });
+  assert.deepEqual(result.packs.find(({ id }) => id === 'rain-night'), {
+    id: 'rain-night', title: '折潮港的雨夜', enabled: false, mode: 'free',
+    locations: [{ name: '栈桥', desc: '木板湿滑，尽头挂着一盏没点亮的灯' }],
+  });
+  assert.doesNotMatch(JSON.stringify(result), /他知道信被谁取走了|只认得出一个名字|赶在潮水前离开/);
+  assert.deepEqual(await panel('locations', 'list'), daily);
+  assert.equal(requests.length, 0);
+});
+
+test('独立故事完结跨重启保留全文，拒绝旧进度和继续发言，恢复后才可续写', async (context) => {
+  const sent = [];
+  const { dir, world, call, input, saved, path } = await notebookFixture(context, (payload) => sent.push(payload));
+  const { id } = input;
+  assert.equal(Object.hasOwn(saved.story, 'finished'), false);
+  const played = await call('notebookTurn', { ...input, mode: 'manual', narration: '车窗里亮着两个月亮。' });
+  assert.equal((await call('notebookFinish', { id, stamp: saved.stamp, finished: true })).ok, false);
+  const done = await call('notebookFinish', { id, stamp: played.stamp, finished: true });
+  assert.equal(done.ok, true, done.error);
+  assert.equal(done.story.finished, true);
+  assert.deepEqual(done.story.turns, played.story.turns);
+  assert.equal((await call('notebooks')).items[0].finished, true);
+  const bytes = await readFile(path, 'utf8');
+  for (const mode of ['manual', 'external']) {
+    const result = await call('notebookTurn', { ...input, mode, stamp: done.stamp, narration: '不应写入' });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /已完结/);
+  }
+  for (const finished of [true, 'false', null]) {
+    assert.equal((await call('notebookFinish', { id, stamp: done.stamp, finished })).ok, false);
+  }
+  assert.deepEqual(sent, []);
+  assert.equal(await readFile(path, 'utf8'), bytes);
+  await world.stop();
+  const reopened = new FunWorld({ dataDir: dir, cfg: { funStoryFree: true } });
+  cleanup(context, reopened);
+  await reopened.start({});
+  const invoke = (method, payload) => reopened.webUi().invoke('story', method, [payload]);
+  assert.deepEqual((await invoke('notebooks', { id })).story, done.story);
+  const resumed = await invoke('notebookFinish', { id, stamp: done.stamp, finished: false });
+  assert.equal(resumed.ok, true, resumed.error);
+  assert.equal(Object.hasOwn(resumed.story, 'finished'), false);
+  assert.notEqual(resumed.stamp, played.stamp);
+  const next = await invoke('notebookTurn', { ...input, mode: 'manual', stamp: resumed.stamp, narration: '鱼笑了。' });
+  assert.equal(next.story.turns.length, 2);
+});
+
+test('独立故事短篇和异常完结标记不能手动改写，坏档保持原字节', async (context) => {
+  const { call, input, path, saved } = await notebookFixture(context);
+  const sample = await call('notebookCreate', { sample: true });
+  assert.equal((await call('notebookFinish', { id: sample.story.id, stamp: sample.stamp, finished: true })).ok, false);
+  const story = { ...saved.story, finished: 'true' };
+  const checksum = createHash('sha256').update(JSON.stringify(story)).digest('hex');
+  const bytes = JSON.stringify({ story, checksum });
+  await writeFile(path, bytes);
+  assert.equal((await call('notebooks')).unreadable, 1);
+  const result = await call('notebookFinish', { id: input.id, stamp: createHash('sha256').update(bytes).digest('hex'), finished: false });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /停止写入/);
+  assert.equal(await readFile(path, 'utf8'), bytes);
+});
+
+test('独立故事不把普通认知接口、面板自报能力或外接主持当作隔离的鱼', async (context) => {
+  const calls = [];
+  const request = (payload) => calls.push(payload);
+  for (const [host, external] of [
+    [{ cognition: { request } }, request],
+    [{ cognition: { request, storyRoleIsolation: true } }, request],
+    [{ cognition: { ...roleHost(request).cognition, storyDmDirect: true } }, request],
+    [roleHost(request), undefined],
+  ]) {
+    const { saved, input, call } = await notebookFixture(context, external, { host });
+    assert.deepEqual(saved.companion, { available: false, simulated: false });
+    const failed = await call('notebookTurn', { ...input, mode: 'companion', companion: { available: true } });
+    assert.equal(failed.ok, false);
+    assert.deepEqual(failed.companion, saved.companion);
+    assert.deepEqual(await call('notebooks', { id: input.id }), saved);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('独立故事先请鱼再请旁白，角色看不到规则，私有理由不进入面板、磁盘、主持和日常', async (context) => {
+  const calls = [];
+  const events = [];
+  const host = roleHost((payload) => { calls.push(['鱼', payload]); return roleAnswer; });
+  host.pushEvent = (event) => events.push(event);
+  const { dir, call, input, saved, path, world, panel } = await notebookFixture(context,
+    (payload) => { calls.push(['旁白', payload]); return sceneAnswer; },
+    { host, story: { ...shortStory, rules: '结局暗线只交给主持' } });
+  assert.deepEqual(saved.companion, { available: true, simulated: false });
+  await call('notebookCreate', { ...shortStory, opening: '另一个故事的记忆' });
+  await panel('outing', 'outingGo', { place: 'aquarium', notify: false });
+  const manual = await call('notebookTurn', { ...input, mode: 'manual', narration: '昨夜的车票还在。' });
+  await call('notebooks', { id: input.id });
+  assert.deepEqual(calls, []);
+  const result = await call('notebookTurn', { ...input, mode: 'companion', stamp: manual.stamp, say: '这次抬头吧' });
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(calls.map(([name]) => name), ['鱼', '旁白']);
+  for (const [, payload] of calls) {
+    assert.deepEqual(payload.tools, []);
+    assert.deepEqual(payload.hint, { rounds: 1 });
+    assert.match(payload.brief, /第二个月亮/);
+    assert.match(payload.brief, /昨夜的车票/);
+    assert.match(payload.brief, /这次抬头吧/);
+    assert.doesNotMatch(payload.brief, /海洋馆|aquarium|另一个故事|不出会话|reason/);
+  }
+  assert.match(calls[0][1].brief, /^在虚构故事里，/);
+  assert.doesNotMatch(calls[0][1].brief, /结局暗线|rules/);
+  assert.match(calls[1][1].brief, /结局暗线/);
+  assert.equal(JSON.parse(calls[1][1].brief.split('\n').at(-1)).fishSay, fishLine);
+  assert.deepEqual(result.story.turns[1], { mode: 'companion', say: '这次抬头吧', fishSay: fishLine, narration: JSON.parse(sceneAnswer.text).narration });
+  const next = await call('notebookTurn', { ...input, stamp: result.stamp });
+  assert.equal(next.ok, true, next.error);
+  assert.deepEqual(calls.map(([name]) => name), ['鱼', '旁白', '旁白']);
+  assert.match(calls[2][1].brief, /我有点怕/);
+  assert.doesNotMatch(JSON.stringify([result, next, calls, await readFile(path, 'utf8')]), /不出会话|reason|persona-only/);
+  assert.deepEqual(events, []);
+  assert.doesNotMatch(JSON.stringify([world.envPromptVars(), await call('status')]), /我有点怕|云层里的铜铃/);
+  await world.stop();
+  assert.doesNotMatch(await readFile(world.stateFile(), 'utf8'), /我有点怕|云层里的铜铃/);
+  const reopened = new FunWorld({ dataDir: dir, cfg: { funStoryFree: true } });
+  cleanup(context, reopened);
+  await reopened.start({});
+  const restored = await reopened.webUi().invoke('story', 'notebooks', [{ id: input.id }]);
+  assert.equal(restored.companion.available, false);
+  assert.deepEqual(restored.story, next.story);
+  assert.equal(restored.stamp, next.stamp);
+});
+
+test('独立故事鱼回应前拦下伪造字段、短篇、旧进度、重复与超限提交', async (context) => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const calls = [];
+  const host = roleHost(() => { calls.push('鱼'); started.resolve(); return response.promise; });
+  const { call, input } = await notebookFixture(context, () => { calls.push('主持'); return sceneAnswer; },
+    { host, cfg: { funStoryFreeTurns: 1 } });
+  const turn = { ...input, mode: 'companion' };
+  const sample = await call('notebookCreate', { sample: true });
+  for (const extra of [{ stamp: 0 }, { say: '' }, { fishSay: '代替鱼' }, { narration: '草稿' }, { reason: '理由' },
+    { id: sample.story.id, stamp: sample.stamp }]) {
+    assert.equal((await call('notebookTurn', { ...turn, ...extra })).ok, false);
+  }
+  assert.deepEqual(calls, []);
+  const pending = call('notebookTurn', turn);
+  await started.promise;
+  assert.equal((await call('notebookTurn', turn)).ok, false);
+  response.resolve(roleAnswer);
+  const result = await pending;
+  assert.equal(result.ok, true, result.error);
+  assert.equal((await call('notebookTurn', { ...turn, stamp: result.stamp })).ok, false);
+  assert.deepEqual(calls, ['鱼', '主持']);
+});
+
+test('独立故事鱼或主持失败后不写半轮、不泄漏内部错误、不重试', async (context) => {
+  const failure = () => { throw new Error('私有异常'); };
+  for (const [role, external, count] of [
+    [failure, () => sceneAnswer, 1],
+    [() => ({ text: '{"reason":"私有异常"}' }), () => sceneAnswer, 1],
+    [() => roleAnswer, failure, 2],
+    [() => roleAnswer, () => ({ text: '未按约定格式返回的私有异常，不能当作公开旁白。' }), 2],
+    [() => roleAnswer, () => ({ text: '{"narration":"窗外亮起了一盏陌生的灯。","reason":"私有异常"}' }), 2],
+  ]) {
+    let requests = 0;
+    const host = roleHost(() => { requests += 1; return role(); });
+    const { call, input, path, saved } = await notebookFixture(context, () => { requests += 1; return external(); }, { host });
+    const before = await readFile(path, 'utf8');
+    const result = await call('notebookTurn', { ...input, mode: 'companion' });
+    assert.equal(result.ok, false);
+    assert.doesNotMatch(JSON.stringify(result), /我有点怕|私有异常|不出会话/);
+    assert.equal(requests, count);
+    assert.equal(await readFile(path, 'utf8'), before);
+    assert.deepEqual(await call('notebooks', { id: input.id }), saved);
+  }
+});
+
+test('独立故事两步之间检查关停、撤销、更改主持与其他进程改档，阻止第二次调用', async (context) => {
+  for (const change of ['stop', 'revoke', 'edit', 'endpoint', 'disabled']) {
+    const started = Promise.withResolvers();
+    const late = Promise.withResolvers();
+    const host = roleHost(({ signal }) => { started.resolve(signal); return late.promise; });
+    const calls = [];
+    const { world, path, input, call, cfg } = await notebookFixture(context, (payload) => calls.push(payload), { host });
+    let expected = await readFile(path, 'utf8');
+    const pending = call('notebookTurn', { ...input, mode: 'companion' });
+    const signal = await started.promise;
+    if (change === 'stop') {
+      await world.stop();
+      assert.equal(signal.aborted, true);
+      await world.start(host);
+    } else if (change === 'revoke') {
+      delete host.cognition.storyRoleIsolation;
+    } else if (change === 'endpoint') {
+      cfg.funStoryDmUrl = 'https://changed.invalid';
+    } else if (change === 'disabled') {
+      cfg.funStoryFree = false;
+    } else {
+      expected += '\n';
+      await writeFile(path, expected);
+    }
+    late.resolve(roleAnswer);
+    const result = await pending;
+    assert.equal(result.ok, false);
+    if (change === 'revoke') {
+      assert.equal(result.companion.available, false);
+      assert.equal(result.external, true);
+    }
+    assert.equal(await readFile(path, 'utf8'), expected);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('独立故事两个请求共用两分钟，鱼用完时间后不再发送给外接主持', async (context) => {
+  let now = Date.now();
+  const calls = [];
+  const host = roleHost(() => { calls.push('鱼'); now += 120_001; return roleAnswer; });
+  const { input, call, saved } = await notebookFixture(context, () => { calls.push('旁白'); return sceneAnswer; }, { host });
+  context.mock.method(Date, 'now', () => now);
+  const result = await call('notebookTurn', { ...input, mode: 'companion' });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /超时/);
+  assert.deepEqual(calls, ['鱼']);
+  assert.deepEqual(await call('notebooks', { id: input.id }), saved);
+});
+
+test('独立故事角色输入有长度上限，保留本句与近况，剔除久远内容', async (context) => {
+  const roles = [];
+  const scenes = [];
+  const host = roleHost(({ brief }) => { roles.push(brief); return roleAnswer; });
+  const { call, input } = await notebookFixture(context, ({ brief }) => { scenes.push(brief); return sceneAnswer; },
+    { host, story: { ...shortStory, premise: '雨'.repeat(1200), opening: '风'.repeat(1000) } });
+  let stamp = input.stamp;
+  for (let index = 0; index < 6; index += 1) {
+    const result = await call('notebookTurn', { ...input, mode: 'manual', stamp, say: `往事${index}`, narration: '雪'.repeat(1500) });
+    stamp = result.stamp;
+  }
+  const say = '等'.repeat(500);
+  const result = await call('notebookTurn', { ...input, mode: 'companion', stamp, say });
+  assert.equal(result.ok, true, result.error);
+  assert.ok(roles[0].length <= 2400);
+  for (const brief of [roles[0], scenes[0]]) {
+    assert.doesNotMatch(brief, /往事0|往事1/);
+    assert.match(brief, /往事5/);
+    assert.equal(JSON.parse(brief.split('\n').at(-1)).say, say);
+  }
+  assert.equal(JSON.parse(scenes[0].split('\n').at(-1)).recent.length, 4);
+});
+
+test('独立故事即使校验和匹配也拒绝包含私密字段或缺少鱼公开回应的异常档', async (context) => {
+  const { call, saved, path, input } = await notebookFixture(context);
+  const turn = { mode: 'companion', say: '看信', narration: '铃响了。' };
+  for (const fields of [{}, { fishSay: '我陪你看看。', reason: '私有理由' }, { fishSay: '鱼'.repeat(301) }]) {
+    const story = { ...saved.story, turns: [{ ...turn, ...fields }] };
+    const checksum = createHash('sha256').update(JSON.stringify(story)).digest('hex');
+    const bytes = JSON.stringify({ story, checksum });
+    await writeFile(path, bytes);
+    const result = await call('notebooks', { id: input.id });
+    assert.equal(result.ok, false);
+    assert.doesNotMatch(JSON.stringify(result), /私有理由/);
+    assert.equal((await call('notebooks')).unreadable, 1);
+    assert.equal(await readFile(path, 'utf8'), bytes);
+  }
+});
+
+test('独立故事只发本档公开内容，拒绝并发、旧进度和未经选择的主持渠道', async (context) => {
+  const prompts = [];
+  const ready = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const { call, input, panel, requests } = await notebookFixture(context, (payload) => {
+    prompts.push(payload);
+    ready.resolve();
+    return reply.promise;
+  });
+  await call('notebookCreate', { ...shortStory, opening: '另一本故事的暗号' });
+  await panel('outing', 'outingGo', { place: 'aquarium', notify: false });
+  assert.equal(prompts.length, 0);
+  const pending = call('notebookTurn', { ...input, secret: '私下的想法', narration: '未发送的旁白' });
+  await ready.promise;
+  assert.equal((await call('notebookTurn', input)).ok, false);
+  assert.match((await call('notebookFinish', { id: input.id, stamp: input.stamp, finished: true })).error, /还在进行/);
+  assert.equal((await call('notebooks', { id: input.id })).story.turns.length, 0);
+  reply.resolve({ text: JSON.stringify({ narration: narration() }) });
+  const result = await pending;
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.story.turns[0].narration, narration());
+  assert.equal((await call('notebookTurn', input)).ok, false);
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(prompts[0].tools, []);
+  assert.equal(prompts[0].hint.rounds, 1);
+  assert.match(prompts[0].brief, /第二个月亮/);
+  assert.match(prompts[0].brief, /抬头看月亮/);
+  assert.doesNotMatch(prompts[0].brief, /海洋馆|aquarium|暗号|私下|未发送/);
+  assert.equal(requests.length, 0);
+});
+
+test('独立故事无外接接口或外接失败时，不借用主对话，不重试，不推进', async (context) => {
+  let count = 0;
+  for (const provider of [undefined, async () => { count += 1; throw new Error('private detail'); }]) {
+    const { call, requests, input, saved } = await notebookFixture(context, provider);
+    const failure = await call('notebookTurn', input);
+    assert.equal(failure.ok, false);
+    assert.doesNotMatch(failure.error, /private detail/);
+    assert.equal(requests.length, 0);
+    assert.deepEqual(await call('notebooks', { id: input.id }), saved);
+  }
+  assert.equal(count, 1);
+});
+
+test('独立故事拒绝损坏、越界和已被改写的存档，其余存档可以照常玩', async (context) => {
+  const ready = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const { call, input, path } = await notebookFixture(context, () => { ready.resolve(); return reply.promise; });
+  const pending = call('notebookTurn', input);
+  await ready.promise;
+  const invalid = (await readFile(path, 'utf8')).replace('第二个月亮', '改过的开场');
+  await writeFile(path, invalid);
+  reply.resolve({ text: narration() });
+  assert.equal((await pending).ok, false);
+  assert.equal((await call('notebooks', { id: input.id })).ok, false);
+  assert.equal((await call('notebooks', { id: '../state' })).ok, false);
+  const other = await call('notebookCreate', shortStory);
+  const list = await call('notebooks');
+  assert.equal(list.unreadable, 1);
+  assert.deepEqual(list.items.map((item) => item.id), [other.story.id]);
+  assert.equal(await readFile(path, 'utf8'), invalid);
+});
+
+test('独立故事关停后丢弃迟到的回复', async (context) => {
+  const ready = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const { call, input, world, path } = await notebookFixture(context, ({ signal }) => { ready.resolve(signal); return reply.promise; });
+  const before = await readFile(path, 'utf8');
+  const pending = call('notebookTurn', input);
+  const signal = await ready.promise;
+  await world.stop();
+  assert.equal(signal.aborted, true);
+  reply.resolve({ text: narration() });
+  assert.equal((await pending).ok, false);
+  assert.equal(await readFile(path, 'utf8'), before);
+});
+
+test('独立故事短篇可离线玩三轮，禁用自由模式后仍可回看', async (context) => {
+  const { panel, requests, world } = await boot(context);
+  cleanup(context, world);
+  const call = (method, input) => panel('story', method, input);
+  let current = await call('notebookCreate', { sample: true });
+  const id = current.story.id;
+  for (const say of ['拿起钥匙', '跑下车', '听海浪']) {
+    current = await call('notebookTurn', { id, stamp: current.stamp, say, mode: 'sample' });
+    assert.equal(current.ok, true, current.error);
+  }
+  assert.match(current.story.turns[2].narration, /海浪/);
+  assert.equal((await call('notebookTurn', { id, stamp: current.stamp, say: '继续', mode: 'sample' })).ok, false);
+  assert.equal(requests.length, 0);
+  const other = new FunWorld({ dataDir: world.dataDir, cfg: { funStoryFree: false } });
+  cleanup(context, other);
+  await other.start({});
+  assert.deepEqual((await other.webUi().invoke('story', 'notebooks', [{ id }])).story, current.story);
+  assert.equal((await other.webUi().invoke('story', 'notebookCreate', [shortStory])).ok, false);
+});
 
 async function importFree(b) {
   const imported = await b.panel('stories', 'import', { json: JSON.stringify(freePack()) });
@@ -282,6 +760,28 @@ test('归档兜底按 ends 顺序匹配，但不会在自由回合中提前收�
   assert.equal(memory.endingNodeId, 'end-home');
   const memories = await b.panel('story', 'status');
   assert.equal(memories.memories.find(({ id }) => id === closed.memoryId).complete, true);
+});
+
+test('自由故事收尾后撤回或改写，不沿用已撤销的结局归档', async (t) => {
+  for (const rewrite of [false, true]) {
+    const fixture = await boot(t, { replies: [
+      { narration: narration(), delta: { counters: { trust: 2 } }, endRequest: 'leave-before-tide' },
+      { narration: narration('你们还在等一封信。') },
+    ] });
+    const started = await startFree(fixture);
+    const finished = await fixture.json('fun_story_act', { tripId: started.tripId, stamp: started.stamp, intent: 'say', say: '我们告别了。' });
+    assert.equal(finished.free.ended, 'leave-before-tide');
+    const changed = await fixture.json('fun_story_act', { tripId: started.tripId, stamp: finished.stamp, intent: 'redo',
+      ...(rewrite ? { say: '我们再等一等。' } : {}) });
+    assert.equal(changed.ok, true, changed.error);
+    const closed = await fixture.json('fun_story_act', { tripId: started.tripId, stamp: changed.stamp, intent: 'close', confirm: true });
+    assert.equal(closed.ok, true, closed.error);
+    const saved = JSON.parse(await readFile(fixture.world.stateFile(), 'utf8'));
+    assert.equal(saved.trips[0].storyRun.endingNodeId, null);
+    assert.deepEqual(saved.storyCanon, []);
+    assert.equal((await fixture.panel('story', 'status')).memories[0].complete, false);
+    await fixture.world.stop();
+  }
 });
 
 test('条件未满足时 fun_home 归档仍保持中途回家', async (t) => {
@@ -715,11 +1215,13 @@ test('宿主主持旁白：brief 以「请主持这段虚构故事：」开头�
   assert.ok(JSON.stringify(fitNarratePayload(heavy)).length <= 1650);
 });
 
-test('宿主没有 v2 补丁时，回执直接说清楚要更新补丁', async () => {
+test('宿主拒绝旁白时标明能力缺失，不再引导安装补丁', async () => {
   const cognition = { request: async () => ({ error: 'Unsupported story request' }) };
   const out = await requestFreeTurn(cognition, { premise: 'x' }, '', 5_000, true);
   assert.equal(out.ok, false);
-  assert.match(out.error, /兼容补丁 v2/);
+  assert.equal(out.unsupported, true);
+  assert.match(out.error, /主对话.*外接主持/);
+  assert.doesNotMatch(out.error, /补丁/);
 });
 
 test('外接主持超时/失败时，把上游那句话原样带到回执里', async () => {

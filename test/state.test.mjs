@@ -709,6 +709,18 @@ test('inspectStateFile：识别权限、正史、计数、时间戳、自由槽�
       trips: [],
       trash: [{ id: 'tr1', from: 'bad', deletedAt: 1, trip: { placeId: 'con' } }],
     }, /trash\[0\]\.from/],
+    ['trash[0].sources 非数组', {
+      trips: [],
+      trash: [{ id: 'tr1', from: 'trips', sources: 'trips', deletedAt: 1, trip: { placeId: 'con' } }],
+    }, /trash\[0\]\.sources/],
+    ['trash[0].sources 含非法归属', {
+      trips: [],
+      trash: [{ id: 'tr1', from: 'trips', sources: ['trips', 'unknown'], deletedAt: 1, trip: { placeId: 'con' } }],
+    }, /trash\[0\]\.sources/],
+    ['trash[0].sources 为空数组', {
+      trips: [],
+      trash: [{ id: 'tr1', from: 'trips', sources: [], deletedAt: 1, trip: { placeId: 'con' } }],
+    }, /trash\[0\]\.sources/],
     ['session.pendingChoice.actor 为数字', {
       trips: [],
       session: { placeId: 'con', pendingChoice: { id: 'c1', event: '抉择', options: [{ id: 'a', label: '继续' }], actor: 99 } },

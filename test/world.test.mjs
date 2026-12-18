@@ -1,6 +1,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import fsPromises, { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 
 import { DEFAULTS } from '../src/config.js';
@@ -79,7 +80,7 @@ test('错误 area 的部分收获照常保存，非法字段仅列对应可选�
   assert.match(partial.text, /没有「虚构区域」这处.*这会儿能逛的是：/);
   assert.match(partial.text, /买了：一包挂耳（已记）/);
   assert.match(partial.text, /拿铁（已记）/);
-  assert.match(partial.text, /photo 合法可选：.*吧台前/);
+  assert.match(partial.text.split('\n')[0], /photo 合法可选：靠窗的位子上、吧台前、门口的招牌下面/);
   assert.doesNotMatch(partial.text, /buy 合法可选|consume 合法可选|纪念品：|拍照点：/);
   assert.match(partial.text, /这一处没记/);
   const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session;
@@ -94,6 +95,40 @@ test('错误 area 的部分收获照常保存，非法字段仅列对应可选�
   const repeat = await b.tool('fun_wander')({ area: before[0].area });
   assert.equal(repeat.failed, undefined);
   assert.deepEqual(JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session.visited, before);
+});
+
+test('fun_wander 填错拍照点时首行列出本趟可用的完整名称，支持自建地点和逛完后的查询', async () => {
+  const fixture = await boot();
+  const saved = await fixture.world.webUi().invoke('places', 'save', [{
+    name: '白鹭栈道', areas: ['岸边'], photoSpots: ['芦苇旁', '木桥下'],
+  }]);
+  assert.equal(saved.ok, true, saved.error);
+  await fixture.tool('fun_go')({ place: '白鹭栈道' });
+  const wander = fixture.tool('fun_wander');
+  const first = await wander({ photo: '白鹭旁' });
+  assert.match(first.text.split('\n')[0], /白鹭栈道.*photo 合法可选：芦苇旁、木桥下/);
+  assert.equal(first.text.match(/photo 合法可选/g).length, 1);
+  await wander({ area: '岸边', photo: '芦苇旁' });
+  const before = await readFile(fixture.world.stateFile(), 'utf8');
+  const exhausted = await wander({ photo: '白鹭旁' });
+  assert.match(exhausted.text.split('\n')[0], /photo 合法可选：木桥下。$/);
+  assert.match(exhausted.text, /当前时段的项目已经逛完/);
+  assert.equal(await readFile(fixture.world.stateFile(), 'utf8'), before);
+  await wander({ area: '岸边', photo: '木桥下' });
+  const complete = await wander({ area: '岸边', photo: '白鹭旁' });
+  assert.match(complete.text.split('\n')[0], /这趟都拍过了.*省略 photo/);
+  assert.doesNotMatch(complete.text, /photo 合法可选|imggen_draw/);
+  assert.deepEqual(JSON.parse(await readFile(fixture.world.stateFile(), 'utf8')).session.photos, ['芦苇旁', '木桥下']);
+});
+
+test('fun_wander 自建地点没有拍照点时说明可省略 photo', async () => {
+  const fixture = await boot();
+  const saved = await fixture.world.webUi().invoke('places', 'save', [{ name: '小茶室', areas: ['窗边'], photoSpots: [] }]);
+  assert.equal(saved.ok, true, saved.error);
+  await fixture.tool('fun_go')({ place: '小茶室' });
+  const reply = await fixture.tool('fun_wander')({ photo: '窗外' });
+  assert.match(reply.text, /^小茶室没有设置拍照点，请省略 photo/);
+  assert.doesNotMatch(reply.text, /photo 合法可选|imggen_draw/);
 });
 
 test('此刻剩余项目与全地点进度分开，过滤关门地点后才截推荐', async () => {
@@ -148,7 +183,7 @@ test('故事拦截及批量停止返回公开进度、票面和合法调用，�
     storyChoiceHint: (pending) => pending.options.map(({ id, label }) => `${id}：${label}`).join(' / '),
     storyStatus: (token, options) => {
       assert.equal(token, undefined);
-      assert.deepEqual(options, { autoImage: false });
+      assert.deepEqual(options, { autoImage: false, chat: true });
       reads++;
       return { trip, memories: ['不得输出的存档'] };
     } });
@@ -170,6 +205,9 @@ test('故事拦截及批量停止返回公开进度、票面和合法调用，�
   assertStory(already);
   assert.equal(already.already, true);
   assert.match(already.text, /已经在「咖啡店」逛着/);
+  trip = { ...trip, participation: 'solo', actor: 'fish' };
+  assert.match(service.storyContext(), /"intent":"say","as":"fish"/);
+  trip = { ...trip, actor: 'owner' };
   session.pendingChoice = { id: 'pick', actor: 'joint', options: [{ id: 'left', label: '左边', result: '隐藏结局' }, { id: 'right', label: '右边' }] };
   session.storyRun.participation = 'duo';
   trip = { ...trip, step: 'choose', nextArea: undefined, participation: 'duo', pending: session.pendingChoice,
@@ -469,6 +507,8 @@ test('普通出游聊天拍照与回家由主对话选择是否生图，重复�
     const first = await wander({ area: '水母缸', photo: '水母缸前' });
     const duplicate = await wander({ area: '企鹅馆', photo: '水母缸前' });
     const invalid = await wander({ area: '触摸池', photo: '不存在的点' });
+    assert.match(invalid.text.split('\n')[0], /photo 合法可选：海底隧道正中间、鲸豚湾的玻璃幕墙前。$/);
+    assert.doesNotMatch(first.text + duplicate.text, /photo 合法可选/);
     const home = await fixture.tool('fun_home')({});
     for (const receipt of [first, home]) {
       assert.match(receipt.text, /主对话.*imggen_draw.*scene.*水族馆.*outfits.*海鲸.*prompt.*水母缸前留影/);
@@ -540,6 +580,68 @@ test('单步保存失败整步回滚，可原样重试，吃喝、购买与拍�
   assert.deepEqual(session.ate.map(({ item }) => item), ['拿铁']);
   assert.deepEqual(session.photos, ['吧台前']);
   assert.deepEqual(session.souvenirs, ['一包挂耳']);
+});
+
+test('选好区域后存档被改坏或另一实例已推进，单步和退出均保留磁盘原件', async () => {
+  for (const damaged of [true, false]) {
+    const events = [];
+    const fixture = await boot({ host: { pushEvent: (event) => events.push(event) } });
+    const { call, plan, request, move } = outingClient(fixture.world);
+    await call('outingGo', { place: 'aquarium', notify: false });
+    const pending = await request('水母缸', { photo: '水母缸前', buy: '鲸鱼挂件' });
+    const file = fixture.world.stateFile();
+    if (damaged) {
+      await writeFile(file, '{"session":');
+    } else {
+      const other = await boot({ dir: fixture.dir });
+      await other.tool('fun_wander')({ area: '企鹅馆' });
+      await other.world.stop();
+    }
+    const original = await readFile(file);
+    const result = await move(pending);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /存档.*变化/);
+    assert.equal((await plan()).available, false);
+    assert.equal((await call('closeOuting', (await plan()).session)).ok, false);
+    assert.deepEqual(events, []);
+    await fixture.world.stop();
+    assert.deepEqual(await readFile(file), original);
+  }
+});
+
+test('进门后聊天只读查询手账不使已选区域失效，推进后旧请求仍被拦截', async () => {
+  const fixture = await boot();
+  const { call, plan, request, move } = outingClient(fixture.world);
+  await call('outingGo', { place: 'aquarium', notify: false });
+  const pending = await request('水母缸', { photo: '水母缸前', buy: '鲸鱼挂件' });
+  const before = await readFile(fixture.world.stateFile(), 'utf8');
+  await fixture.tool('fun_journal')({ view: 'trips' });
+  assert.equal(await readFile(fixture.world.stateFile(), 'utf8'), before);
+  assert.equal((await plan()).session.stamp, pending.stamp);
+  const result = await move(pending);
+  assert.equal(result.ok, true, result.error);
+  assert.equal((await move(pending)).ok, false);
+  const { session } = await plan();
+  assert.deepEqual(session.visited.map(({ area }) => area), ['水母缸']);
+  assert.deepEqual(session.photos, ['水母缸前']);
+  assert.deepEqual(session.souvenirs, ['鲸鱼挂件']);
+});
+
+test('同一时刻重开海洋馆，旧面板不能续逛或结束新行程', async () => {
+  const fixture = await boot();
+  const { call, plan, request, move } = outingClient(fixture.world);
+  const enter = () => call('outingGo', { place: 'aquarium', notify: false });
+  await enter();
+  const previous = (await plan()).session;
+  const pending = await request('水母缸', { buy: '鲸鱼挂件' });
+  await fixture.tool('fun_home')({});
+  await enter();
+  const before = await readFile(fixture.world.stateFile(), 'utf8');
+  assert.equal((await move(pending)).ok, false);
+  assert.equal((await call('closeOuting', previous)).ok, false);
+  assert.equal((await call('outingGo', { place: previous.placeId, tripId: previous.id, stamp: previous.stamp, steps: 1 })).ok, false);
+  assert.equal(await readFile(fixture.world.stateFile(), 'utf8'), before);
+  assert.equal((await move(await request('水母缸'))).ok, true);
 });
 
 test('过期单步不能接在聊天、批量或同一时刻重开的同地点行程之后', async () => {
@@ -813,7 +915,7 @@ test('出游回执保留行程正文与拍照参数，精简正文和配图提�
     const venue = VENUES.find(({ id }) => id === fixture.place);
     const lengths = [];
     for (const funTerseReceipts of [undefined, false, true]) {
-      const b = await boot({ cfg: { funShareAfter: true, funTasteFromFeast: true,
+      const b = await boot({ cfg: { funShareAfter: true, funTasteFromFeast: true, funStoryEncounters: false,
         ...(funTerseReceipts === undefined ? {} : { funTerseReceipts }) } });
       const receipts = [];
       for (const [index, [name, args]] of fixture.calls.entries()) {
@@ -890,9 +992,12 @@ test('fun_go 批量拒绝越界与写操作参数，逛完停止，已有收获�
     assert.equal((await b.tool('fun_go')({ place: 'cafe', steps })).failed, true);
   }
   for (const key of ['area', 'note', 'buy', 'photo', 'consume']) {
-    const denied = await b.tool('fun_go')({ place: 'cafe', steps: 3, [key]: '拿铁' });
-    assert.equal(denied.failed, true);
-    assert.match(denied.text, /本次未执行/);
+    for (const steps of [undefined, 1, 3]) {
+      const denied = await b.tool('fun_go')({ place: 'cafe', ...(steps === undefined ? {} : { steps }), [key]: '拿铁' });
+      assert.equal(denied.failed, true);
+      assert.match(denied.text, /本次未执行/);
+      assert.doesNotMatch(denied.text, /steps>1/);
+    }
   }
   await assert.rejects(readFile(b.world.stateFile()), { code: 'ENOENT' });
   await b.tool('fun_go')({ place: 'cafe' });
@@ -996,7 +1101,9 @@ test('配置段缺键会被补齐（宿主 /api/config 不合并 defaults）', a
   await world.start({ log: { info() {}, warn() {} } });
   assert.equal(persisted.length, 1);
   assert.deepEqual(Object.keys(persisted[0]).sort(),
-    ['funAskReport', 'funAutoCalls', 'funAutoOuting', 'funAutoSteps', 'funHomeAutoGo', 'funPanelNotifyOnGo', 'funSessionTTLMin', 'funShareAfter', 'funStoryAuthorInChat', 'funStoryAutoImageCadence', 'funStoryAutoImages', 'funStoryDM', 'funStoryDmModel', 'funStoryDmUrl', 'funStoryFree', 'funStoryFreeTurns', 'funStoryImageSource', 'funStoryImages', 'funStoryNodeLimit', 'funStoryTextOn', 'funTasteFromFeast', 'funTerseReceipts']);
+    ['funAskReport', 'funAutoCalls', 'funAutoOuting', 'funAutoSteps', 'funHomeAutoGo', 'funPanelNotifyOnGo', 'funSessionTTLMin', 'funShareAfter', 'funStoryAuthorInChat', 'funStoryAutoImageCadence', 'funStoryAutoImages', 'funStoryDM', 'funStoryDirect', 'funStoryDmModel', 'funStoryDmUrl', 'funStoryEncounters', 'funStoryFree', 'funStoryFreeTurns', 'funStoryImageSource', 'funStoryImages', 'funStoryNodeLimit', 'funStoryTextOn', 'funTasteFromFeast', 'funTerseReceipts']);
+  assert.equal(persisted[0].funStoryEncounters, true);
+  assert.equal(persisted[0].funStoryDirect, true);
   assert.equal(persisted[0].funAskReport, false);
   assert.equal(persisted[0].funShareAfter, false);
   assert.equal(persisted[0].funSessionTTLMin, 90);
@@ -1023,6 +1130,7 @@ test('缺键补齐：盘上已有的值一个都不覆盖', async () => {
       enabled: true, funOn: false, funSessionTTLMin: 30, funTerseReceipts: false,
       funAskReport: true, funShareAfter: true, funTasteFromFeast: true, funHomeAutoGo: false, funAutoOuting: false, funStoryImages: false, funStoryDM: true,
       funStoryTextOn: true, funStoryFree: false, funStoryFreeTurns: 40, funAutoSteps: 20, funAutoCalls: 6,
+      funStoryEncounters: false, funStoryDirect: false,
       funStoryAutoImages: true, funStoryAuthorInChat: false,
       funStoryNodeLimit: 16, funStoryDmUrl: '', funStoryDmModel: '', funStoryImageSource: '',
       funPanelNotifyOnGo: true, funStoryAutoImageCadence: 'segment',
@@ -2143,6 +2251,7 @@ test('包含匹配不擅自选择多义物品，精确正名仍优先', async ()
   await b.tool('fun_go')({ place: '海洋馆' });
   const r = await b.tool('fun_wander')({ area: '纪念品店', photo: '前' });
   assert.match(r.text, /能对应多样/);
+  assert.match(r.text.split('\n')[0], /photo 合法可选：海底隧道正中间、水母缸前、鲸豚湾的玻璃幕墙前/);
   const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
   assert.deepEqual(saved.session.photos, []);
 });
@@ -2715,4 +2824,403 @@ test('结构合法的过期 storyReceipts 与跨天超时 session 正常加载�
   assert.equal(saved.session, null);
   assert.equal(saved.draft?.id, sessionId);
   assert.deepEqual(saved.storyReceipts, []);
+});
+
+test('空闲退出、空闲珍藏与故事中退出遇磁盘损坏/丢失/外部变更均保留原件并回滚内存', async () => {
+  // 1) 空闲退出：启动后磁盘被改为残缺 JSON，stop() 不覆盖
+  {
+    const dir = await tempDir('fun-idle-stop-');
+    const b1 = await boot({ dir });
+    await b1.tool('fun_go')({ place: '海洋馆' });
+    await b1.tool('fun_home')({ note: '普通一趟' });
+    await b1.world.stop();
+
+    const b2 = await boot({ dir });
+    const file = b2.world.stateFile();
+    await writeFile(file, '{"trips":[');
+    await b2.world.stop();
+    assert.equal(await readFile(file, 'utf8'), '{"trips":[');
+  }
+
+  // 2) 空闲时珍藏（面板与工具）：磁盘损坏时拒写、保留原字节、内存回滚且 stop() 不写回
+  for (const mode of ['panel', 'tool']) {
+    const dir = await tempDir(`fun-idle-fav-${mode}-`);
+    const b1 = await boot({ dir });
+    await b1.tool('fun_go')({ place: '海洋馆' });
+    await b1.tool('fun_home')({ note: '待珍藏' });
+    const tripId = (await b1.world.webUi().invoke('book', 'list', [])).trips[0].id;
+    await b1.world.stop();
+
+    const b2 = await boot({ dir });
+    const file = b2.world.stateFile();
+    const corrupt = '{"trips":[{"bad"';
+    await writeFile(file, corrupt);
+    const res = mode === 'panel'
+      ? await b2.world.webUi().invoke('journal', 'favorite', [{ id: tripId, keep: true }])
+      : await b2.tool('fun_journal')({ view: 'keepsake', id: tripId, keep: true });
+    assert.equal(mode === 'panel' ? res.ok : !res.failed, false);
+    assert.match(mode === 'panel' ? res.error : res.text, /存档.*变化.*已损坏/);
+    assert.equal(await readFile(file, 'utf8'), corrupt);
+    // 重试与退出均拒绝覆写
+    await b2.world.stop();
+    assert.equal(await readFile(file, 'utf8'), corrupt);
+  }
+
+  // 3) 故事进行中磁盘损坏：推进与 stop() 均保留原件
+  {
+    const dir = await tempDir('fun-story-stop-');
+    const b = await boot({ dir, now: at('2026-11-15T14:00:00+08:00') });
+    const status = await b.world.webUi().invoke('story', 'status', [{}]);
+    const card = status.catalog.find((c) => c.id === 'bridge-echo-solo');
+    assert.ok(card?.available);
+    const started = await b.world.webUi().invoke('story', 'start', [{ packId: card.id, revision: card.revision, startStamp: status.startStamp }]);
+    assert.equal(started.ok, true, started.error);
+    const file = b.world.stateFile();
+    const corrupt = '{"session":{"storyRun":';
+    await writeFile(file, corrupt);
+    const moved = await b.world.webUi().invoke('story', 'move', [{ tripId: started.trip.id, stamp: started.trip.stamp }]);
+    assert.equal(moved.ok, false);
+    assert.match(moved.error, /存档.*变化.*已损坏/);
+    assert.equal(await readFile(file, 'utf8'), corrupt);
+    await b.world.stop();
+    assert.equal(await readFile(file, 'utf8'), corrupt);
+  }
+
+  // 4) 加载后磁盘被删除：拒写提示丢失，stop() 不重建覆盖
+  {
+    const dir = await tempDir('fun-deleted-after-load-');
+    const b1 = await boot({ dir });
+    await b1.tool('fun_go')({ place: '公园' });
+    await b1.tool('fun_home')({});
+    await b1.world.stop();
+
+    const b2 = await boot({ dir });
+    const file = b2.world.stateFile();
+    await rm(file);
+    const attempt = await b2.tool('fun_go')({ place: '海洋馆' });
+    assert.equal(attempt.failed, true);
+    assert.match(attempt.text, /存档.*变化.*已丢失/);
+    await assert.rejects(readFile(file), { code: 'ENOENT' });
+    await b2.world.stop();
+    await assert.rejects(readFile(file), { code: 'ENOENT' });
+  }
+
+  // 5) 初次不存在，运行期间外部写入合法或坏档：本实例首次写与 stop() 均保留外部文件
+  for (const externalContent of ['{"broken', JSON.stringify(newState('2026-11-15'), null, 2)]) {
+    const dir = await tempDir('fun-external-create-');
+    const b = await boot({ dir });
+    const file = b.world.stateFile();
+    await mkdir(join(dir, 'fun'), { recursive: true });
+    await writeFile(file, externalContent);
+    const attempt = await b.tool('fun_go')({ place: '海洋馆' });
+    assert.equal(attempt.failed, true);
+    assert.match(attempt.text, /存档.*变化/);
+    assert.equal(await readFile(file, 'utf8'), externalContent);
+    await b.world.stop();
+    assert.equal(await readFile(file, 'utf8'), externalContent);
+  }
+
+  // 6) 同实例并发请求串行一致；两实例先后写入冲突保护，重启读取先写实例数据
+  {
+    const dir = await tempDir('fun-concurrent-and-two-');
+    const a = await boot({ dir });
+    await a.tool('fun_go')({ place: '海洋馆' });
+    await a.tool('fun_home')({ note: '并发基准' });
+    const tripId = (await a.world.webUi().invoke('book', 'list', [])).trips[0].id;
+    const [r1, r2] = await Promise.all([
+      a.world.webUi().invoke('journal', 'favorite', [{ id: tripId, keep: true }]),
+      a.world.webUi().invoke('journal', 'favorite', [{ id: tripId, keep: false }]),
+    ]);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    const diskAfterConcurrent = JSON.parse(await readFile(a.world.stateFile(), 'utf8'));
+    assert.equal(diskAfterConcurrent.keepsakeTrips.length, 0);
+
+    // 另一实例启动并在磁盘提交新行程；实例 a 不知情地写入与 stop() 均被拦截
+    const b = await boot({ dir });
+    await b.tool('fun_go')({ place: '咖啡店' });
+    await b.tool('fun_wander')({ area: '靠窗的位子' });
+    await b.tool('fun_home')({ note: '实例 B 提交' });
+    await b.world.stop();
+    const bBytes = await readFile(a.world.stateFile(), 'utf8');
+
+    const conflict = await a.world.webUi().invoke('journal', 'favorite', [{ id: tripId, keep: true }]);
+    assert.equal(conflict.ok, false);
+    assert.match(conflict.error, /存档.*变化.*外部修改/);
+    assert.equal(await readFile(a.world.stateFile(), 'utf8'), bBytes);
+    await a.world.stop();
+    assert.equal(await readFile(a.world.stateFile(), 'utf8'), bBytes);
+
+    const restarted = await boot({ dir });
+    const notes = (await restarted.world.webUi().invoke('book', 'list', [])).trips.map((t) => t.note);
+    assert.deepEqual(notes, ['实例 B 提交', '并发基准']);
+    await restarted.world.stop();
+  }
+});
+
+test('06：地点编辑整组先校验再提交，校验或后续文件保存失败时名称、画风、关联、版本与磁盘全部回滚', async (t) => {
+  const b = await boot();
+  const ui = b.world.webUi('zh');
+  const loc = (method, payload = {}) => ui.invoke('outing', method, [payload, { __panelSource: 'locations' }]);
+  const init = await loc('list');
+  const created = await loc('create', { revision: init.revision, input: { name: '白鹭书屋', desc: '安静的旧书屋', areas: ['书架'] } });
+  assert.equal(created.ok, true, created.error);
+  const placeId = created.place.id;
+  const venueFile = join(b.dir, 'fun', 'venues.json');
+  const libFile = join(b.dir, 'fun', 'place-library', 'library.json');
+  const beforeSnap = await loc('list');
+  const beforeVenueBytes = await readFile(venueFile, 'utf8');
+  const beforeLibBytes = await readFile(libFile, 'utf8');
+
+  // 1) 同时改名、改画风并传非法关联（方向词）-> 整组拒绝，名称/画风/关联/revision/磁盘均不变
+  const failed = await loc('update', {
+    id: placeId,
+    revision: beforeSnap.revision,
+    patch: {
+      venue: { name: '白鹭新馆' },
+      style: '水彩插画',
+      relations: [{ placeId: 'park', note: '向北走' }],
+    },
+  });
+  assert.equal(failed.ok, false);
+  const afterFail = await loc('list');
+  assert.equal(afterFail.revision, beforeSnap.revision, '校验失败后 revision 不能递增');
+  assert.equal(afterFail.places.find((p) => p.id === placeId).name, '白鹭书屋');
+  assert.equal(afterFail.places.find((p) => p.id === placeId).style, '');
+  assert.deepEqual(afterFail.places.find((p) => p.id === placeId).relations, []);
+  assert.equal(await readFile(venueFile, 'utf8'), beforeVenueBytes);
+  assert.equal(await readFile(libFile, 'utf8'), beforeLibBytes);
+
+  // 重启后仍为原名称与原版本
+  await b.world.stop();
+  const restarted = await boot({ dir: b.dir });
+  const rLoc = (method, payload = {}) => restarted.world.webUi('zh').invoke('outing', method, [payload, { __panelSource: 'locations' }]);
+  const rSnap = await rLoc('list');
+  assert.equal(rSnap.revision, beforeSnap.revision);
+  assert.equal(rSnap.places.find((p) => p.id === placeId).name, '白鹭书屋');
+
+  // 2) 模拟后续 library.json 保存失败 -> 名称、画风、关联、revision、内存和磁盘全部回滚
+  const origRename = fsPromises.rename;
+  const mock = t.mock.method(fsPromises, 'rename', async (from, to) => {
+    if (to === libFile) throw Object.assign(new Error('模拟 library.json 保存失败'), { code: 'EACCES' });
+    return origRename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    const saveFail = await rLoc('update', {
+      id: placeId,
+      revision: rSnap.revision,
+      patch: {
+        venue: { name: '不应落盘的馆名' },
+        style: '水彩插画',
+        relations: [{ placeId: 'park', note: '常顺路过去' }],
+      },
+    });
+    assert.equal(saveFail.ok, false);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const afterSaveFail = await rLoc('list');
+  assert.equal(afterSaveFail.revision, beforeSnap.revision);
+  assert.equal(afterSaveFail.places.find((p) => p.id === placeId).name, '白鹭书屋');
+  assert.equal(afterSaveFail.places.find((p) => p.id === placeId).style, '');
+  assert.deepEqual(afterSaveFail.places.find((p) => p.id === placeId).relations, []);
+  assert.equal(await readFile(venueFile, 'utf8'), beforeVenueBytes);
+  assert.equal(await readFile(libFile, 'utf8'), beforeLibBytes);
+  await restarted.world.stop();
+});
+
+test('07：单个与全部恢复预设均递增 revision 使旧面板过期，保存失败回滚且刷新后合法请求可成功', async (t) => {
+  const b = await boot();
+  const ui = b.world.webUi('zh');
+  const loc = (method, payload = {}) => ui.invoke('outing', method, [payload, { __panelSource: 'locations' }]);
+  const venueFile = join(b.dir, 'fun', 'venues.json');
+  const libFile = join(b.dir, 'fun', 'place-library', 'library.json');
+
+  // 先修改两处预设（cafe、park）
+  let snap = await loc('list');
+  let res = await loc('update', { id: 'cafe', revision: snap.revision, patch: { venue: { desc: '改过的咖啡店描述' } } });
+  assert.equal(res.ok, true, res.error);
+  res = await loc('update', { id: 'park', revision: res.revision, patch: { venue: { desc: '改过的公园描述' } } });
+  assert.equal(res.ok, true, res.error);
+  const staleBeforeSingleReset = res.revision;
+
+  // 1) 单个恢复预设（通过真实 outing + __panelSource:'locations'）-> revision 递增，旧面板提交报 STALE_LOCATION
+  const singleReset = await loc('reset', { id: 'cafe', revision: staleBeforeSingleReset });
+  assert.equal(singleReset.ok, true, singleReset.error);
+  assert.ok(singleReset.revision > staleBeforeSingleReset, '单个恢复预设必须递增 revision');
+  const staleAttempt1 = await loc('update', { id: 'cafe', revision: staleBeforeSingleReset, patch: { venue: { desc: '旧面板覆盖' } } });
+  assert.equal(staleAttempt1.ok, false);
+  assert.equal(staleAttempt1.code, 'STALE_LOCATION');
+  assert.equal((await loc('list')).places.find((p) => p.id === 'cafe').overridden, false);
+
+  // 2) 全部恢复预设前，模拟 library.json 保存失败 -> venues.json 覆盖层与 revision 全部回滚
+  const beforeFailRevision = singleReset.revision;
+  const beforeFailVenues = await readFile(venueFile, 'utf8');
+  const beforeFailLib = await readFile(libFile, 'utf8');
+  const origRename = fsPromises.rename;
+  const mock = t.mock.method(fsPromises, 'rename', async (from, to) => {
+    if (to === libFile) throw Object.assign(new Error('模拟 resetAll revision 写入失败'), { code: 'EACCES' });
+    return origRename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    const failedResetAll = await loc('resetAll', { revision: beforeFailRevision });
+    assert.equal(failedResetAll.ok, false);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal((await loc('list')).revision, beforeFailRevision);
+  assert.equal((await loc('list')).places.find((p) => p.id === 'park').overridden, true);
+  assert.equal(await readFile(venueFile, 'utf8'), beforeFailVenues);
+  assert.equal(await readFile(libFile, 'utf8'), beforeFailLib);
+
+  // 3) 正常执行全部恢复预设 -> revision 递增，旧请求报 STALE_LOCATION，刷新后新请求成功
+  const resetAll = await loc('resetAll', { revision: beforeFailRevision });
+  assert.equal(resetAll.ok, true, resetAll.error);
+  assert.ok(resetAll.revision > beforeFailRevision, '全部恢复预设必须递增 revision');
+  const staleAttempt2 = await loc('update', { id: 'park', revision: beforeFailRevision, patch: { venue: { desc: '旧面板覆盖2' } } });
+  assert.equal(staleAttempt2.ok, false);
+  assert.equal(staleAttempt2.code, 'STALE_LOCATION');
+  const freshUpdate = await loc('update', { id: 'park', revision: resetAll.revision, patch: { venue: { desc: '刷新后的合法更新' } } });
+  assert.equal(freshUpdate.ok, true, freshUpdate.error);
+  assert.equal(freshUpdate.places.find((p) => p.id === 'park').desc, '刷新后的合法更新');
+  await b.world.stop();
+});
+
+test('08：聊天 fun_wander 收获遵守单趟上限（12 纪念品 / 12 拍照点），保留部分成功与省略 area 自动移动，重启与账单一致', async () => {
+  const b = await boot();
+  const areas = Array.from({ length: 16 }, (_, i) => `展区${i + 1}`);
+  const souvenirs = Array.from({ length: 15 }, (_, i) => `徽章${i + 1}`);
+  const photoSpots = Array.from({ length: 15 }, (_, i) => `打卡点${i + 1}`);
+  const savedVenue = await b.world.webUi().invoke('places', 'save', [{ name: '大型展馆', areas, souvenirs, photoSpots }]);
+  assert.equal(savedVenue.ok, true, savedVenue.error);
+  await b.tool('fun_go')({ place: '大型展馆' });
+
+  // 前 11 项均正常记录
+  for (let i = 0; i < 11; i += 1) {
+    const r = await b.tool('fun_wander')({ area: areas[i], buy: souvenirs[i], photo: photoSpots[i] });
+    assert.match(r.text, new RegExp(`买了：${souvenirs[i]}`));
+    assert.match(r.text, new RegExp(`拍了张照：${photoSpots[i]}`));
+  }
+  // 第 12 项成功（达上限），且验证省略 area 时自动移动 + 混合成功与失败：
+  // 先只买第 12 件纪念品（留 1 个拍照位），再同一次请求买第 13 件纪念品（超限拒绝）+ 拍第 12 个拍照点（成功）且省略 area（自动移动）
+  const twelfthBuy = await b.tool('fun_wander')({ area: areas[11], buy: souvenirs[11] });
+  assert.match(twelfthBuy.text, /买了：徽章12/);
+  const mixed = await b.tool('fun_wander')({ buy: souvenirs[12], photo: photoSpots[11] });
+  assert.match(mixed.text, /展区13/, '省略 area 仍自动移动到下一处');
+  assert.match(mixed.text, /单趟最多记录 12 件纪念品.*徽章13.*没记/);
+  assert.doesNotMatch(mixed.text, /买了：徽章13/);
+  assert.match(mixed.text, /拍了张照：打卡点12/);
+  assert.match(mixed.text, /imggen_draw/, '合法第 12 个拍照点仍提供生图参数');
+
+  // 第 13 个拍照点超限拒绝，不进时间线、不给生图参数
+  const thirteenthPhoto = await b.tool('fun_wander')({ area: areas[13], photo: photoSpots[12] });
+  assert.match(thirteenthPhoto.text, /单趟最多记录 12 个拍照点.*打卡点13.*没记/);
+  assert.doesNotMatch(thirteenthPhoto.text, /拍了张照：打卡点13/);
+  assert.doesNotMatch(thirteenthPhoto.text, /imggen_draw/);
+  const invalidFull = await b.tool('fun_wander')({ area: areas[13], photo: '未设置的展台' });
+  assert.match(invalidFull.text, /^本趟已记满 12 个拍照点，请省略 photo/);
+  assert.doesNotMatch(invalidFull.text, /photo 合法可选|imggen_draw/);
+
+  // 重复已购纪念品仍按重复处理，不误报超限
+  const dupBuy = await b.tool('fun_wander')({ area: areas[14], buy: souvenirs[0] });
+  assert.match(dupBuy.text, /徽章1 你之前已经买过了/);
+
+  const diskBeforeHome = JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session;
+  assert.equal(diskBeforeHome.souvenirs.length, 12);
+  assert.equal(diskBeforeHome.photos.length, 12);
+  assert.ok(!diskBeforeHome.timeline.some((m) => m.text.includes('徽章13') || m.text.includes('打卡点13')));
+
+  await b.tool('fun_home')({ note: '满载而归' });
+  await b.world.stop();
+
+  const restarted = await boot({ dir: b.dir });
+  const book = await restarted.world.webUi().invoke('book', 'list', []);
+  assert.equal(book.trips[0].souvenirs.length, 12);
+  assert.equal(book.trips[0].photos.length, 12);
+  assert.ok(!book.trips[0].timeline.some((m) => m.text.includes('徽章13') || m.text.includes('打卡点13')));
+  const shelf = await restarted.world.webUi().invoke('shelf', 'list', []);
+  assert.equal(shelf.total, 12);
+  assert.ok(!shelf.items.some((x) => x.name === '徽章13'));
+  await restarted.world.stop();
+});
+
+test('10：聊天重复区域游逛回执取本次备注，不串用上次备注且留空时不沿用', async () => {
+  const b = await boot();
+  await b.tool('fun_go')({ place: '海洋馆' });
+  const r1 = await b.tool('fun_wander')({ area: '水母缸', note: '备注A' });
+  assert.match(r1.text, /你记的：备注A/);
+  const r2 = await b.tool('fun_wander')({ area: '海底隧道', note: '备注B' });
+  assert.match(r2.text, /你记的：备注B/);
+  const r3 = await b.tool('fun_wander')({ area: '水母缸', note: '备注C' });
+  assert.match(r3.text, /你记的：备注C/);
+  assert.doesNotMatch(r3.text, /你记的：备注B/);
+  // 再逛一次不填备注：不得沿用备注 B 或备注 A
+  const r4 = await b.tool('fun_wander')({ area: '水母缸' });
+  assert.doesNotMatch(r4.text, /你记的：/);
+  // 原有 visited 去重规则不变，时间线按次保留
+  const session = JSON.parse(await readFile(b.world.stateFile(), 'utf8')).session;
+  assert.deepEqual(session.visited.map((v) => v.area), ['水母缸', '海底隧道']);
+  assert.ok(session.timeline.some((m) => m.kind === 'area' && m.text.includes('水母缸 · 备注C')));
+});
+
+test('Batch3：placesData 单次请求对 22 处地点只调用 22 次 history，跨请求实时反映新写入并锁定 food/favorite 语义', async () => {
+  const now = at('2026-11-15T14:00:00+08:00');
+  let historyCalls = 0;
+  let visitsByPlace = { aquarium: 1 };
+  const customEmptyFood = {
+    ...VENUES[0],
+    id: 'user-empty-food',
+    name: '空餐饮馆',
+    food: { verb: '喝', label: '喝的', items: [] },
+  };
+  let places = [...VENUES];
+  const service = new OutingService({
+    now: () => now,
+    getTimezone: () => TZ,
+    getState: () => newState('2026-11-15'),
+    getStateError: () => undefined,
+    getOverrides: () => ({}),
+    getConfig: () => DEFAULTS,
+    askReport: () => false,
+    tasteFromFeast: () => false,
+    on: () => true,
+    places: () => places,
+    allPlaces: () => places,
+    ttlMin: () => 90,
+    random: () => 0,
+    history: (placeId) => {
+      historyCalls += 1;
+      const count = visitsByPlace[placeId] ?? 0;
+      return count ? { visitCount: count, areas: [] } : null;
+    },
+  });
+
+  const first = service.placesData(now);
+  assert.equal(first.places.length, 22);
+  assert.equal(historyCalls, 22, '单次列出 22 个地点应恰好调用 22 次 history');
+  assert.equal(first.places.find((p) => p.id === 'aquarium').visitCount, 1);
+  assert.equal(first.places.find((p) => p.id === 'aquarium').familiarity, '初来乍到');
+  assert.ok(first.places.find((p) => p.id === 'cafe').food?.items?.length > 0);
+
+  // 写入后下一次请求必须看到最新历史（无跨请求缓存）
+  visitsByPlace = { aquarium: 5 };
+  historyCalls = 0;
+  places = [...VENUES, customEmptyFood];
+  const second = service.placesData(now);
+  assert.equal(historyCalls, 23);
+  assert.equal(second.places.find((p) => p.id === 'aquarium').visitCount, 5);
+  assert.equal(second.places.find((p) => p.id === 'aquarium').familiarity, '熟门熟路');
+  // 锁定 food 重复键合并后的真实有效语义：items 为空时 hasFood 为 false -> food 为 null
+  assert.equal(second.places.find((p) => p.id === 'user-empty-food').food, null);
+
+  // 锁定 closeSession 的 favorite 默认语义为 false
+  const b = await boot();
+  await b.tool('fun_go')({ place: '海洋馆' });
+  await b.tool('fun_home')({ note: '语义锁定' });
+  const saved = JSON.parse(await readFile(b.world.stateFile(), 'utf8'));
+  assert.equal(saved.trips[0].favorite, false);
 });

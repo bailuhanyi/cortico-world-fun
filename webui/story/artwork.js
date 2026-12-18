@@ -1,4 +1,5 @@
 const PATHS = {
+  search: '<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
   fish: '<path d="M16 7c-5-5-10-2-13 3 3 5 8 8 13 3l5 4V3z"/><circle cx="7.5" cy="9" r=".6" fill="currentColor"/>',
   home: '<path d="m3 10 9-7 9 7M5 9v12h14V9M9 21v-7h6v7"/>',
   leaf: '<path d="M20 3C7 2 2 9 6 15s13 4 14-12ZM4 21 16 9"/>',
@@ -12,6 +13,8 @@ const PATHS = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 10v7m0-11v1"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
+  more: '<path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/>',
+  shrink: '<path d="M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6"/>',
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   spark: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 6 9 7 9-7"/>',

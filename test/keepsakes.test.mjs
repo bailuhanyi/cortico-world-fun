@@ -243,3 +243,76 @@ test('只关联真实行程的故事和购买时刻，跨日不把回家日当�
   assert.equal(item.memories[1].purchased, undefined);
   assert.equal(item.memories[1].storyTitle, undefined);
 });
+
+test('09：连续超过 100 趟购买同一纪念品，重启后优先保留近期 40 趟与早期珍藏行程关联，不虚构缺失历史', () => {
+  const tz = 'Asia/Shanghai';
+  const aquarium = VENUES.find((v) => v.id === 'aquarium');
+  const raw = { day: '2026-11-15', trips: [], keepsakeTrips: [], collection: [], exploration: [], tripSeq: 0 };
+  let st = normalizeState(raw, '2026-11-15', Date.parse('2026-11-15T10:00:00+08:00'), 90, tz);
+  let earlyKeptId = '';
+  const allIds = [];
+  for (let i = 0; i < 102; i += 1) {
+    const t0 = Date.parse('2026-11-15T10:00:00+08:00') + i * 60_000;
+    st.session = {
+      id: `aquarium-${t0}`, placeId: aquarium.id, placeName: aquarium.name, scene: aquarium.scene,
+      outfit: '', company: '', enteredAt: t0, lastAt: t0 + 1000, pausedMs: 0,
+      visited: [{ area: '水母缸', note: '', at: t0 + 500 }], souvenirs: ['鲸鱼挂件'],
+      photos: [], ate: [], events: [], choices: [], phases: [], branchSeen: [], storyProgress: [], timeline: [],
+    };
+    const closed = {
+      id: `aq-${i + 1}`, placeId: aquarium.id, placeName: aquarium.name, scene: aquarium.scene,
+      leftDay: '2026-11-15', enteredAt: t0, leftAt: t0 + 1000,
+      visited: [{ area: '水母缸', note: '', at: t0 + 500 }], souvenirs: ['鲸鱼挂件'],
+      photos: [], ate: [], events: [], choices: [], timeline: [],
+    };
+    allIds.push(closed.id);
+    if (i === 1) {
+      earlyKeptId = closed.id;
+      st.keepsakeTrips.push({ ...closed, favorite: true });
+    }
+    st.trips.unshift(closed);
+    if (st.trips.length > 40) st.trips.length = 40;
+    st = normalizeState({
+      ...st,
+      collection: [{
+        ...st.collection[0],
+        placeId: aquarium.id,
+        placeName: aquarium.name,
+        name: '鲸鱼挂件',
+        firstDay: '2026-11-15',
+        lastDay: '2026-11-15',
+        times: i + 1,
+        tripIds: [...(st.collection[0]?.tripIds ?? []), closed.id],
+      }],
+    }, '2026-11-15', t0 + 2000, 90, tz);
+  }
+
+  // 模拟重启重新 normalizeState
+  const restarted = normalizeState(JSON.parse(JSON.stringify(st)), '2026-11-15', Date.parse('2026-11-15T15:00:00+08:00'), 90, tz);
+  const ledger = restarted.collection.find((x) => x.placeId === 'aquarium' && x.name === '鲸鱼挂件');
+  assert.equal(ledger.times, 102, '长期累计次数保持 102');
+  assert.equal(ledger.tripIds.length, 100, 'tripIds 容量上限 100');
+  assert.equal(new Set(ledger.tripIds).size, 100, 'tripIds 去重无重复');
+  assert.ok(ledger.tripIds.includes(earlyKeptId), '较早珍藏行程必须保留在关联中');
+  for (const recentTrip of restarted.trips) {
+    assert.ok(ledger.tripIds.includes(recentTrip.id), `近期行程 ${recentTrip.id} 必须保留关联`);
+  }
+  const allSaved = [...restarted.trips, ...restarted.keepsakeTrips];
+  const [item] = collectSouvenirs(allSaved, tz, restarted.collection).items;
+  assert.equal(item.times, 102);
+  assert.equal(item.memories.length, 41, '近期 40 趟 + 较早珍藏 1 趟全部有关联');
+  assert.equal(item.archivedCount, 102 - 41);
+
+  // 重复 ID 与缺失历史不虚构
+  const deduped = normalizeState({
+    day: '2026-11-15',
+    trips: [{ ...trip({ placeId: 'aquarium', placeName: '海洋馆', souvenirs: ['鲸鱼挂件'] }), id: 'dup-1', leftAt: 2000 }],
+    keepsakeTrips: [{ ...trip({ placeId: 'aquarium', placeName: '海洋馆', souvenirs: ['鲸鱼挂件'] }), id: 'dup-1', leftAt: 2000, favorite: true }],
+    collection: [{ placeId: 'aquarium', placeName: '海洋馆', name: '鲸鱼挂件', times: 5, tripIds: ['dup-1', 'dup-1', 'old-gone'] }],
+  }, '2026-11-15', 3000, 90, tz);
+  assert.deepEqual(deduped.collection[0].tripIds, ['dup-1', 'old-gone']);
+  const [rackItem] = collectSouvenirs([...deduped.trips, ...deduped.keepsakeTrips], tz, deduped.collection).items;
+  assert.equal(rackItem.times, 5);
+  assert.equal(rackItem.memories.length, 1, '重复 ID 不重复展示且不虚构缺失历史');
+  assert.equal(rackItem.archivedCount, 4);
+});

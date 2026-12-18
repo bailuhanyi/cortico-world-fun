@@ -24,19 +24,6 @@ export function placePreviewIssues(place) {
   return issues;
 }
 
-export function placeOpenNow(place, now = new Date()) {
-  const minutes = (value) => {
-    if (typeof value !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
-    const [hour, minute] = value.split(':').map(Number);
-    return hour * 60 + minute;
-  };
-  const open = minutes(place.hours?.open);
-  const close = minutes(place.hours?.close);
-  if (open === null || close === null) return true;
-  const current = now.getHours() * 60 + now.getMinutes();
-  return close <= open ? current >= open || current < close : current >= open && current < close;
-}
-
 export function dom(document) {
   function node(tag, attributes, ...children) {
     const element = document.createElement(tag);

@@ -1,11 +1,10 @@
 import { outingSummary } from './outing-summary.js';
-import { ID, text } from './config.js';
 import { findVenue } from './venues.js';
 import { dayPhrase, historyFor } from './memories.js';
 import { collectSouvenirs, progressFor, progressLine } from './keepsakes.js';
 import { explorationFor } from './exploration.js';
 import { timelineFor } from './journeys.js';
-import { storyFailure } from './story-panel.js';
+import { memoryEndingId, splitPostcardEvents, storyFailure } from './story-panel.js';
 import { MAX_TRASH_TRIPS, MAX_TRIPS, dayIn, favoriteTrip, hmIn, newState, outingMinutes, tripDay, tripSummary } from './state.js';
 import { clampInt } from './world-utils.js';
 
@@ -52,9 +51,13 @@ export class JournalService {
 
   tripLookup(args = {}, requireId = false) {
     if (requireId && (typeof args.id !== 'string' || !args.id)) return { ok: false, error: '缺少行程 ID。' };
-    const ids = new Set(this.queryTrips(args).map((t) => t.id));
-    const trips = this.bookData().trips.filter((t) => ids.has(t.id));
-    if (requireId && !trips.length) return { ok: false, error: '详细行程已不在近期或珍藏记录中。' };
+    const matched = this.queryTrips(args);
+    if (requireId && !matched.length) return { ok: false, error: '详细行程已不在近期或珍藏记录中。' };
+    const st = this.#ctx.getState();
+    const tz = this.#ctx.getTimezone();
+    const recentIds = new Set((st?.trips ?? []).map((t) => t.id));
+    const keptIds = new Set((st?.keepsakeTrips ?? []).map((t) => t.id));
+    const trips = matched.map((t) => this.#formatBookTrip(t, { tz, recentIds, keptIds }));
     return { ok: true, trips };
   }
 
@@ -78,24 +81,34 @@ export class JournalService {
     return [...new Map(all.map((t) => [t.id, kept.get(t.id) ?? t])).values()].sort((a, b) => b.leftAt - a.leftAt);
   }
 
+  #favoriteNotice(result) {
+    if (!result?.ok || !result.trip) return '';
+    const placeName = result.trip.placeName;
+    if (result.kept) return `已珍藏「${placeName}」这一趟，之后仍可在纪念册查看。`;
+    if (result.movedToTrash) return `已取消珍藏「${placeName}」这一趟；因近期纪念册已满 ${MAX_TRIPS} 趟，唯一副本已暂移至「故事手账 → 故事足迹 → 回收站」以免丢失，随时可恢复。`;
+    if (result.movedToRecent) return `已取消珍藏「${placeName}」这一趟；已移回近期行程手账保留。`;
+    return `已取消珍藏「${placeName}」这一趟；近期行程手账中的记录不受影响。`;
+  }
+
   async favorite(id, keep = true) {
     return this.#ctx.serial(async () => {
       const previous = this.#ctx.getState() ? structuredClone(this.#ctx.getState()) : null;
-      const result = favoriteTrip(this.#ctx.getState(), id, keep);
+      const result = favoriteTrip(this.#ctx.getState(), id, keep, this.#ctx.now?.() ?? Date.now());
       if (result.ok) {
         try { await this.#ctx.save(); }
         catch (error) { this.#ctx.setState(previous); throw error; }
+        return { ...result, notice: this.#favoriteNotice(result) };
       }
       return result;
     });
   }
 
-  trashView() {
+  trashView(catalog) {
     return (this.#ctx.getState()?.trash ?? []).map(({ id, from, deletedAt, trip }) => ({
       id, from, deletedAt, tripId: trip.id,
       title: trip.storyRun?.title ?? trip.placeName,
       placeName: trip.placeName, endedAt: trip.leftAt,
-      complete: Boolean(trip.storyRun?.endingNodeId ?? trip.storyRun?.free?.ended),
+      complete: Boolean(memoryEndingId(trip, catalog)),
       mode: trip.storyRun?.free ? 'free' : 'static',
     }));
   }
@@ -111,13 +124,20 @@ export class JournalService {
       const inRecent = state.trips.findIndex((trip) => trip.id === memoryId);
       const inKept = state.keepsakeTrips.findIndex((trip) => trip.id === memoryId);
       if (inRecent < 0 && inKept < 0) return storyFailure('没有找到这条回忆；可能已经删掉了。');
+      if (state.trash.length >= MAX_TRASH_TRIPS) {
+        return storyFailure(`回收站已满 ${MAX_TRASH_TRIPS} 条，继续移入会永久挤掉最早的回收站回忆；请先在回收站中恢复或彻底删除至少一条后再试。`);
+      }
       const trip = inKept >= 0 ? state.keepsakeTrips[inKept] : state.trips[inRecent];
       const from = inKept >= 0 ? 'keepsakeTrips' : 'trips';
+      const sources = [
+        ...(inRecent >= 0 ? ['trips'] : []),
+        ...(inKept >= 0 ? ['keepsakeTrips'] : []),
+      ];
       if (inRecent >= 0) state.trips.splice(inRecent, 1);
       if (inKept >= 0) state.keepsakeTrips.splice(inKept, 1);
       state.trash = [...state.trash, {
-        id: `trash-${trip.id}-${this.#ctx.now()}`, from, deletedAt: this.#ctx.now(), trip: structuredClone(trip),
-      }].slice(-MAX_TRASH_TRIPS);
+        id: `trash-${trip.id}-${this.#ctx.now()}`, from, sources, deletedAt: this.#ctx.now(), trip: structuredClone(trip),
+      }];
       await this.#ctx.commitState(state);
       return this.#ctx.storyStatus();
     });
@@ -130,15 +150,30 @@ export class JournalService {
       const state = this.#ctx.normalizeState();
       const index = state.trash.findIndex((entry) => entry.id === trashId);
       if (index < 0) return storyFailure('回收站里没有这一条；可能已经恢复或彻底删除了。');
-      const [entry] = state.trash.splice(index, 1);
+      const entry = state.trash[index];
       if (state.trips.some((trip) => trip.id === entry.trip.id) || state.keepsakeTrips.some((trip) => trip.id === entry.trip.id)) {
         return storyFailure('这条行程已经在纪念册里了。');
       }
-      if (entry.from === 'keepsakeTrips' || entry.trip.favorite === true) {
-        state.keepsakeTrips = [...state.keepsakeTrips, entry.trip].sort((a, b) => b.leftAt - a.leftAt);
-      } else {
-        state.trips = [...state.trips, entry.trip].sort((a, b) => b.leftAt - a.leftAt).slice(0, MAX_TRIPS);
+      const hasExplicitSources = Array.isArray(entry.sources) && entry.sources.length > 0;
+      const legacyKept = !hasExplicitSources && (entry.from === 'keepsakeTrips' || entry.trip.favorite === true);
+      const wantKept = hasExplicitSources ? entry.sources.includes('keepsakeTrips') : legacyKept;
+      const wantRecent = hasExplicitSources ? entry.sources.includes('trips') : true;
+      const recentFull = state.trips.length >= MAX_TRIPS;
+      if (wantRecent && !wantKept && recentFull) {
+        return storyFailure(`近期纪念册已满 ${MAX_TRIPS} 趟，恢复会丢失唯一副本或挤掉其他近期行程；条目已保留在回收站中，请先整理近期记录后再恢复。`);
       }
+      const dedupeSorted = (list) => [...new Map(list.map((t) => [t.id, t])).values()].sort((a, b) => b.leftAt - a.leftAt);
+      const restoreToKept = wantKept;
+      const restoreToRecent = wantRecent && !recentFull;
+      const restoredTrip = structuredClone(entry.trip);
+      restoredTrip.favorite = restoreToKept;
+      if (restoreToKept) {
+        state.keepsakeTrips = dedupeSorted([...state.keepsakeTrips, structuredClone(restoredTrip)]);
+      }
+      if (restoreToRecent) {
+        state.trips = dedupeSorted([...state.trips, structuredClone(restoredTrip)]);
+      }
+      state.trash.splice(index, 1);
       await this.#ctx.commitState(state);
       return this.#ctx.storyStatus();
     });
@@ -212,6 +247,7 @@ export class JournalService {
    */
   async keepsakeTool(args) {
     this.#ctx.setState(this.#ctx.normalizeState());
+    const previous = this.#ctx.getState() ? structuredClone(this.#ctx.getState()) : null;
     const id = typeof args?.id === 'string' ? args.id.trim() : '';
     const fail = (reason) => {
       const trips = this.savedTrips().slice(0, 3);
@@ -221,10 +257,15 @@ export class JournalService {
       return { text: [reason, ...recent].join('\n'), failed: true };
     };
     if (!id) return fail('要珍藏哪一趟？请填写行程 id。');
-    const result = favoriteTrip(this.#ctx.getState(), id, args?.keep !== false);
+    const result = favoriteTrip(this.#ctx.getState(), id, args?.keep !== false, this.#ctx.now?.() ?? Date.now());
     if (!result.ok) return fail(result.error);
-    await this.#ctx.save();
-    return { text: result.kept ? `已珍藏「${result.trip.placeName}」这一趟，之后仍可在纪念册查看。` : `已取消珍藏「${result.trip.placeName}」这一趟；近期纪念册中的记录不受影响。` };
+    try {
+      await this.#ctx.save();
+    } catch (error) {
+      this.#ctx.setState(previous);
+      throw error;
+    }
+    return { text: this.#favoriteNotice(result) };
   }
 
   /** 珍藏柜和工具共用长期收藏账本。 */
@@ -309,6 +350,38 @@ export class JournalService {
     return { text: lines.join('\n') };
   }
 
+  #formatBookTrip(t, { tz, recentIds, keptIds }) {
+    const split = splitPostcardEvents(t.events);
+    return {
+      id: t.id,
+      kept: keptIds.has(t.id) || t.favorite === true,
+      timeline: timelineFor(t, tz),
+      timelineTruncated: t.timelineTruncated === true,
+      archived: !recentIds.has(t.id),
+      placeId: t.placeId,
+      placeName: t.placeName,
+      scene: t.scene,
+      outfit: t.outfit,
+      company: t.company || '',
+      auto: t.auto === true,
+      // 用 trip 里存下的本地日期，别拿 leftAt 去反算（UTC 会把早上 8 点前的摊算成前一天）。
+      day: tripDay(t, tz),
+      enteredHm: t.enteredAt ? hmIn(tz, t.enteredAt) : '',
+      leftHm: t.leftAt ? hmIn(tz, t.leftAt) : '',
+      stayedMin: t.leftAt && t.enteredAt ? outingMinutes(t, t.leftAt) : 0,
+      note: t.note || '',
+      visited: t.visited.map((v) => v.area),
+      souvenirs: t.souvenirs,
+      photos: t.photos,
+      ate: (t.ate ?? []).map((x) => ({ item: x.item, verb: x.verb })),
+      events: split.events,
+      postcard: split.postcard,
+      wishCompleted: split.wishCompleted,
+      choices: t.choices ?? [],
+      summary: tripSummary(t),
+    };
+  }
+
   /**
    * 「纪念册」面板：去过的每一趟 + 汇总。
    *
@@ -322,39 +395,7 @@ export class JournalService {
     const { session, draft } = this.#ctx.outings(now);
     const recentIds = new Set((st.trips ?? []).map((t) => t.id));
     const keptIds = new Set((st.keepsakeTrips ?? []).map((t) => t.id));
-    const keptTrips = new Map((st.keepsakeTrips ?? []).map((t) => [t.id, t]));
-    const trips = [...(st.keepsakeTrips ?? []), ...(st.trips ?? [])]
-      .map((t) => keptTrips.get(t.id) ?? t)
-      .filter((t, i, all) => all.findIndex((x) => x.id === t.id) === i)
-      .sort((a, b) => b.leftAt - a.leftAt)
-      .map((t) => ({
-      id: t.id,
-      kept: keptIds.has(t.id) || t.favorite === true,
-      timeline: timelineFor(t, tz),
-      timelineTruncated: t.timelineTruncated === true,
-      archived: !recentIds.has(t.id),
-      placeId: t.placeId,
-      placeName: t.placeName,
-      scene: t.scene,
-      outfit: t.outfit,
-      company: t.company || '',
-      auto: t.auto === true,
-      // 用 trip 里存下的本地日期，别拿 leftAt 去反算（UTC 会把早上 8 点前的摊算成前一天）。
-      day: tripDay(t, this.#ctx.getTimezone()),
-      enteredHm: t.enteredAt ? hmIn(tz, t.enteredAt) : '',
-      leftHm: t.leftAt ? hmIn(tz, t.leftAt) : '',
-      stayedMin: t.leftAt && t.enteredAt ? outingMinutes(t, t.leftAt) : 0,
-      note: t.note || '',
-      visited: t.visited.map((v) => v.area),
-      souvenirs: t.souvenirs,
-      photos: t.photos,
-      ate: (t.ate ?? []).map((x) => ({ item: x.item, verb: x.verb })),
-      events: t.events.filter((event) => !/^\[postcard(?::wish)?\] /u.test(event)),
-      postcard: this.postcardOf(t),
-      wishCompleted: t.events.some((event) => event.startsWith('[postcard:wish] ')),
-      choices: t.choices ?? [],
-      summary: tripSummary(t),
-    }));
+    const trips = this.savedTrips().map((t) => this.#formatBookTrip(t, { tz, recentIds, keptIds }));
     // 按地方汇总：哪几处去得最多（面板上的「常去」）。
     const byPlace = new Map();
     for (const t of trips) {
@@ -382,8 +423,7 @@ export class JournalService {
   }
 
   postcardOf(trip) {
-    const entry = (trip.events ?? []).find((event) => /^\[postcard(?::wish)?\] /u.test(event));
-    return entry ? entry.replace(/^\[postcard(?::wish)?\] /u, '') : '';
+    return splitPostcardEvents(trip.events).postcard;
   }
 
   /**

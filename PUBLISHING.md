@@ -1,6 +1,11 @@
 # 从0开始的肥鱼大冒险发布准备说明
 
-本版为 0.11.0，上一版为 0.10.0。普通出游新增「选一处」和「只记收获」。发布前运行 `npm run build:webui`、`npm test`、`npm run verify`、`node tools/verify-tarball.mjs` 和 `npm run check:publish`。核对三面板、15 个工具声明与默认 14 个工具。用 `npm pack --dry-run` 检查清单，再用 `npm pack` 生成发布包并核对摘要。用 `node tools/verify-published.mjs --file <压缩包路径>` 验证待发包，获授权后发布同一份压缩包。发布后运行 `node tools/verify-published.mjs 0.11.0` 核验线上包。
+本版为 0.12.0，上一版为 0.11.0。发布范围包含插画手账、独立故事、日常偶遇、创作与导入、故事分享、出游与回忆优化、自由故事主对话接写。
+
+1. 运行 `npm run build:webui`、`npm test`、`npm run verify`、`node tools/verify-tarball.mjs` 和 `npm run check:publish`。核对三个面板、15 个工具声明与默认 14 个工具。
+2. 用 `npm pack --dry-run` 检查清单，再用 `npm pack` 生成发布包并核对摘要。检查 `src/notebook-story.js`、`src/story-notebooks.js`、`src/story-chat.js`、`src/outing-details.js` 及面板产物。排除试玩页、测试数据、密钥和私人存档。
+3. 用 `node tools/verify-published.mjs --file <压缩包路径>` 验证待发包。核对主对话风险提示、未投递的额度保护、独立故事续读和偶遇收尾后恢复原出游。模拟回传与真实 Coo 验收分开记录。
+4. 获授权后发布同一份压缩包。发布后运行 `node tools/verify-published.mjs 0.12.0`，比对线上摘要、版本和 npm `latest`，另行确认 Coo 市场收录。
 
 前端为单文件 `dist/webui.js`，包内保留图标、故事与地点资源。检查不再分发旧房间美术和 Three.js。「回忆手账」只读导出旧房间和快照，图片需另存原件。不得修改旧存档。
 
@@ -10,7 +15,7 @@
 
 以下保留 0.4.3 历史记录；历史验收数量不代表当前测试数量。
 
-> 当前版本功能说明见 [CHANGELOG.md](CHANGELOG.md) 的 0.11.0 条目。
+> 当前版本功能说明见 [CHANGELOG.md](CHANGELOG.md) 的 0.12.0 条目。
 
 0.4.3 的范围是「旅行手账」UI 改造：统一主题层，地点册四组编辑器，去哪儿推荐主卡，纪念册票笺与心愿侧栏，纪念品架展示柜，故事工坊作品库版式与改名。**本轮只改源码、跑测试、生成 0.4.3 本地包并核验**，不发布 npm、不安装/卸载 Coo、不做市场重装、不操作真实用户数据。下面的发布流程留待人工另行确认，不构成本轮执行授权。
 

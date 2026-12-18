@@ -1,8 +1,8 @@
 {
   "name": "cortico-world-fun",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "type": "module",
-  "description": "与鱼一起出门探索、游玩互动故事、做共同决定，在手账里珍藏旅程与纪念品。支持自建地点与故事包，独立运行。有建议发 issues，或者加群 1136924318。",
+  "description": "和鱼一起逛街、偶遇冒险、玩选项故事或自由接写。用插画手账珍藏行程与纪念品，导入和分享自己的故事。可独立使用。欢迎提 issue 或加群 1136924318。",
   "license": "MIT",
   "author": "青",
   "repository": {
@@ -40,7 +40,7 @@
   ],
   "scripts": {
     "build:webui": "esbuild webui/webui.js --bundle --minify --supported:template-literal=false --legal-comments=inline --format=esm --platform=browser --target=es2022 --charset=utf8 --outfile=dist/webui.js",
-    "pretest": "npm run build:webui && node test/story-import-cache-race.test.mjs && node webui/webui.test.mjs",
+    "pretest": "npm run build:webui && node test/group-trial.test.mjs && node test/story-import-cache-race.test.mjs && node test/story-chat.test.mjs && node webui/webui.test.mjs",
     "prepack": "npm run build:webui",
     "test": "node test/story-secrets.test.mjs && node test/story-images.test.mjs && node test/story-migration.test.mjs && node test/story-venue-migration.test.mjs && node test/story-config.test.mjs && node test/story-stages.test.mjs && node test/story-dm.test.mjs && node test/story-packs.test.mjs && node test/story-panel.test.mjs && node test/story-world.test.mjs && node test/story-free.test.mjs && node test/story-actions.test.mjs && node test/story-prose.test.mjs && node test/story-text.test.mjs && node test/story-read-cache.test.mjs && node test/memory-trash.test.mjs && node test/journal-world.test.mjs && node test/journeys.test.mjs && node test/exploration.test.mjs && node test/venues.test.mjs && node test/state.test.mjs && node test/events.test.mjs && node test/memories.test.mjs && node test/phases.test.mjs && node test/keepsakes.test.mjs && node test/user-venues.test.mjs && node test/wishes.test.mjs && node test/world.test.mjs && node test/panels.test.mjs && node webui/story/webui.test.mjs && node test/place-library.test.mjs && node webui/places/webui.test.mjs && node webui/shared/shared.test.mjs && node webui/shared/png-card.test.mjs && node test/room-compat.test.mjs && node test/tools-contract.test.mjs && node test/linkage-contract.test.mjs && node test/config-0.8.test.mjs && node test/compat-0.8.test.mjs",
     "verify": "node tools/check-webui.mjs && node tools/fix-ps1-bom.mjs install.ps1 && node tools/check-prompt.mjs && node tools/check-isolation.mjs && node tools/smoke.mjs && node tools/make-describe.mjs --check",
@@ -63,11 +63,11 @@
     "locales": {
       "zh": {
         "displayName": "从0开始的肥鱼大冒险",
-        "description": "和鱼一起出门探索、游玩故事、留下旅行回忆。\n\n- 自己去逛：二十二处真能去的地方——游乐场、海洋馆、庙会、漫展、电影院、动物园、公园、电玩城、KTV、博物馆、猫咖、爬山、咖啡店、奶茶店、餐厅、图书馆、夜市、澡堂、旧货市场、江边、折潮港、折角巷。进门、一处一处逛、遇上随机小事件、买纪念品、拍照；地点卡按到访次数显示熟客度，回家把这趟收成一张明信片。地点也能自己加、自己配封面。\n- 故事手账：四篇选项式故事、五篇自由故事（含《山雾彼端的灯火》）。故事包可带动态世界书（按关键词随轮注入）、一行导演备注与快捷动作；节点可从此重演或开新分支，回看里能在主线和分支间切换；故事卡与地点卡可导出成 PNG 再导入。也能自己编写或从文件导入故事包，组队时两席同票才前进，还能让她自己玩——走宿主主对话，或接自己的文本主持。\n- 回忆手账：走过的行程、买到的纪念品、拍过的照片和故事回忆按地方收好；每趟有明信片，珍藏柜有全地点探索进度与纪念品总数。支持只读导出旧房间备份。\n\n可独立使用。「鱼的每一天」日程与口味提示、故事配图均按需开启。存档保存在本机 fun/ 目录。使用外接主持时，会向所选服务发送相关故事内容。\n\n有建议发issues，或者加群1136924318。"
+        "description": "和鱼去江边散步，在博物馆偶遇一场冒险，或从一句开场白写起你们的故事。\n\n- 自己去逛　探索 22 处内置地点，也能自建地点。沿途拍照、买纪念品，遇到故事可以参加或继续逛，收尾后还能回到原行程。\n- 故事手账　内置 4 篇选项故事和 5 篇自由故事。可以自己选、和鱼共同决定，或让鱼自己玩。未完冒险置顶，支持沉浸和大字阅读。\n- 创作与导入　填标题、背景和开场白就能玩。也可以复制编写规则和示例交给 AI，导入前先预览。支持 JSON 与 PNG 故事卡分享，独立故事无需绑定日常地点。\n- 回忆手账　翻看行程、照片记录、途中冒险和纪念品来源。支持只读导出旧房间备份。\n\n可独立使用，存档保存在本机 fun/ 目录。主对话参与或主持时，剧情可能影响日常聊天与记忆。外接主持会将相关剧情发给所选服务。两种方式都可能消耗模型额度。\n\n欢迎提 issue 或加群 1136924318。"
       },
       "en": {
         "displayName": "Adventures of Fat Fish from Scratch",
-        "description": "Explore places, share adventures and collect travel memories.\n\n- Go explore: visit built-in or custom places, encounter events, return home and save a postcard.\n- Story Journal: play choice and free-form stories, make joint decisions or create your own stories.\n- Memory Journal: revisit trips, browse souvenirs, and export a legacy room backup.\n\nRuns independently. Optional integrations are off by default."
+        "description": "Explore 22 places with Fish, join a story along the way and pick up your trip where you left off.\n\n- Play four branching stories and five free-form adventures. Make decisions together or let Fish play. Resume unfinished stories and switch to large text or immersive reading.\n- Start a standalone story with a title, setting and opening. Preview imports and share stories as JSON or PNG cards.\n- Revisit outings, photos and souvenirs in your illustrated journal. Export legacy room backups.\n\nRuns independently with local saves. Stories played through Coo's main chat may affect everyday conversations and memory. An external narrator receives relevant story content. Both options may use model credits."
       }
     }
   },

@@ -186,3 +186,79 @@ test('失败不缓存：临时错误不会钉住十分钟', async () => {
     await b.close();
   }
 });
+
+test('11：跨营业边界、时段边界与跨天不复用过期缓存，未变化时仍命中 10 分钟缓存', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fun-read-cache-boundary-'));
+  let now = Date.parse('2026-11-23T09:29:00+08:00');
+  const world = new FunWorld({
+    cfg: { ...DEFAULTS, enabled: true, funStoryTextOn: true },
+    dataDir: dir,
+    timezone: TZ,
+    now: () => now,
+    random: () => 0,
+    persist: () => {},
+  });
+  await world.start({ log: { info() {}, warn() {}, error() {} } });
+  const call = (name, args) => world.tools().find((t) => t.name === name).handler(args ?? {});
+  try {
+    // 09:29 海洋馆尚未开门（09:30 开门）
+    const closed = await call('fun_story_places', { id: 'aquarium' });
+    assert.equal(closed.ok, true);
+    assert.equal(closed.place.openState, 'closed');
+    // 09:29:30 状态未变 -> 命中 10 分钟缓存
+    now = Date.parse('2026-11-23T09:29:30+08:00');
+    const stillClosed = await call('fun_story_places', { id: 'aquarium' });
+    assert.equal(stillClosed.unchanged, true);
+
+    // 09:31 跨越营业边界 -> 必须返回新结果 open
+    now = Date.parse('2026-11-23T09:31:00+08:00');
+    const opened = await call('fun_story_places', { id: 'aquarium' });
+    assert.equal(opened.unchanged, undefined, '跨 09:30 开门边界不得返回 unchanged');
+    assert.equal(opened.place.openState, 'open');
+    // 09:35 状态未变 -> 再次命中缓存
+    now = Date.parse('2026-11-23T09:35:00+08:00');
+    assert.equal((await call('fun_story_places', { id: 'aquarium' })).unchanged, true);
+
+    // 16:59 open -> 17:01 closingSoon（18:00 关门，60 分钟内快关了）
+    now = Date.parse('2026-11-23T16:59:00+08:00');
+    assert.equal((await call('fun_story_places', { id: 'aquarium' })).place.openState, 'open');
+    now = Date.parse('2026-11-23T17:01:00+08:00');
+    const closingSoon = await call('fun_story_places', { id: 'aquarium' });
+    assert.equal(closingSoon.unchanged, undefined, '跨 closingSoon 边界不得返回 unchanged');
+    assert.equal(closingSoon.place.openState, 'closingSoon');
+
+    // 时段边界：咖啡店 10:59（早上）-> 11:01（白天）
+    now = Date.parse('2026-11-23T10:59:00+08:00');
+    const morning = await call('fun_story_places', { id: 'cafe' });
+    assert.equal(morning.unchanged, undefined);
+    now = Date.parse('2026-11-23T11:01:00+08:00');
+    const daytime = await call('fun_story_places', { id: 'cafe' });
+    assert.equal(daytime.unchanged, undefined, '跨时段边界不得返回 unchanged');
+    assert.notEqual(daytime.place.description, morning.place.description);
+
+    // 跨天边界：夜市 23:59 -> 次日 00:01（均开着，但跨天且时段进入「快收了」）
+    now = Date.parse('2026-11-23T23:59:00+08:00');
+    const beforeMidnight = await call('fun_story_places', { id: 'nightmarket' });
+    assert.equal(beforeMidnight.unchanged, undefined);
+    now = Date.parse('2026-11-24T00:01:00+08:00');
+    const afterMidnight = await call('fun_story_places', { id: 'nightmarket' });
+    assert.equal(afterMidnight.unchanged, undefined, '跨天边界不得返回 unchanged');
+
+    // 列表查询跨营业边界
+    now = Date.parse('2026-11-24T09:29:00+08:00');
+    const listClosed = await call('fun_story_places');
+    assert.equal(listClosed.places.find((p) => p.id === 'aquarium').openState, 'closed');
+    now = Date.parse('2026-11-24T09:31:00+08:00');
+    const listOpen = await call('fun_story_places');
+    assert.equal(listOpen.unchanged, undefined);
+    assert.equal(listOpen.places.find((p) => p.id === 'aquarium').openState, 'open');
+
+    // full:true 强制刷新仍有效
+    const forced = await call('fun_story_places', { id: 'aquarium', full: true });
+    assert.equal(forced.unchanged, undefined);
+    assert.equal(forced.place.openState, 'open');
+  } finally {
+    await world.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

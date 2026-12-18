@@ -17,6 +17,18 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
   const alive = () => mounted && !ctx.signal?.aborted;
   const emit = () => { if (alive()) onChange(state); };
   const trip = () => state.snapshot?.trip;
+  function needsChatConsent(autoplay) {
+    const snapshot = state.snapshot;
+    return trip()?.mode === 'free' && !snapshot.chatApproved
+      && (autoplay ? snapshot.autonomy.driver === 'main-chat' : snapshot.narrationMode === 'main-chat');
+  }
+
+  async function approveChat(current, inProgress = false) {
+    const title = '让 Coo 主对话参与这篇故事？';
+    const body = '将发送本篇设定、近期剧情和本轮输入。故事可能影响日常聊天和记忆，也会消耗模型额度。取消后不会发送，可以选择外接主持。';
+    const approved = ctx.ui?.confirm ? await ctx.ui.confirm({ title, body }) : globalThis.confirm?.(body);
+    return approved === true && alive() && !hidden() && trip() === current && (inProgress || !mutationJob) && !modeJob;
+  }
   const token = () => state.snapshot?.autonomy?.token;
   const description = (error) => typeof error === 'string' ? error : error?.message ?? '请求未完成，请重新读取实际进度。';
   const waits = new Set();
@@ -33,6 +45,7 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
     });
   }
   const same = (identity) => alive() && !hidden() && state.autoAuthorized
+    && environment.canResume?.() !== false
     && generation === identity.generation && trip()?.id === identity.id
     && trip()?.stamp === identity.stamp && token() === identity.token
     && state.snapshot?.autonomy?.enabled === true;
@@ -44,6 +57,16 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
         : ['say', 'decide', 'dmPropose', 'improvise'].includes(method) ? 150000 : 20000,
       ...(opts.keepalive ? {} : { signal: ctx.signal }), ...opts,
     });
+    if (method === 'say' && result?.code === 'CHAT_CONSENT' && !payload.auto && !payload.acceptChatRisk
+      && alive() && !hidden() && trip()?.id === payload.tripId && trip()?.stamp === payload.stamp) {
+      const before = generation;
+      if (await approveChat(trip(), true) && before === generation) {
+        state.busy = '等待鱼接写，最多两分钟';
+        emit();
+        return call('say', { ...payload, acceptChatRisk: true }, opts);
+      }
+      throw new Error('没有转交主对话，原句仍在输入框中。');
+    }
     if (!result || result.ok !== true && !(method === 'auto' && payload?.batch !== undefined && result.batch)) throw new Error(description(result?.error ?? '服务没有返回可确认的结果。'));
     return result;
   }
@@ -51,6 +74,11 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
     // A late request must not replace authoritative state after another operation.
     if (!snapshot || !Object.hasOwn(snapshot, 'trip') || !snapshot.autonomy) {
       throw new Error('故事状态不完整，请重新读取实际进度。');
+    }
+    if (snapshot.trip && snapshot.trip.id !== trip()?.id) {
+      state.notice = '';
+      state.reason = '';
+      state.batch = null;
     }
     state.snapshot = snapshot;
     state.ready = true;
@@ -94,10 +122,12 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
    * 不用每次轮到她都手点。租约仍然由服务端在校验，切走页面只是暂停当下。
    */
   function maybeResume() {
+    if (environment.canResume?.() === false) return;
     if (!alive() || hidden() || !state.ready || state.recovering || !state.autoplay) return;
     if (modeJob || mutationJob || autoJob) return;
     const current = trip();
-    if (!current || current.state !== 'active' || current.step === 'blocked' || current.actor === 'owner') return;
+    if (!current || current.state !== 'active' || current.step === 'blocked' || current.actor === 'owner' || current.mainChatTurn) return;
+    if (state.snapshot.autonomy.driver === 'main-chat' && current.step === 'close') return;
     if (state.snapshot?.autonomy?.stop) {
       // 这一段确实走不动了：别反复尝试开启，直接把原因说出来，等用户点「再来一段」或自己选。
       if (!state.notice) { state.notice = state.snapshot.autonomy.reason ?? '这一段已经走完，等你决定下一步。'; emit(); }
@@ -153,12 +183,12 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
   }
 
   async function runAuto() {
-    if (autoJob || !alive() || hidden() || !state.autoAuthorized) return;
+    if (autoJob || !alive() || hidden() || !state.autoAuthorized || environment.canResume?.() === false) return;
     const epoch = generation;
     const job = (async () => {
       let steps = 0;
       // Secondary local ceiling; the backend owns its authoritative budget.
-      while (alive() && !hidden() && state.autoAuthorized && generation === epoch) {
+      while (alive() && !hidden() && state.autoAuthorized && generation === epoch && environment.canResume?.() !== false) {
         const autonomy = state.snapshot?.autonomy;
         if (steps >= Math.min(60, Math.max(4, Number(autonomy?.limit?.steps) || 24))) { await pause('已到达本窗口的安全步数上限，请查看进度后继续。'); break; }
         const current = trip();
@@ -231,7 +261,7 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
           state.autoRunning = false;
           emit();
           await pace();
-          if (!alive() || hidden() || !state.autoAuthorized || generation !== epoch) break;
+          if (!alive() || hidden() || !state.autoAuthorized || generation !== epoch || environment.canResume?.() === false) break;
         } catch (error) {
           if (alive() && generation === identity.generation) await recover(error);
           break;
@@ -318,6 +348,8 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
       return;
     }
     if (enabled && (!state.snapshot.autonomy.available || hidden() || autoJob)) return;
+    const consent = enabled && needsChatConsent(true);
+    if (consent && !await approveChat(current)) { emit(); return; }
     const requestedGeneration = ++generation;
     state.autoAuthorized = false;
     state.error = '';
@@ -326,6 +358,7 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
     const job = (async () => {
       try {
         const snapshot = await call('mode', { ...identityPayload(), enabled,
+          ...(consent ? { acceptChatRisk: true } : {}),
           ...(token() ? { token: token() } : {}) });
         if (!alive() || generation !== requestedGeneration || hidden()) {
           // A hidden/unmounted panel must revoke a mode enabled by a late response.
@@ -337,7 +370,9 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
         ++requestVersion;
         apply(snapshot);
         state.autoAuthorized = enabled && snapshot.autonomy.enabled === true && snapshot.autonomy.driver !== 'main-chat';
-        if (enabled && snapshot.autonomy.driver === 'main-chat') state.notice = '已唤醒 Coo 主对话，她会自己推进；你随时可以关掉接管。';
+        if (enabled && snapshot.autonomy.driver === 'main-chat') state.notice = snapshot.autoplayUndelivered
+          ? '未能唤醒 Coo 主对话。请手动继续，或关闭后重新打开「鱼自己玩」。'
+          : '已唤醒 Coo 主对话，她会自己推进。你随时可以关掉接管。';
         if (enabled && !state.autoAuthorized && snapshot.autonomy.driver !== 'main-chat') state.notice = snapshot.autonomy.reason ?? '自主游玩没有开启。';
       } catch (error) { if (alive()) await recover(error); }
       finally {
@@ -349,7 +384,7 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
     modeJob = job;
     emit();
     await job;
-    if (state.autoAuthorized) void runAuto();
+    if (state.autoAuthorized && environment.canResume?.() !== false) void runAuto();
   }
 
   /**
@@ -418,12 +453,16 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
   async function mutate(method, extra = {}) {
     if (!alive() || !state.ready || hidden() || state.loading || state.recovering
       || mutationJob || modeJob || state.autoAuthorized) return;
+    if (method === 'say' && needsChatConsent(false)) {
+      if (!await approveChat(trip())) return;
+      extra = { ...extra, acceptChatRisk: true };
+    }
     invalidate();
     const operationGeneration = generation;
     state.error = '';
     state.notice = '';
     state.reason = '';
-    state.busy = '正在保存';
+    state.busy = method === 'say' && state.snapshot?.narrationMode === 'main-chat' ? '等待鱼接写，最多两分钟' : '正在保存';
     const job = (async () => {
       try {
         let payload = extra;
@@ -434,7 +473,8 @@ export function createStoryController(ctx, onChange = () => {}, environment = {}
         if (operationGeneration !== generation) { await recover('窗口状态已改变。'); return; }
         ++requestVersion;
         apply(snapshot);
-        state.notice = method === 'close' ? '这趟经历已收进回忆。' : snapshot.lastSay?.note ?? '';
+        state.notice = method === 'close' ? snapshot.current?.kind === 'outing'
+          ? `故事已收好，已回到「${snapshot.current.placeName}」。打开「自己去逛」继续。` : '这趟经历已收进回忆。' : snapshot.lastSay?.note ?? '';
         maybeResume();
       } catch (error) { if (alive()) await recover(error); }
       finally {
